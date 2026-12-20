@@ -1,0 +1,483 @@
+import type { OpenFailure } from '../core/engine';
+import type { CsvLabels } from '../core/exportCsv';
+import { pageRuns, type ChangeKind, type CompareMode, type ReviewStatus, type SidePages, type SuggestReason } from '../core/report';
+
+// Every string the interface shows lives in this folder, one file for each
+// language. This one says what a language has to have: the others are typed
+// by it.
+
+const stem = (name: string) => name.replace(/\.pdf$/i, '');
+/** A date the files give (ISO 8601), as the day it was here. */
+const day = (iso: string) => new Date(iso).toLocaleDateString('ja-JP', { year: 'numeric', month: 'long', day: 'numeric' });
+/**
+ * Pages of each file for a note: 「旧 2–34 ページ目、新 3・8・15 ページ目ほか 4 ページ」;
+ * `all`: every one of them, without 「ほか」.
+ */
+const sides = (pages: SidePages, all = false) =>
+  (['old', 'new'] as const)
+    .filter((side) => pages[side].length > 0)
+    .map((side) => {
+      const { runs, more } = pageRuns(pages[side], all ? Infinity : 4);
+      const named = runs.map(([first, last]) => (first === last ? `${first + 1}` : `${first + 1}–${last + 1}`)).join('・');
+      return `${side === 'old' ? '旧' : '新'} ${named} ページ目${more > 0 ? `ほか ${more} ページ` : ''}`;
+    })
+    .join('、');
+/** The two file names for the name of an export: once, where both are the same. */
+export const stems = (oldName: string, newName: string) =>
+  stem(oldName) === stem(newName) ? stem(newName) : `${stem(oldName)}_${stem(newName)}`;
+
+export const ja = {
+  appTitle: 'PDF差分',
+  language: {
+    /** What the switch in the corner of the empty page is, for a screen reader. */
+    label: '言語',
+  },
+  drop: {
+    prompt: '旧版と新版のPDFをドロップ',
+    /** More files were dropped or chosen than there are free slots: none of them was taken. */
+    tooMany: (free: number): string => (free === 1 ? 'あと1つだけ選んでください' : '比べる2つのPDFだけを選んでください'),
+    /** Opens the system's own window for choosing files: for those who cannot drag, or do not know to. */
+    pick: 'ファイルを選ぶ',
+    /** Under the button to choose files: a record from last time goes in with the PDFs. */
+    resumeHint: '前回の確認の記録（JSON）があれば、PDF と一緒に入れると続きから確認できます',
+    privacy: 'ファイルはこのブラウザの外に送信されません',
+  },
+  mode: {
+    /** What the two options are, for a screen reader. */
+    label: '比べ方',
+    /** Stands where the drop prompt will be, until one of the two is picked. */
+    choose: 'まず、比べるものを上から選んでください',
+    /** `title` and `hint` are the option on the empty page, `short` the switch in the top bar. */
+    options: {
+      fixed: {
+        title: '図面・スライド・帳票',
+        hint: 'ページのレイアウトが変わらないもの',
+        compares: '文字・線・画像の違いを、ページごとに比べます',
+        short: '図面',
+      },
+      flow: {
+        title: '文書・報告書・契約書',
+        hint: '文章が次の行やページに流れるもの',
+        compares: '文章だけを比べます。図・画像と書式は比べません',
+        short: '文書',
+      },
+    } satisfies Record<CompareMode, { title: string; hint: string; compares: string; short: string }>,
+    /** An option with its hint, on one line. */
+    described: (title: string, hint: string) => `${title}（${hint}）`,
+    /** Asked before comparing the other way when there are marks not saved in a record (JSON). */
+    switchDiscards: '確認の記録（JSON）に保存していない確認状態とメモは失われます。比べ方を切り替えますか？',
+  },
+  slot: {
+    old: '旧',
+    new: '新',
+    swap: '旧版と新版を入れ替える',
+    /** Asked before swapping when there are marks not saved in a record (JSON). */
+    swapDiscards: '確認の記録（JSON）に保存していない確認状態とメモは失われます。入れ替えますか？',
+    loading: '読み込み中…',
+    pageCount: (n: number) => `${n} ページ`,
+    /** An empty slot, once the other one has a file: what goes in it. */
+    empty: (side: 'old' | 'new') => `${side === 'old' ? '旧版' : '新版'}のPDFをドロップ`,
+    /** The button that takes a file out of its slot (shown as ×), for a screen reader and on hover. */
+    remove: 'このファイルを外す',
+  },
+  openFailure: {
+    encrypted: 'パスワードで保護されているため開けません。パスワードを外したPDFを選んでください',
+    corrupt: 'PDFとして読み込めません（破損しているか、PDFではありません）',
+    unknown: '読み込みに失敗しました',
+  } satisfies Record<OpenFailure, string>,
+  page: {
+    previous: '前のページ',
+    next: '次のページ',
+    /** After the box with the number of the page shown, which can be typed over. */
+    of: (total: number) => `/ ${total}`,
+    /** What the box is, for a screen reader: the number of the page shown, of both files or of one. */
+    number: 'ページ番号',
+    numberOld: '旧のページ番号',
+    numberNew: '新のページ番号',
+  },
+  view: {
+    single: '単体',
+    side: '並列',
+    overlay: '重ね',
+    /** Why 重ね cannot be picked for flowing text. */
+    noOverlay: '「文書」で比べるときは使えません',
+    /** What the colours of 重ね mean; shown when the pointer rests on it. */
+    overlayHint: '旧版だけにあるものは赤、新版だけにあるものは青、どちらにもあるものは灰色',
+    /** …and in the corner of the page while 重ね is on, beside a square of each colour. */
+    legend: { oldOnly: '旧だけ', newOnly: '新だけ', both: '両方' },
+    /** 単体: beside 新 in the corner of the page, how to see the old one. */
+    holdSpace: 'Space長押しで旧',
+    /** Back to all of the page, after zooming in or going to an item. */
+    fit: 'ページ全体',
+    fitHint: 'ページ全体を表示します（ページをダブルクリックしても同じ）',
+  },
+  progress: (done: number, total: number) => `${done} / ${total} ページ`,
+  list: {
+    /**
+     * The first number: how many were added, removed and changed (as flowing
+     * text: and moved). Said as the three (four) kinds the buttons under it
+     * narrow the list to, not as one of them.
+     */
+    changes: { fixed: '追加・削除・変更', flow: '追加・削除・変更・移動' } satisfies Record<CompareMode, string>,
+    unexplained: '未説明',
+    moved: '移動のみ',
+    /** What the two numbers beside it are, and what pressing them does; shown when the pointer rests on them. */
+    unexplainedHint: '見た目は違うのに、文字や線の変更としては説明できなかったところ。押すと、未説明だけを一覧に表示します',
+    /** Under the numbers, where there is any 未説明: what it is, for whoever sees it for the first time. */
+    unexplainedNote: '未説明は、見た目は違うのに、文字や線の変更としては説明できなかったところです（画像や塗りつぶしの違いなど）',
+    movedHint: '内容は同じで、位置だけが変わったもの。押すと一覧とページに表示します',
+    /** Over 変更 and 移動: why their numbers add up to more than all the items. */
+    movedAndChanged: (count: number) => `移動して文言も変わった ${count} 件は、「変更」と「移動」の両方に数えています`,
+    /** Narrowing the list: the box for words (and numbers, as #12), and the kinds of change. */
+    search: '一覧とメモを検索（#12 で番号）',
+    kinds: '種別で絞り込む',
+    /** The button for the items where a number changed, and what it does. */
+    numbers: '数字',
+    numbersHint: '数字が変わった項目だけを表示（番号の繰り上げ・繰り下げは除く）',
+    /** Page by page: the choice of what changed. `label` is for a screen reader; `any` is the choice of all. */
+    targets: {
+      label: '対象で絞り込む',
+      any: 'すべての対象',
+      text: '文字',
+      table: '表',
+      stroke: '線分',
+      page: 'ページの追加・削除',
+    },
+    /** The choice of state. */
+    statuses: {
+      label: '状態で絞り込む',
+      any: 'すべての状態',
+      unreviewed: '未確認',
+      approved: '問題なし',
+      rejected: '要対応',
+      dismissed: '誤検出',
+      noted: 'メモあり',
+    },
+    /** Beside the progress, while some items need something done: a button that shows only those. */
+    needsAction: (count: number) => `要対応 ${count} 件`,
+    needsActionHint: '要対応の項目だけを表示',
+    /**
+     * A row's verdict and note, which it shows as marks (✓ ✕ ✎): in words,
+     * in its tooltip and for a screen reader.
+     */
+    reviewed: (status: string | null, note: string | null) =>
+      [status, note === null ? null : `メモ「${note}」`].filter((part) => part !== null).join('・'),
+    /** A choice, with how many items it shows. */
+    withCount: (name: string, count: number) => `${name}（${count}）`,
+    /** While the list is narrowed: how many items it shows, and how many of those are still open. */
+    shown: (count: number, open: number): string =>
+      open > 0 ? `${count} 件を表示（未確認 ${open}）` : `${count} 件を表示（すべて確認済み）`,
+    noMatch: '該当する項目はありません',
+    /** The words searched for are in no item: what the search looks in, which is not the whole file. */
+    noTextMatch: (query: string) => `変更された文字とメモに「${query}」は含まれていません（変わっていない文字は探していません）`,
+    clearFilter: '絞り込みを解除',
+    /** The words searched for find items, which the rest of the filter hides: "nothing found" would be wrong. */
+    hiddenByFilters: (query: string, count: number) => `「${query}」に当たる ${count} 件は、ほかの絞り込みで隠れています`,
+    /** Keeps the words searched for, and lets go of the rest of the filter. */
+    clearOthers: 'ほかの絞り込みを外す',
+    /** While the comparison runs: how far it is, and why the items have no numbers yet. */
+    running: (done: number, total: number) => `比較中（${done} / ${total} ページ）。番号は終わってから付きます`,
+    /**
+     * How far the review has come: items still open, of all there are to
+     * review (page by page, 移動のみ apart: unfolding it does not change
+     * how much there is to do).
+     */
+    remaining: (left: number, total: number) => `未確認 残り ${left} / ${total}`,
+    /** After it, where the number to review has 未説明 in it besides 追加・削除・変更. */
+    withUnexplained: (count: number) => `（未説明 ${count} 件を含む）`,
+    allReviewed: (total: number) => `${total} 件すべて確認済み`,
+    /** …but for text and lines that only moved, kept folded away. */
+    reviewedBut: (total: number, moved: number) => `${total} 件すべて確認済み（ほかに移動のみ ${moved} 件が未確認）`,
+    /** Page by page, while 移動のみ is unfolded: how far the review of those has come. */
+    movedRemaining: (left: number, total: number) => `移動のみ：未確認 残り ${left} / ${total}`,
+    movedAllReviewed: (total: number) => `移動のみ：${total} 件すべて確認済み`,
+    /** Goes to the next item of the list not reviewed yet; the key N does the same. */
+    next: '次の未確認',
+    nextHint: '一覧の次の未確認の項目に移ります',
+    /** Takes back the last verdict, shown as ↶ and this. */
+    undo: '取り消す',
+    /** …what it takes back (`status`: the verdict's name), and the keys that do the same. */
+    undoHint: (status: string, item: string, keys: string) => `「${item}」の「${status}」を取り消します（${keys}）`,
+    /** Beside a group of the list: how many of its items are not reviewed yet, or that none are left. */
+    groupOpen: (left: number) => `残り ${left}`,
+    groupDone: '確認済み',
+    /** The files look as if the other way of comparing suits them better: why (see suggestedMode). */
+    suggest: {
+      reflow: '改行の位置やページの区切りがずれて、同じ文章が変更として並んでいるようです。「文書」で比べると、文章の変更だけが並びます（図や線は比べません）',
+      drawing: '線の多い図面のようです。「図面」で比べると、線の変更も検出します',
+      textless: '多くのページで文字を読み取れません。「図面」で比べると、ページの見た目を比べます',
+    } satisfies Record<SuggestReason, string>,
+    suggestAction: {
+      flow: '「文書」で比べ直す',
+      fixed: '「図面」で比べ直す',
+    } satisfies Record<CompareMode, string>,
+    /** The old file says it is the newer one (ISO 8601 dates, as the files give them). */
+    swapped: (old: string, now: string): string =>
+      `PDFに記録された日付では、旧のほうが新しくなっています（旧 ${day(old)}、新 ${day(now)}）。旧と新が逆かもしれません`,
+    swapAction: '入れ替えて比べ直す',
+    /**
+     * Two files chosen together were put the other way round from the order
+     * they came in, by the dates they give or by their names: which is which now.
+     */
+    ordered: (by: 'dates' | 'names', older: string, newer: string): string =>
+      `${by === 'names' ? 'ファイル名' : 'PDFに記録された日付'}から、旧を「${older}」、新を「${newer}」にしました。逆なら上の ⇄ で入れ替えられます`,
+    none: '変更なし',
+    /** Flowing text with pages that could not be compared: nothing changed in the rest. */
+    noneCompared: '比べられた文章には変更がありません',
+    /** Under a note that names some of the pages and says 「ほか N ページ」: names all of them. */
+    allPages: 'ページ番号をすべて表示',
+    /** The two files are the same, byte for byte (the same SHA-256). */
+    identical: '2つのファイルは中身がまったく同じです',
+    /** Under it: what most likely happened, and what to do. */
+    identicalHint: '同じファイルを2回選んだのかもしれません。',
+    chooseAgain: 'ファイルを選び直す',
+    /**
+     * Files that are nothing but pictures (see FileReport.imageOnly): which, and
+     * what that does to the list. Where one of them is, everything of the other
+     * is listed as added or removed.
+     */
+    imageOnly: (files: { old: boolean; new: boolean }): string =>
+      files.old && files.new
+        ? '2つのPDFはどちらも画像だけで、文字も線も読み取れません。ページの見た目の違いだけを比べます'
+        : files.old
+          ? '旧のPDFは画像だけで、文字も線も読み取れません。新の文字と線は、すべて追加として並びます'
+          : '新のPDFは画像だけで、文字も線も読み取れません。旧の文字と線は、すべて削除として並びます',
+    /** The page numbers in each file (from 1); null where a file has no such page. */
+    page: (old: number | null, now: number | null) =>
+      old !== null && now !== null
+        ? old === now
+          ? `${now} ページ目`
+          : `旧 ${old} → 新 ${now} ページ目`
+        : old !== null
+          ? `旧 ${old} ページ目`
+          : `新 ${now} ページ目`,
+    failed: '比較に失敗しました',
+    /** Flowing text: always shown above the list. */
+    textOnly: '文章のみ比較しています。図・画像と、書式（取り消し線・下線・色など）の違いは検出しません',
+    /** Flowing text was asked for, and one of the files has no text: it says why the switch shows 図面. */
+    noText: '文字のないPDFは「文書」で比べられないため、「図面」で比べました',
+    /**
+     * Flowing text: pages that have no text to compare, and were not compared
+     * (see textlessPages). These three name a few pages and how many more;
+     * `all`: every one of them.
+     */
+    textless: (pages: SidePages, all = false): string =>
+      `文字を読み取れないページは比べていません（${sides(pages, all)}）。文字が画像や図形になっているか、図だけのページです`,
+    /** Page by page: pages whose text is drawn as shapes (see outlinedPages). */
+    outlined: (pages: SidePages, all = false): string =>
+      `${sides(pages, all)}は、文字が図形として描かれていて、文字として読み取れません。そこの文字の違いは、線の追加・削除として並びます`,
+    /** Page by page: pages that are a picture of their text (see picturedPages). */
+    pictured: (pages: SidePages, all = false): string =>
+      [
+        pages.old.length > 0 &&
+          `${sides({ old: pages.old, new: [] }, all)}は画像になっていて、文字を読み取れません。新の対応するページの文字は、追加として並びます`,
+        pages.new.length > 0 &&
+          `${sides({ old: [], new: pages.new }, all)}は画像になっていて、文字を読み取れません。旧の対応するページの文字は、削除として並びます`,
+      ]
+        .filter(Boolean)
+        .join('。'),
+    timedOut: '違いが多すぎるため、時間内に比較できませんでした',
+    /** The group of the list that headers and footers stand in. */
+    wholeFile: 'ヘッダー・フッター',
+    /** Page by page: the group of the list that the same changes on several pages stand in (see ChangeItem.repeats)… */
+    repeated: '複数のページにある同じ変更',
+    /** …and how many pages each of them is on, beside it. */
+    repeatedPages: (count: number) => `${count} ページ`,
+  },
+  item: {
+    changed: (oldValue: string, newValue: string) => `${oldValue} → ${newValue}`,
+    restyled: (value: string) => `「${value}」書式変更`,
+    added: (value: string) => `「${value}」追加`,
+    removed: (value: string) => `「${value}」削除`,
+    moved: (value: string) => `「${value}」移動`,
+    /** Under the drawing, where there is room: text that moved, and its words are the same. */
+    movedSame: (value: string) => `「${value}」移動（文言は同じ）`,
+    strokesAdded: (count: number) => `線分 ${count}本 追加`,
+    strokesRemoved: (count: number) => `線分 ${count}本 削除`,
+    strokesChanged: (count: number) => `線分 ${count}本 変更`,
+    strokesMoved: (count: number) => `線分 ${count}本 移動`,
+    pageAdded: 'ページ追加',
+    pageRemoved: 'ページ削除',
+    unexplained: '未説明の差分',
+    /** Flowing text: stands between the changes of one sentence, which are one item. */
+    separator: ' ／ ',
+    header: (text: string) => `ヘッダー：${text}`,
+    footer: (text: string) => `フッター：${text}`,
+    /** Flowing text: the items of a list were numbered anew, from these to those… */
+    renumbered: (oldValue: string, newValue: string) => `番号 ${oldValue} → ${newValue}`,
+    /** …this many of them. */
+    places: (count: number) => `（${count}か所）`,
+    /** Flowing text: a sentence that changed in too many places to list them; `value` is the new sentence. */
+    sentence: (value: string, count: number) => `「${value}」を${count}か所変更`,
+    /** Flowing text: text that moved and was changed a little on the way; `changes` says what changed. */
+    movedChanged: (value: string, changes: string) => `「${value}」移動（${changes}）`,
+    /** …where that is too long for the line. */
+    changedPlaces: (count: number) => `${count}か所変更`,
+    /**
+     * A table: what changed in a cell (`text`), after where it is (`where`):
+     * the names of its row and column (cellAt), or of its row alone where
+     * several of its cells changed, each a cellPart.
+     */
+    inTable: (where: string, text: string) => `${where}：${text}`,
+    cellAt: (row: string, column: string) => `${row}・${column}`,
+    cellPart: (column: string, text: string) => `${column} ${text}`,
+    /** The cells at the top of a table that name its columns, as `where`. */
+    tableHead: '見出し',
+    /** A whole row of a table, its cells one after the other; a whole column, by its name. */
+    rowAdded: (values: string) => `行追加：${values}`,
+    rowRemoved: (values: string) => `行削除：${values}`,
+    columnAdded: (name: string) => `列追加：${name}`,
+    columnRemoved: (name: string) => `列削除：${name}`,
+  },
+  /**
+   * The verdicts. Not 承認／却下: the one read as a superior's approval, the
+   * other as "the document is wrong" where only something is to be done
+   * (a check, a guide brought up to date). 誤検出 for what did not change.
+   */
+  review: {
+    unreviewed: '未確認',
+    approved: '問題なし',
+    rejected: '要対応',
+    dismissed: '誤検出',
+  } satisfies Record<ReviewStatus, string>,
+  detail: {
+    note: 'メモ',
+    /** In the empty note of a rejected item, which stays in sight for it. */
+    noteRejected: 'メモ（対応すること）',
+    /** Over each verdict's button: what it means; pressed, how to take it back. */
+    verdictHint: {
+      approved: 'この変更は問題ない',
+      rejected: 'この変更には対応が要る（直す、確かめる、知らせるなど）。何をするかはメモに書けます',
+      dismissed: '実際には変わっていない（道具の誤検出）',
+    },
+    /** After the hint of the button pressed. */
+    verdictPressed: '。もう一度押すと未確認に戻ります',
+    /** The button that folds the bar under the drawing down to one line, and opens it again. */
+    /** What folds away is named: 「詳細」 was read as the enlarged pictures only, not the note. */
+    fold: '切り抜きとメモをたたむ',
+    unfold: '切り抜きとメモを表示',
+    /** On the button, what it is for: room for the page and the list. */
+    foldHint: '切り抜きとメモ欄をしまって 1 行にし、ページと一覧を広くします。メモは消えません',
+    unfoldHint: '選んだ項目の切り抜きとメモ欄を出します',
+    /**
+     * Opens, over the drawing, what the line under it cuts short: the whole
+     * of the old and the new text, each change on a line, the sentence it is in.
+     */
+    whole: '全文',
+    wholeTitle: (number: number | undefined) => (number === undefined ? '全文' : `#${number} の全文`),
+    /** Text that moved with the same words: one text for both. */
+    wholeSame: '旧・新（文言は同じ）',
+    wholePlaces: (count: number) => `変更箇所（${count}）`,
+    /** A row of a table put in or taken out: its cells, a line each, each after its column. */
+    wholeCells: (count: number) => `行のセル（${count}）`,
+    cell: (column: string, value: string) => `${column}：${value}`,
+    wholeContext: '前後の文',
+    /** A table: where in it the item is, a line each for its title, row and column. */
+    wholeTable: '表の中の位置',
+    tableName: (caption: string) => `表：${caption}`,
+    tableRow: (row: string) => `行：${row}`,
+    tableColumn: (column: string) => `列：${column}`,
+    close: '閉じる',
+    /** Page by page: the pages of each file that the same change on several pages is on. */
+    repeated: (count: number, pages: SidePages) => `同じ変更が ${count} ページにあります：${sides(pages)}`,
+  },
+  export: {
+    button: '出力',
+    /**
+     * Each says what it is for: the list is for people; the record to go on
+     * with the review another time (see resume), and for programs.
+     */
+    json: '確認の記録（JSON・あとで続きから確認するため）',
+    csv: '一覧（CSV・Excel用）',
+    /**
+     * Where the list leaves some out (narrowed, or 移動のみ folded): those
+     * shown, or all of them; `moved`, how many of all are 移動のみ folded away.
+     * The two differ from their first word.
+     */
+    csvShown: (count: number) => `表示中の ${count} 件の一覧（CSV・Excel用）`,
+    csvAll: (count: number, moved: number) =>
+      moved > 0
+        ? `すべての ${count} 件の一覧（CSV・Excel用、移動のみ ${moved} 件を含む）`
+        : `すべての ${count} 件の一覧（CSV・Excel用）`,
+    /** Without extension: how they were compared (`way`, the short name of the option) and the names of the two files. */
+    fileName: (oldName: string, newName: string, way: string) => `差分_${way}_${stems(oldName, newName)}`,
+    /** After the name of a CSV of what is shown only. */
+    shownSuffix: '_絞り込み',
+  },
+  /**
+   * Going on with a review: the data (JSON) exported last time, put in with
+   * the same two PDFs. `name` is the name of that file.
+   */
+  resume: {
+    /** On the empty page, once it is read: what to put in with it. */
+    waiting: (name: string, old: string, now: string) =>
+      `${name} を読み込みました。同じ2つのPDF（旧 ${old}、新 ${now}）を入れると、比べ終わったところで確認状態とメモが戻ります`,
+    /** `applied` items got their marks back; the changes of `missing` more were not found. */
+    applied: (name: string, applied: number, missing: number) =>
+      (applied === 0 && missing === 0
+        ? `${name} には、確認状態もメモもありませんでした`
+        : `${name} から ${applied} 件の確認状態とメモを戻しました`) +
+      (missing > 0 ? `。${missing} 件は、同じ変更が見つからないため戻していません` : ''),
+    /**
+     * …and the files were compared as in the record, not as was picked (short
+     * names of the options). What was picked is named: without it, the line
+     * was read past, and the way in use found later at the top.
+     */
+    switched: (picked: string, way: string) => `「${picked}」を選んでいましたが、記録に合わせて「${way}」で比べています`,
+    /** On the empty page, once it is read: the way picked was changed to the record's. */
+    switchedTo: (way: string) => `比べ方は記録に合わせて「${way}」にしました`,
+    otherFiles: (name: string) => `${name} は別のファイルを比べた記録です。確認状態とメモは戻していません`,
+    reversed: (name: string) => `${name} は旧と新を逆にして比べた記録です。入れ替えると、確認状態とメモが戻ります`,
+    otherMode: (name: string, way: string) =>
+      `${name} は「${way}」で比べた記録です。「${way}」で比べ直すと、確認状態とメモが戻ります`,
+    notRecord: (name: string) => `${name} は、この道具が出力した確認の記録（JSON）ではありません`,
+    several: '確認の記録（JSON）は1つだけ選んでください',
+  },
+  newComparison: {
+    button: '新しい比較',
+    /** Asked first when there are marks not saved in a record (JSON). */
+    discards: '確認の記録（JSON）に保存していない確認状態とメモは失われます。新しい比較を始めますか？',
+  },
+  csv: {
+    header: ['番号', '旧ページ', '新ページ', '種別', '旧', '新', '状態', 'メモ'] satisfies CsvLabels['header'],
+    kind: {
+      added: '追加',
+      removed: '削除',
+      changed: '変更',
+      moved: '移動のみ',
+      unexplained: '未説明',
+    } satisfies Record<ChangeKind, string>,
+    strokes: (count: number) => `線分 ${count}本`,
+    page: 'ページ',
+    movedText: '移動',
+    /** Page by page: text that is the same, drawn at another size or angle. */
+    restyled: '書式変更',
+    /** Flowing text: text that moved and was changed a little on the way. */
+    movedChanged: '移動・変更',
+    /** Flowing text: the items of a list that were numbered anew. */
+    renumbered: '番号変更',
+    inHeader: (kind: string) => `ヘッダー ${kind}`,
+    inFooter: (kind: string) => `フッター ${kind}`,
+    /** Flowing text: the kind of a change to cells of a table, a whole row, a whole column. */
+    inTable: (kind: string) => `表 ${kind}`,
+    tableRow: (kind: string) => `表の行 ${kind}`,
+    tableColumn: (kind: string) => `表の列 ${kind}`,
+    /** The headings of the columns of where in a table a change is, and what the row's says for a cell of its header. */
+    tableNames: ['表', '行', '列'] satisfies CsvLabels['tableNames'],
+    tableHead: '見出し',
+    several: (kind: string, count: number) => `${kind}（${count}か所）`,
+    /** Flowing text: the column that says what changed in a whole sentence, or in text that moved. */
+    changes: '変更箇所',
+    /** Flowing text: the column with the sentence a change is in. */
+    context: '前後の文',
+    /** Page by page: the pages the same change on several pages is on, in runs such as 「1–43」. */
+    pageRuns: (runs: string[]) => runs.join('・'),
+    part: {
+      changed: (oldValue: string, newValue: string) => `${oldValue} → ${newValue}`,
+      added: (value: string) => `「${value}」追加`,
+      removed: (value: string) => `「${value}」削除`,
+    },
+  },
+};
+
+export type Messages = typeof ja;

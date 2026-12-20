@@ -1,0 +1,214 @@
+import type { PagePair } from '../core/align';
+import type { FileDates } from '../core/engine';
+import { isOnPage, pagesOf, type ChangeItem, type PageReport, type Report } from '../core/report';
+import type { PipelineEvent } from '../worker/protocol';
+
+/**
+ * What the result page shows. While the pipeline runs this is the Report as
+ * far as it has got (same page and item objects); once it is done, it is the
+ * Report itself.
+ */
+export interface Comparison {
+  /** When each file says it was made and last changed; null until both are open. */
+  dates: { old: FileDates; new: FileDates } | null;
+  /** Which page goes with which, in order; null until the pipeline has paired them. */
+  pairs: readonly PagePair[] | null;
+  /** Finished pages, in order. */
+  pages: readonly PageReport[];
+  items: readonly ChangeItem[];
+  /**
+   * The items on each pair of pages, by its index: an item on several pages
+   * (see ChangeItem.repeats) is on the list of each, first, and is the same
+   * object as in `items`. An array keeps its identity while its items do.
+   */
+  itemsByPage: readonly (readonly ChangeItem[])[];
+  /** Flowing text: how many pages of the two files together have been read. */
+  reading: { done: number; total: number } | null;
+  report: Report | null;
+  failed: boolean;
+  /** It failed because the two texts could not be compared in the time allowed. */
+  timedOut: boolean;
+  /** Something was marked (status or note) since the last export. */
+  unsaved: boolean;
+  /** The Report has been exported at least once. */
+  exported: boolean;
+}
+
+export const EMPTY_COMPARISON: Comparison = {
+  dates: null,
+  pairs: null,
+  pages: [],
+  items: [],
+  itemsByPage: [],
+  reading: null,
+  report: null,
+  failed: false,
+  timedOut: false,
+  unsaved: false,
+  exported: false,
+};
+
+export function applyEvent(state: Comparison, event: PipelineEvent): Comparison {
+  switch (event.type) {
+    case 'opened':
+      return { ...state, dates: event.dates };
+    case 'reading':
+      return { ...state, reading: { done: event.done, total: event.total } };
+    case 'started':
+      return { ...state, pairs: event.pairs };
+    case 'page': {
+      const { repeated, absorbed } = event;
+      if (repeated.length === 0 && absorbed.length === 0) {
+        return {
+          ...state,
+          pages: [...state.pages, event.page],
+          items: [...state.items, ...event.items],
+          itemsByPage: [...state.itemsByPage, event.items],
+        };
+      }
+      const byId = new Map(state.items.map((item) => [item.id, item]));
+      const changed = new Map<string, ChangeItem>();
+      const now = (id: string) => changed.get(id) ?? byId.get(id);
+      // Items of the pages before that are from now on part of another one:
+      // that one is on their pages, and keeps a mark made on one of them
+      // where it has none of its own.
+      const gone = new Set<string>();
+      const touched = new Set<number>();
+      for (const { id, into } of absorbed) {
+        const item = byId.get(id);
+        const group = now(into);
+        if (!item || !group) continue;
+        gone.add(id);
+        touched.add(item.page);
+        changed.set(into, {
+          ...group,
+          repeats: [...(group.repeats ?? []), item.page],
+          review: isMarked(group.review) ? group.review : item.review,
+        });
+      }
+      // Items of the pages before that are on this one too: they get the page.
+      const here = new Set(repeated);
+      for (const id of repeated) {
+        const group = now(id);
+        if (group) changed.set(id, { ...group, repeats: [...(group.repeats ?? []), event.page.index] });
+      }
+      const put = (item: ChangeItem) => changed.get(item.id) ?? item;
+      const items = state.items.filter((item) => !gone.has(item.id)).map(put);
+      const itemsByPage = state.itemsByPage.map((list, page) =>
+        touched.has(page)
+          ? items.filter((item) => isOnPage(item, page))
+          : list.some((item) => changed.has(item.id))
+            ? list.map(put)
+            : list,
+      );
+      return {
+        ...state,
+        pages: [...state.pages, event.page],
+        items: [...items, ...event.items],
+        itemsByPage: [...itemsByPage, [...items.filter((item) => here.has(item.id)), ...event.items]],
+      };
+    }
+    case 'done': {
+      const { report } = event;
+      if (report.mode === 'flow') {
+        // No pairs of pages, and nothing was shown before: the items as they are.
+        return {
+          ...state,
+          pairs: [],
+          pages: [],
+          items: report.items,
+          itemsByPage: [],
+          report,
+          failed: false,
+        };
+      }
+      // From here on the Report is the only source. Items and per-page arrays
+      // that did not change keep their identity, so nothing on screen is
+      // rebuilt. Reviews made while it was still running are kept: they go
+      // into the Report, which from now on holds them.
+      const before = new Map(state.items.map((item) => [item.id, item]));
+      const samePages = (a: ChangeItem, b: ChangeItem) =>
+        a.page === b.page && (a.repeats ?? []).join() === (b.repeats ?? []).join();
+      const items = report.items.map((item) => {
+        const was = before.get(item.id);
+        if (was && samePages(was, item)) return was;
+        return was && isMarked(was.review) ? { ...item, review: was.review } : item;
+      });
+      const lists = report.pages.map((): ChangeItem[] => []);
+      for (const item of items) for (const page of pagesOf(item)) lists[page]?.push(item);
+      const itemsByPage = lists.map((list, page) => {
+        const was = state.itemsByPage[page];
+        return was?.length === list.length && was.every((item, i) => item === list[i]) ? was : list;
+      });
+      return {
+        ...state,
+        pairs: report.pages.map((page) => ({ old: page.old, new: page.new })),
+        pages: report.pages,
+        items,
+        itemsByPage,
+        report: { ...report, items },
+        failed: false,
+      };
+    }
+    case 'error':
+      return { ...state, failed: true, timedOut: event.reason === 'timeout' };
+  }
+}
+
+type Review = ChangeItem['review'];
+
+const isMarked = (review: Review) => review.status !== 'unreviewed' || review.note !== '';
+
+/**
+ * Sets an item's review status and/or note. The Report (once there is one)
+ * is replaced by a copy that holds the change; nothing else stores it.
+ */
+export function setReview(state: Comparison, id: string, patch: Partial<Review>): Comparison {
+  const at = state.items.findIndex((item) => item.id === id);
+  const item = state.items[at];
+  if (!item) return state;
+  const review = { ...item.review, ...patch };
+  if (review.status === item.review.status && review.note === item.review.note) return state;
+
+  const changed = { ...item, review };
+  const items = state.items.map((other, i) => (i === at ? changed : other));
+  const itemsByPage = state.itemsByPage.map((list, page) =>
+    isOnPage(item, page) ? list.map((other) => (other.id === id ? changed : other)) : list,
+  );
+  return {
+    ...state,
+    items,
+    itemsByPage,
+    report: state.report && { ...state.report, items },
+    unsaved: state.exported || items.some((other) => isMarked(other.review)),
+  };
+}
+
+/**
+ * Puts back the marks of a record of an earlier review (see matchRecord), by
+ * the id of each item. They are in a file already, so they count as
+ * exported; marks made before the record was read, and not in it, are not.
+ */
+export function restoreReviews(state: Comparison, reviews: ReadonlyMap<string, Review>): Comparison {
+  const changed = new Map<string, ChangeItem>();
+  for (const item of state.items) {
+    const review = reviews.get(item.id);
+    if (review) changed.set(item.id, { ...item, review });
+  }
+  const put = (item: ChangeItem) => changed.get(item.id) ?? item;
+  const items = state.items.map(put);
+  const itemsByPage = state.itemsByPage.map((list) => (list.some((item) => changed.has(item.id)) ? list.map(put) : list));
+  return {
+    ...state,
+    items,
+    itemsByPage,
+    report: state.report && { ...state.report, items },
+    exported: true,
+    unsaved: items.some((item) => !changed.has(item.id) && isMarked(item.review)),
+  };
+}
+
+/** The Report as it is now has been exported. */
+export function markExported(state: Comparison): Comparison {
+  return { ...state, unsaved: false, exported: true };
+}
