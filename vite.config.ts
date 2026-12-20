@@ -87,7 +87,7 @@ function licenceFile(found: LicenseInfo[]): string {
     '',
     'This page includes the software below, each with its licence. PDF-diffcheck',
     'itself is licensed under the Apache License 2.0: see LICENSE and NOTICE in',
-    'https://github.com/hackerdzc/PDF-diffcheck',
+    'https://github.com/chichoarea/PDF-diffcheck',
   ];
   const byName = (a: LicenseInfo, b: LicenseInfo) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version);
   for (const one of found.sort(byName)) {

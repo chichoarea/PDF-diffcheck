@@ -1,81 +1,81 @@
 # PDF-diffcheck
 
-English | [日本語](README.ja.md) | [中文](README.zh.md)
+日本語 | [English](README.en.md) | [中文](README.zh.md)
 
-See what changed between two versions of a PDF. Drop in the old and the new file: the changes are marked on the pages and listed one by one, so you can check each of them and export the result.
+PDF の旧版と新版を比べて、どこが変わったかを示します。2 つのファイルをドロップすると、変更がページの上に印で示され、一覧に 1 件ずつ並びます。1 件ずつ確認して、結果を書き出せます。
 
-It all runs in your browser. **Your files are not sent anywhere**: there is no server, and the page is not allowed to connect to any other site.
+すべてブラウザの中で動きます。**ファイルはどこにも送信されません**。サーバーはなく、ページはほかのサイトに接続できないようになっています。
 
-**Open it: https://hackerdzc.github.io/PDF-diffcheck/**
+**開く：https://chichoarea.github.io/PDF-diffcheck/**
 
-## How to use it
+## 使い方
 
-1. Choose what you are comparing (see the table below).
-2. Drop the old and the new PDF onto the page, or press "Choose files". Put in one after the other, the first is taken as the old version. Put in together, they are put in order by the dates written in them, where those say which one is newer; where they do not, by their names (v9 and v10, rev A and rev B, old and new, draft and final); otherwise in the order your system gives them. Where the tool changed the order, the list says so. The button between the two swaps them. A file put in by mistake comes out with the × at its top right.
-3. The comparison starts by itself. The changes are listed on the right and marked on the pages. Long files take a while: two drawing sets of 177 pages took about 15 seconds on the computer it was tested on, and the list fills in page by page meanwhile.
-4. Go through the list and mark each change OK, Needs action, or False alarm (nothing really changed there), with a note where needed. "Next to review" takes you to the next change you have not looked at; "Undo" takes back a mark given by mistake.
-5. Export: a list for Excel (CSV), or the review record (JSON). While the list is narrowed down, the CSV can also be of only the changes shown.
+1. 比べるものを選びます（下の表）。
+2. 旧版と新版の PDF をページにドロップするか、「ファイルを選ぶ」で選びます。1 つずつ入れたときは、先に入れたほうが旧版です。2 つまとめて入れたときは、PDF に記録された日付でどちらが新しいか分かれば、その順に並べます。日付で分からなければファイル名で（v9 と v10、第2版と第3版、改訂前と改訂後、旧と新など）、それでも分からなければ、システムが渡した順です。並べ替えたときは、一覧の上にそう書かれます。2 つの間のボタンで入れ替えられます。入れ間違えたファイルは、右上の × で外せます。
+3. 比較は自動で始まります。変更は右の一覧に並び、ページの上に印が付きます。長いファイルは時間がかかります。177 ページの図面集 2 冊で、試したパソコンでは約 15 秒でした。その間も一覧はページごとに増えていきます。
+4. 一覧を順に見て、1 件ずつ「問題なし」「要対応」「誤検出」（実際には変わっていないもの）のどれかを付けます。必要ならメモを書きます。「次の未確認」でまだ見ていない項目に移れます。付け間違えたら「取り消す」で戻せます。
+5. 「出力」から、Excel 用の一覧（CSV）か、確認の記録（JSON）を書き出します。一覧を絞り込んでいるときは、表示中の項目だけの CSV も選べます。
 
-Nothing is kept in the browser. To keep your review, export the review record (JSON) before you close the page; a CSV cannot be read back in. To go on with it another time, put that file in again together with the same two PDFs: once they are compared, your review marks and notes come back.
+ブラウザには何も保存されません。確認した結果を残すには、ページを閉じる前に確認の記録（JSON）を書き出してください。CSV からは確認を続けられません。続きを確認するときは、そのファイルを同じ 2 つの PDF と一緒に入れます。比べ終わると、確認状態とメモが戻ります。
 
-## Drawings or documents
+## 図面か、文書か
 
-Whether the text flows from one version to the next decides how the two are compared. Choose one before you drop the files:
+2 つの版の間で文章が流れるかどうかで、比べ方が変わります。ドロップする前にどちらかを選びます。
 
-| Choice | For | What is compared |
+| 選ぶもの | 向いているもの | 比べるもの |
 |---|---|---|
-| **Drawings, slides, forms** | Files whose pages keep their layout: CAD drawings, slides, forms | Each page with its counterpart in the other file: the text and the lines, then the pixels, for differences the text and lines do not account for |
-| **Reports, contracts, manuals** | Files whose text flows: a sentence added on page 3 pushes what follows on to the next line or page | The text only, from beginning to end, sentence by sentence. Diagrams and pictures are not compared |
+| **図面・スライド・帳票** | 版が変わってもページのレイアウトが変わらないもの：CAD の図面、スライド、帳票 | ページごとに、もう一方の同じページと文字・線を比べ、それで説明できない見た目の違いを画素で比べます |
+| **文書・報告書・契約書** | 文章が流れるもの：3 ページ目に一文足すと、その後ろが次の行や次のページへずれるもの | 文字だけを、最初から最後まで一続きにして、文ごとに比べます。図や画像は比べません |
 
-A PDF with no text and no lines (a scan, for example) is compared page by page as a picture, whichever you choose. When the files look better suited to the other choice, the result says so and offers to compare them again that way.
+文字も線もない PDF（スキャンしたものなど）は、どちらを選んでも、ページごとに画像として比べます。もう一方の比べ方のほうが合っていそうなときは、結果にそう書かれ、その比べ方で比べ直すボタンが出ます。
 
-## Reading the result
+## 結果の見方
 
-- **The list** on the right starts with the numbers (in drawings: changes, unexplained, moved only) and how far the review has come. As you scroll down the list, the numbers and the notes go up out of sight; how far the review has come, the search and the filters stay at the top. Then each change is on one line, numbered, page by page: `30 days → 60 days`, `“bracing” removed`, `4 line segments added`. You can search it (`#12` finds item 12), and show only one kind of change, only text, line segments or pages, only what is unreviewed, OK, needs action, a false alarm or has a note, or only the changes where a number changed. In drawings, the same change of text at the same place on three pages or more (the edition in the header of every sheet, say) is one line at the top of the list, with the number of pages it is on; select it to see which pages, at the bottom.
-- **Notes above the list** appear when something needs your attention: the files may be the wrong way round (going by the dates written in them), they may compare better the other way, or some pages could not be read as text.
-- **The marks on the pages**: added and changed text in a blue box (a change shows the old value beside it), removed text in a red dashed box, moved text in gray dashed lines. In drawings, orange hatching marks an *unexplained* difference: the page looks different there, but no change to the text or lines was found there (a changed picture or fill, for example). Also in drawings, things that only moved are folded away under "Moved only": press it to show them.
-- **Three views**: Single (the new version; hold Space to see the old one), Side by side, and Overlay (drawings only: red is only in the old file, blue only in the new one; the top left of the page says so).
-- **At the bottom**: the old and the new version of the selected change side by side, the buttons OK / Needs action / False alarm (press the one pressed again to make the change unreviewed), and a note. For an unexplained difference, what is only in the old version is marked red there, and what is only in the new one blue. "Hide the crops and the note" folds it down to one line, to give the page and the list more room.
+- **一覧**（右）：いちばん上に件数（図面では 追加・削除・変更、未説明、移動のみ）と、確認がどこまで進んだかがあります。一覧を下へ送ると、件数と注意書きは上へ流れ、確認の進み具合・検索・絞り込みは上に残ります。その下に、ページごとに 1 件 1 行、番号を付けて並びます：「30日以内 → 60日以内」「「筋かい」削除」「線分 4本 追加」。検索（「#12」で番号）と、種類、対象（文字・線分・ページ）、確認状態（未確認・問題なし・要対応・誤検出・メモあり）での絞り込み、数字が変わった項目だけの表示ができます。図面では、ヘッダーの版名のように同じ文字の変更が 3 ページ以上の同じ場所にあるときは、一覧の先頭に 1 件にまとめ、何ページにあるかを書きます（どのページかは、選ぶと下の欄に出ます）。
+- **一覧の上の注意書き**：気をつけたほうがよいことがあると出ます。PDF に記録された日付から見て旧と新が逆かもしれないとき、もう一方の比べ方のほうが合っていそうなとき、文字を読み取れないページがあるときなどです。
+- **ページの上の印**：追加と変更は青い実線の枠（変更には旧の値が添えられます）、削除は赤い破線の枠、移動は灰色の破線です。図面では、オレンジの斜線が「未説明」です。見た目は違うのに、文字や線の変更としては説明できなかったところです（画像や塗りつぶしの違いなど）。また図面では、位置が動いただけのものは「移動のみ」にたたまれています。押すと表示されます。
+- **3 つの表示**：単体（新版を表示し、Space を押している間は旧版）、並列、重ね（図面のみ。赤は旧版だけに、青は新版だけにあるもの。色の意味はページの左上に出ます）。
+- **下の欄**：選んだ変更の旧と新の切り抜きを並べて表示します。問題なし・要対応・誤検出のボタンとメモ欄もここにあります（押してあるボタンをもう一度押すと未確認に戻ります）。「未説明」の切り抜きには、旧版だけにあるものが赤、新版だけにあるものが青で示されます。「切り抜きとメモをたたむ」で 1 行にたたむと、ページと一覧が広くなります。
 
-Keys: ↓ or J next change, ↑ or K previous, ← / → previous and next page (drawings), A OK, R needs action, F false alarm, U unreviewed, N next to review, ⌘Z (Ctrl+Z on Windows) undo the last mark, 1 / 2 / 3 the three views, Space (held) the old version. To go to a page, type its number in the box at the top.
+キー：↓ か J で次、↑ か K で前、← / → で前後のページ（図面）、A で問題なし、R で要対応、F で誤検出、U で未確認、N で次の未確認、⌘Z（Windows では Ctrl+Z）で確認の取り消し、1 / 2 / 3 で表示の切り替え、Space を押している間は旧版。ページを移るには、上の欄にページ番号を入力します。
 
-Mouse: in drawings the wheel zooms. In documents it scrolls, and turning it again at the end of a page goes on to the next one; Ctrl or ⌘ with the wheel, or a pinch, zooms. Drag to move the page, double-click to fit it again.
+マウス：図面ではホイールで拡大・縮小します。文書ではホイールでスクロールし、ページの終わりでもう一度回すと次のページに進みます。Ctrl か ⌘ を押しながらホイール、またはピンチで拡大・縮小します。ドラッグで移動、ダブルクリックで元の大きさに戻ります。
 
-The interface is in Japanese, English and Chinese, picked from your browser's language. Change it at the top right of the start page; the choice is kept in the address (`?lang=en`), so a bookmark keeps it.
+画面の言葉は日本語・英語・中国語で、ブラウザの言語に合わせて選ばれます。最初の画面の右上で切り替えられ、選んだ言語はアドレスに残ります（`?lang=ja`）。ブックマークしておけば、次もその言語で開きます。
 
-## Good to know
+## 知っておくこと
 
-- Desktop browsers only, at least 1280 pixels wide. So far it has been tested only in a Chromium-based browser (the engine Chrome and Edge use); Firefox and Safari have not been tested.
-- Compared as documents, only the wording is compared. Diagrams, pictures, fonts, colours, strikethrough and underlining are not, so no mark does not mean nothing changed.
-- No OCR: text that is a picture, or is drawn as shapes, cannot be read as text. The result names the pages where that happens.
-- Compared as documents, tables ruled into cells that both versions have are compared cell by cell (“71 A 1: 0.39 → 0.4 / 1.31 → 1.3”, “Row added: …”; the names of the columns are in the bar below). Compared as drawings, text that changed in a table is named by its table, row and column (“71 B 1, V(m3/m): 0.36 → 0.4”). Either way the CSV has the table, the row and the column in columns of their own. Tables without rules (financial statements with only horizontal lines, tables in papers) are not recognized: they are read cell by cell, and a changed table shows up as scattered additions and removals; a report that is mostly such tables may read better compared as drawings. Pages in several columns or with many text boxes can show changes that are not there.
-- Two files at a time.
+- パソコンのブラウザ専用です（幅 1280 ピクセル以上）。動作を確かめたのは Chromium 系のブラウザ（Chrome や Edge と同じエンジン）だけで、Firefox と Safari はまだ確かめていません。
+- 文書として比べると、比べるのは文章だけです。図、画像、フォント、色、取り消し線や下線は比べません。印がなくても、変わっていないとは限りません。
+- 文字認識（OCR）はしません。文字が画像になっていたり、図形として描かれていたりすると、文字として読めません。そうなっているページは結果に書かれます。
+- 文書として比べると、罫線でセルに区切られた表のうち両方の版にあるものは、セルごとに比べます（「71 A 1：0.39 → 0.4 ／ 1.31 → 1.3」「行追加：…」。列の名前は下の欄に出ます）。図面として比べると、表の中で変わった文字に表・行・列の名前が付きます（「71 B 1・V(m3/m)：0.36 → 0.4」）。どちらも CSV では表・行・列が別の列になります。罫線のない表（横線だけの財務諸表、論文の表など）は認識しません。セルがばらばらに読まれ、表の変更は細かい追加と削除として並びます。そういう表の多い報告書は、図面として比べたほうが読みやすいことがあります。段組みのページや、テキストボックスの多いページでは、変わっていないところが変更として出ることがあります。
+- 一度に比べられるのは 2 つです。
 
-## Building it
+## 開発
 
-You need Node.js 26.
+Node.js 26 が必要です。
 
 ```bash
 npm ci
-npm run dev        # development server
-npm test           # the tests
-npm run typecheck  # type check
-npm run build      # static files in dist/, to serve from any web server
-npm run preview    # serve the build, with its Content Security Policy
-npm run fixtures   # make the PDFs used in testing
+npm run dev        # 開発用サーバー
+npm test           # テスト
+npm run typecheck  # 型チェック
+npm run build      # dist/ に静的ファイルを作る（どのウェブサーバーからでも配信できます）
+npm run preview    # ビルドしたものを、CSP 付きで配信する
+npm run fixtures   # テストに使う PDF を作る
 ```
 
-Every push and pull request runs the tests and the build on GitHub Actions, and the main branch is published on GitHub Pages.
+プッシュとプルリクエストのたびに、GitHub Actions でテストとビルドが走ります。main ブランチは GitHub Pages に公開されます。
 
-| Folder | What is in it |
+| フォルダ | 中身 |
 |---|---|
-| `src/core` | The comparison itself: pure functions that run in a Web Worker and in Node |
-| `src/engine` | pdf.js, behind the interface in `src/core/engine.ts` |
-| `src/worker` | The Web Workers |
-| `src/ui`, `src/viewer`, `src/state` | The interface |
-| `src/i18n` | The interface text, one file per language |
-| `scripts` | Scripts that make the test PDFs and copy pdf.js's data files |
+| `src/core` | 比較の本体。Web Worker でも Node でも動く純粋関数 |
+| `src/engine` | pdf.js。`src/core/engine.ts` のインターフェースの後ろにあります |
+| `src/worker` | Web Worker |
+| `src/ui`、`src/viewer`、`src/state` | 画面 |
+| `src/i18n` | 画面の言葉。1 言語 1 ファイル |
+| `scripts` | テスト用 PDF を作るスクリプトと、pdf.js のデータファイルをコピーするスクリプト |
 
-## Licence
+## ライセンス
 
-Apache License 2.0: see [LICENSE](LICENSE) and [NOTICE](NOTICE). The built site includes `THIRD-PARTY-LICENSES.txt`, with the licences of the software it bundles (pdf.js, React, jsdiff, pixelmatch) and of pdf.js's data files.
+Apache License 2.0 です。[LICENSE](LICENSE) と [NOTICE](NOTICE) を見てください。ビルドしたサイトには `THIRD-PARTY-LICENSES.txt` が入っていて、同梱しているソフトウェア（pdf.js、React、jsdiff、pixelmatch）と pdf.js のデータファイルのライセンスが書かれています。

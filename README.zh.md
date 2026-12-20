@@ -1,12 +1,12 @@
 # PDF-diffcheck
 
-[English](README.md) | [日本語](README.ja.md) | 中文
+[日本語](README.md) | [English](README.en.md) | 中文
 
 比较一份 PDF 的旧版和新版，看哪里变了。拖入两个文件后，变更在页面上标出来，并在清单里逐项列出。可以逐项确认，再把结果导出。
 
 全部在浏览器里运行。**文件不会发送到任何地方**：没有服务器，页面也不允许连接任何别的网站。
 
-**打开：https://hackerdzc.github.io/PDF-diffcheck/**
+**打开：https://chichoarea.github.io/PDF-diffcheck/**
 
 ## 怎么用
 
