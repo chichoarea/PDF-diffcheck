@@ -1,0 +1,530 @@
+import type { FileDates } from './engine';
+import type { Rect, Similarity, Size } from './geometry';
+import type { Registration } from './registration';
+import type { PipelineParams } from './params';
+import { reflowOf } from './reflow';
+
+// The Report JSON. It is the single source of truth: the list, the markers on
+// the drawing and every export read this and nothing else.
+
+export const REPORT_FORMAT = 'pdf-sabun.report';
+export const REPORT_VERSION = 1;
+
+/** 'unexplained': the pictures differ there and no other item accounts for it. */
+export type ChangeKind = 'added' | 'removed' | 'changed' | 'moved' | 'unexplained';
+/**
+ * 'stroke': lines and curves, possibly several neighbouring ones as one item.
+ * 'region': an area of the page, for an unexplained difference.
+ * 'header', 'footer': text that stands on page after page, compared once for
+ * the whole file (flowing text only).
+ * 'table': cells of a table ruled into cells that both files have, compared
+ * cell by cell (flowing text only; see ChangeItem.table).
+ */
+export type ChangeTarget = 'text' | 'stroke' | 'page' | 'region' | 'header' | 'footer' | 'table';
+
+/**
+ * How two files are compared.
+ * 'fixed': page against page, for drawings and anything whose layout stays put.
+ * 'flow': as one text from the first page to the last, for documents in which
+ * a change pushes what follows on to the next line and page.
+ */
+export type CompareMode = 'fixed' | 'flow';
+
+/** A place in a file: a box on one of its pages. */
+export interface PageSpan {
+  /** 0-based page in that file. */
+  page: number;
+  box: Rect;
+}
+/**
+ * A verdict on a change: not reviewed yet; fine (approved); something to be
+ * done about it, a fix, a check, someone told (rejected); or nothing really
+ * changed there, the tool was wrong (dismissed). The names are those of the
+ * first two verdicts, kept for the records exported with them.
+ */
+export type ReviewStatus = 'unreviewed' | 'approved' | 'rejected' | 'dismissed';
+
+export interface TextAttrs {
+  /** Font size in points as drawn. */
+  size: number;
+  /** Baseline direction in degrees. */
+  angle: number;
+}
+
+/** One of several changes within a sentence of flowing text, or of a row of a table. */
+export interface ChangePart {
+  /** The words taken out; null where words were only put in. */
+  oldValue: string | null;
+  /** The words put in; null where words were only taken out. */
+  newValue: string | null;
+  /** A row of a table: the names of the column of the cell, and as many as tell it apart (see TableWhere). */
+  column?: string[];
+  short?: string[];
+}
+
+/**
+ * Where in a table a change is (ChangeItem.table): the row and the column
+ * by their names, as the table has them, not by their place.
+ */
+export interface TableWhere {
+  /** The title of the table: the line right above it (with a note of its unit); null where there is none. */
+  caption: string | null;
+  /**
+   * What changed: cells of a row ('cell'), of the header ('head'); a whole
+   * row or column put in or taken out ('row', 'column').
+   */
+  part: 'cell' | 'head' | 'row' | 'column';
+  /**
+   * The names of the row, from the group it is in to its own; empty for the
+   * header or a column. Those of the new file, but for a row taken out.
+   */
+  row: string[];
+  /**
+   * As few of those as tell the row from the other rows of the table
+   * (「【事業会社】 資産合計」 for 「資産の部 【事業会社】 資産合計」, beside
+   * 「資産の部 資産合計」): what a line of the list writes. Only where that is
+   * fewer than all of them.
+   */
+  rowShort?: string[];
+  /**
+   * The names of the column, from the top of the header down; empty for a
+   * row, or for cells in several columns (each part has its own).
+   */
+  column: string[];
+  /**
+   * As many of those as tell the column from the other columns of the table
+   * (「第4四半期 実績」 for 「第4四半期連結会計期間 米国会計基準 2014年度
+   * 実績」 beside 「通期 実績」): what the list writes.
+   */
+  short?: string[];
+  /** The number of the row, where a column numbers the rows (「序号」「No.」). */
+  number?: string;
+}
+
+export interface ChangeItem {
+  id: string;
+  /**
+   * Index into Report.pages. Flowing text has no pairs of pages: there it is
+   * the 0-based page of the new file the item is listed under.
+   */
+  page: number;
+  kind: ChangeKind;
+  target: ChangeTarget;
+  /** Content before / after. For text: the NFKC-normalised string. */
+  oldValue: string | null;
+  newValue: string | null;
+  /** Where it is on the old page, in old page coordinates. */
+  oldBox: Rect | null;
+  /** Where it is on the new page, in new page coordinates. */
+  newBox: Rect | null;
+  oldAttrs: TextAttrs | null;
+  newAttrs: TextAttrs | null;
+  /**
+   * How many objects the item stands for: 1, or the strokes of a group, or
+   * (flowing text) the separate changes within the one sentence.
+   */
+  count: number;
+  /**
+   * Flowing text only: every place the item is at in each file, a box for
+   * each line (for a header or footer, for each page it stands on). The side
+   * that has nothing of it has one box of no width, where it would stand.
+   * `oldBox` and `newBox` are then the first of these, or null on the side
+   * that has nothing.
+   */
+  oldSpans?: PageSpan[];
+  newSpans?: PageSpan[];
+  /**
+   * Flowing text only: the changes one by one, in the order of the text,
+   * where the item is more than one of them.
+   * - A sentence that changed in several places (`count` > 1): each place.
+   *   `oldValue` and `newValue` are those of the first, unless `sentence`.
+   * - Text that moved and was changed a little on the way: what changed in it.
+   * - A list that was numbered anew (`renumbered`): each number.
+   */
+  parts?: ChangePart[];
+  /**
+   * Flowing text only: the sentence changed in so many places that
+   * `oldValue` and `newValue` are the whole sentence, as it was and as it is.
+   */
+  sentence?: true;
+  /**
+   * Flowing text only: the items of a list were numbered anew, as happens
+   * when one of them is taken out. `oldValue` and `newValue` are the first
+   * and the last number, as 「(4)–(10)」; `count` says how many there are.
+   */
+  renumbered?: true;
+  /**
+   * Flowing text only: the sentence the change is in, as it reads in the file
+   * that has its words; cut short around the change where it is long. None
+   * where the change is a sentence of its own or the whole sentence, nor for
+   * text that moved, a list numbered anew, headers and footers.
+   */
+  context?: string;
+  /**
+   * Where in a table the change is. Flowing text, a change to a table (target
+   * 'table'): the cells of one row are one item, like the changes of one
+   * sentence, each a part with its column. Page by page, text in a table of
+   * its sheet (target 'text'): one cell (see tables/place.ts).
+   */
+  table?: TableWhere;
+  /**
+   * Page by page only: the other pairs of pages (indices into Report.pages,
+   * in order) the same change stands on, at the same place: the edition in
+   * the header of every sheet, the date in each title block. The item is that
+   * of the first page it is on (`page`); its boxes are those it has there.
+   * None where it is on one page only. See repeats.ts.
+   */
+  repeats?: number[];
+  review: { status: ReviewStatus; note: string };
+}
+
+/** The pairs of pages an item is on: its own, and those it repeats on (see ChangeItem.repeats). */
+export const pagesOf = (item: Pick<ChangeItem, 'page' | 'repeats'>): number[] =>
+  item.repeats ? [item.page, ...item.repeats] : [item.page];
+
+/** The item is on the pair of pages `page`: its own, or one it repeats on. */
+export const isOnPage = (item: Pick<ChangeItem, 'page' | 'repeats'>, page: number): boolean =>
+  item.page === page || (item.repeats?.includes(page) ?? false);
+
+export interface PageReport {
+  index: number;
+  /** 0-based page index in each file; null when that file has no such page. */
+  old: number | null;
+  new: number | null;
+  oldSize: Size | null;
+  newSize: Size | null;
+  /** Maps old page coordinates onto the new page: what the pages are shown under. */
+  transform: Similarity;
+  /**
+   * What the old page was compared under. The same as `transform` unless the
+   * lines showed that the two directions were scaled a little differently.
+   */
+  registration: Registration;
+  /**
+   * How the transform was found: from `anchors` labels that occur once on
+   * both pages, of which `inliers` agree with it. Where far fewer agree than
+   * there are, only part of the page kept together.
+   */
+  alignment: { method: 'identity' | 'text-anchors' | 'none'; anchors: number; inliers: number };
+  /** Visible objects that were compared, after normalisation. */
+  textCount: { old: number; new: number };
+  strokeCount: { old: number; new: number };
+  /**
+   * The share of each page (0…1) that pictures cover (see imageShare).
+   * Missing from a Report written before it was recorded.
+   */
+  imageShare?: { old: number; new: number };
+  /** Objects in the file that cannot be seen and were left out. */
+  hidden: { old: HiddenCount; new: HiddenCount };
+  /** The pixel comparison; null for a page only one file has. */
+  residual: ResidualCount | null;
+}
+
+export interface ResidualCount {
+  /** The pictures compared: pixels per point, and their size in pixels. */
+  scale: number;
+  width: number;
+  height: number;
+  /** Pixels that differ. */
+  differing: number;
+  /** Of those, pixels in the regions reported as unexplained. */
+  unexplained: number;
+}
+
+export interface HiddenCount {
+  texts: number;
+  strokes: number;
+}
+
+export interface FileReport extends FileDates {
+  name: string;
+  sha256: string;
+  byteLength: number;
+  pageCount: number;
+  /** No page holds any text or vector path: only pixels can be compared. */
+  imageOnly: boolean;
+}
+
+/** What the flowing-text comparison read of one page. */
+export interface FlowPageReport {
+  size: Size;
+  /** Visible text runs on the page. */
+  textCount: number;
+  /** Visible lines and curves on the page. They are not compared: this only says how much is not. */
+  strokeCount: number;
+  /** Of those text runs, the ones taken as header, footer or page number. */
+  furnitureCount: number;
+  hidden: HiddenCount;
+}
+
+export interface FlowFileReport {
+  pages: FlowPageReport[];
+  /** Words and punctuation marks of the text that was compared. */
+  tokens: number;
+  /** Different headers and footers found, and page numbers dropped. */
+  headers: number;
+  footers: number;
+  pageNumbers: number;
+}
+
+export interface FlowReport {
+  old: FlowFileReport;
+  new: FlowFileReport;
+  /** Stretches too different to compare word by word: reported as replaced. */
+  coarse: number;
+  /**
+   * Tables ruled into cells found in each file (one that goes on over a page
+   * break counted once), and how many of them both files have: those are
+   * compared cell by cell, and their text is not compared as flowing text.
+   * Missing from a Report written before tables were compared.
+   */
+  tables?: { old: number; new: number; compared: number };
+}
+
+export interface Report {
+  format: typeof REPORT_FORMAT;
+  formatVersion: typeof REPORT_VERSION;
+  tool: { name: string; version: string };
+  createdAt: string;
+  /** How the files were compared. */
+  mode: CompareMode;
+  /**
+   * What was compared. Where one of these is false, changes of that kind are
+   * not in the report: no item does not mean no change. Flowing text compares
+   * the text and nothing else, so a figure that was replaced goes unreported.
+   */
+  compared: { text: boolean; strokes: boolean; pixels: boolean };
+  params: PipelineParams;
+  files: { old: FileReport; new: FileReport };
+  /** The pairs of pages that were compared. Empty for flowing text. */
+  pages: PageReport[];
+  /** Flowing text only. */
+  flow?: FlowReport;
+  items: ChangeItem[];
+  warnings: string[];
+}
+
+/**
+ * Page by page: text that is the same as it was, drawn at another size or
+ * angle (and so, mostly, in another place): 書式変更, not a change of its words.
+ */
+export const isRestyled = (item: ChangeItem): boolean =>
+  item.target === 'text' && item.kind === 'changed' && item.oldValue !== null && item.oldValue === item.newValue;
+
+/**
+ * Flowing text: text that moved and was changed a little on the way (see
+ * ChangeItem.parts). One item, a move, that is also a change of its words.
+ */
+export const movedAndChanged = (item: Pick<ChangeItem, 'kind' | 'parts'>): boolean =>
+  item.kind === 'moved' && item.parts !== undefined && item.parts.length > 0;
+
+export interface Summary {
+  /** 変更: added + removed + changed; for flowing text, moved as well. */
+  changes: number;
+  /** 未説明. */
+  unexplained: number;
+  /** 移動のみ. */
+  moved: number;
+}
+
+const median = (values: readonly number[]) =>
+  values.length === 0 ? 0 : [...values].sort((a, b) => a - b)[values.length >> 1]!;
+
+/**
+ * Why the other way of comparing is suggested.
+ * 'reflow': text compared page by page that was broken into lines or pages anew.
+ * 'drawing': flowing text whose pages are full of lines.
+ * 'textless': flowing text most pages of which have no text to compare.
+ */
+export type SuggestReason = 'reflow' | 'drawing' | 'textless';
+
+export interface Suggestion {
+  mode: CompareMode;
+  why: SuggestReason;
+}
+
+/**
+ * The other way of comparing, where the files look as if they were made for
+ * it, and why; null where there is nothing to say. Which way to compare is
+ * the user's choice and stays so: this is for a note beside the result,
+ * shown to someone who may have picked the wrong one without a way to notice.
+ *
+ * What tells the two kinds of file apart is how much is drawn on a page:
+ * a drawing has hundreds of lines, a page of text has none or the rules of
+ * a table. Pages that are pictures (a scanned book) have no text to compare
+ * as flowing text; page by page, they are compared as they look.
+ */
+export function suggestedMode(
+  report: Pick<Report, 'mode' | 'params' | 'pages' | 'flow' | 'items' | 'files'>,
+): Suggestion | null {
+  const { suggest } = report.params;
+  if (report.mode === 'flow') {
+    const pages = report.flow?.new.pages ?? [];
+    if (median(pages.map((page) => page.strokeCount ?? 0)) >= suggest.drawingStrokes) {
+      return { mode: 'fixed', why: 'drawing' };
+    }
+    const textless = textlessPages(report);
+    const most = (side: 'old' | 'new') => {
+      const count = report.flow?.[side].pages.length ?? 0;
+      return count > 0 && textless[side].length >= count * suggest.textlessShare;
+    };
+    return most('old') || most('new') ? { mode: 'fixed', why: 'textless' } : null;
+  }
+  if (report.files.old.imageOnly || report.files.new.imageOnly) return null;
+  const pages = report.pages.filter((page) => page.new !== null);
+  if (pages.length === 0) return null;
+  if (median(pages.map((page) => page.strokeCount.new)) > suggest.documentStrokes) return null;
+  // Pages of text, then. Compared page by page they are fine as long as each
+  // line stayed the line it was. Where the text was broken into lines
+  // differently or pushed on to the next page, the lines that are gone stand
+  // in the new text all the same. Many changes alone do not say it (the
+  // prices of a form, each changed where it stands), and neither does a page
+  // more or less: pages are paired.
+  const told = ({ lines, same }: { lines: number; same: number }) =>
+    same >= suggest.reflowLines && same >= lines * suggest.reflowShare;
+  const reflow = reflowOf(report.items, suggest.reflowLength);
+  // On one page, or a little on every page: a line more pushes one line over each page end.
+  const all = { lines: 0, same: 0 };
+  for (const page of reflow.values()) {
+    if (told(page)) return { mode: 'flow', why: 'reflow' };
+    all.lines += page.lines;
+    all.same += page.same;
+  }
+  return told(all) ? { mode: 'flow', why: 'reflow' } : null;
+}
+
+/** Pages of each file (0-based), for a note that names them. */
+export interface SidePages {
+  old: number[];
+  new: number[];
+}
+
+/**
+ * Flowing text: the pages that have no text of their own to compare, in each
+ * file, and so were not compared at all. Their text, if they show any, is a
+ * picture or drawn as shapes; or they are figures, or blank. A header or a
+ * page number is not text of the page's own. None for pages compared page by
+ * page, where a page without text is compared as it looks.
+ */
+export function textlessPages(report: Pick<Report, 'mode' | 'flow'>): SidePages {
+  if (report.mode !== 'flow' || !report.flow) return { old: [], new: [] };
+  const of = (pages: readonly FlowPageReport[]) =>
+    pages.flatMap((page, n) => (page.textCount - page.furnitureCount <= 0 ? [n] : []));
+  return { old: of(report.flow.old.pages), new: of(report.flow.new.pages) };
+}
+
+/**
+ * Page by page: the pages whose text is drawn as shapes, in each file. Such a
+ * page has no text, against a page that has, and many more lines than it
+ * (see SuggestParams.outlinedStrokes): its words are compared as lines, and
+ * every one of them is a line added or removed. None for flowing text.
+ */
+export function outlinedPages(report: Pick<Report, 'mode' | 'params' | 'pages'>): SidePages {
+  const found: SidePages = { old: [], new: [] };
+  if (report.mode !== 'fixed') return found;
+  const least = report.params.suggest.outlinedStrokes;
+  for (const page of report.pages) {
+    if (page.old === null || page.new === null) continue;
+    for (const [side, other] of [['old', 'new'], ['new', 'old']] as const) {
+      if (page.textCount[side] !== 0 || page.textCount[other] === 0) continue;
+      const more = page.strokeCount[side] - page.strokeCount[other];
+      if (more >= Math.max(least, page.textCount[other])) found[side].push(page[side]!);
+    }
+  }
+  return found;
+}
+
+/**
+ * Page by page: the pages that are a picture of their text, in each file.
+ * Such a page has no text and is mostly covered by pictures (see
+ * SuggestParams.picturedShare), against a page with text that is not: every
+ * text of that one is listed as added (or removed). A page whose text is drawn
+ * as shapes is said so by outlinedPages. None for flowing text, and none of a
+ * file that is nothing but pictures: that is said once, of the whole file.
+ */
+export function picturedPages(report: Pick<Report, 'mode' | 'params' | 'pages' | 'files'>): SidePages {
+  const found: SidePages = { old: [], new: [] };
+  if (report.mode !== 'fixed') return found;
+  const least = report.params.suggest.picturedShare;
+  const outlined = outlinedPages(report);
+  for (const page of report.pages) {
+    const share = page.imageShare;
+    if (page.old === null || page.new === null || !share) continue;
+    for (const [side, other] of [['old', 'new'], ['new', 'old']] as const) {
+      if (report.files[side].imageOnly) continue;
+      if (page.textCount[side] !== 0 || page.textCount[other] === 0) continue;
+      if (share[side] < least || share[other] >= least) continue;
+      if (outlined[side].includes(page[side]!)) continue;
+      found[side].push(page[side]!);
+    }
+  }
+  return found;
+}
+
+/** Page by page: the pages of each file an item is on (0-based, in order), its own and those it repeats on. */
+export function sidePagesOf(
+  item: Pick<ChangeItem, 'page' | 'repeats'>,
+  pages: readonly Pick<PageReport, 'old' | 'new'>[],
+): SidePages {
+  const side = (which: 'old' | 'new') =>
+    pagesOf(item)
+      .map((index) => pages[index]?.[which])
+      .filter((at): at is number => at != null)
+      .sort((a, b) => a - b);
+  return { old: side('old'), new: side('new') };
+}
+
+/**
+ * Pages (0-based, in order) as runs of pages that follow one another, for a
+ * note to name them: [first, last] of each. Where there are more than `most`
+ * runs, the first `most` - 1 of them, and how many pages are left unnamed.
+ */
+export function pageRuns(pages: readonly number[], most: number): { runs: [number, number][]; more: number } {
+  const runs: [number, number][] = [];
+  for (const page of pages) {
+    const last = runs.at(-1);
+    if (last && last[1] === page - 1) last[1] = page;
+    else runs.push([page, page]);
+  }
+  if (runs.length <= most) return { runs, more: 0 };
+  const named = runs.slice(0, most - 1);
+  return { runs: named, more: pages.length - named.reduce((sum, [first, last]) => sum + last - first + 1, 0) };
+}
+
+/**
+ * The dates that say the old file is the newer of the two, for a note that
+ * the files may have been dropped the wrong way round; null where nothing
+ * says so. The old file has to say it was made or last changed more than
+ * `after` milliseconds later than the new one, and neither of its dates may
+ * say it is older: an old file saved again keeps the date it was made.
+ * Two files exported in one go are seconds apart, in either order, and say
+ * nothing. The date of the last change is the one given where both say so.
+ */
+export function swappedDates(
+  files: { old: FileDates; new: FileDates },
+  after: number,
+): { old: string; new: string } | null {
+  let said: { old: string; new: string } | null = null;
+  for (const key of ['modified', 'created'] as const) {
+    const old = files.old[key];
+    const now = files.new[key];
+    if (old === null || now === null) continue;
+    const later = Date.parse(old) - Date.parse(now);
+    if (Number.isNaN(later)) continue;
+    if (later < -after) return null;
+    if (later > after) said ??= { old, new: now };
+  }
+  return said;
+}
+
+export function summarize(items: readonly ChangeItem[], mode: CompareMode = 'fixed'): Summary {
+  // In flowing text a move is a change like any other: there is no "only moved".
+  if (mode === 'flow') return { changes: items.length, unexplained: 0, moved: 0 };
+  let moved = 0;
+  let unexplained = 0;
+  for (const item of items) {
+    if (item.kind === 'moved') moved++;
+    else if (item.kind === 'unexplained') unexplained++;
+  }
+  return { changes: items.length - moved - unexplained, unexplained, moved };
+}
