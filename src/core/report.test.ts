@@ -4,6 +4,9 @@ import {
   outlinedPages,
   pageRuns,
   picturedPages,
+  repennedPages,
+  throughTextPages,
+  styleChange,
   suggestedMode,
   swappedDates,
   textlessPages,
@@ -223,6 +226,36 @@ describe('outlinedPages', () => {
   });
 });
 
+describe('repennedPages', () => {
+  const penned = (index: number, widths: boolean, dashes: boolean) => ({ ...fixedPage(80, 500, index), pens: { widths, dashes } }) as PageReport;
+
+  it('gives the pages whose lines are drawn otherwise all over, by their number in the new file, and in what', () => {
+    const report = fixed([penned(0, false, false), { ...penned(1, true, false), new: 2 }, penned(3, true, false)], []);
+    expect(repennedPages(report)).toEqual({ pages: { old: [], new: [2, 3] }, widths: true, dashes: false });
+    expect(repennedPages(fixed([penned(0, false, true), penned(1, true, false)], []))).toEqual({ pages: { old: [], new: [0, 1] }, widths: true, dashes: true });
+  });
+
+  it('gives none where the pens are the same, the Report does not say, or it is flowing text', () => {
+    expect(repennedPages(fixed([penned(0, false, false)], []))).toBeNull();
+    expect(repennedPages(fixed([fixedPage(80, 500)], []))).toBeNull();
+    expect(repennedPages(flow([0, 2000]))).toBeNull();
+  });
+});
+
+describe('throughTextPages', () => {
+  const page = (index: number, throughText?: number) => ({ ...fixedPage(80, 500, index), throughText }) as PageReport;
+
+  it('gives the pages where a line stops for a text in one version only, and at how many places', () => {
+    expect(throughTextPages(fixed([page(0, 0), { ...page(1, 3), new: 2 }, page(3, 1)], []))).toEqual({ pages: { old: [], new: [2, 3] }, places: 4 });
+  });
+
+  it('gives none where there are none, the Report does not say, or it is flowing text', () => {
+    expect(throughTextPages(fixed([page(0, 0)], []))).toBeNull();
+    expect(throughTextPages(fixed([page(0)], []))).toBeNull();
+    expect(throughTextPages(flow([0, 2000]))).toBeNull();
+  });
+});
+
 describe('picturedPages', () => {
   /** A pair of pages: texts, lines and the share of each covered by pictures. */
   const pictured = (
@@ -265,6 +298,52 @@ describe('picturedPages', () => {
   it('leaves out a file that is nothing but pictures: that is said once, of the whole file', () => {
     const page = pictured(0, { texts: 0, pictures: 1 }, { texts: 26, strokes: 3, pictures: 0.1 });
     expect(picturedPages(fixed([page], [], 1, true))).toEqual({ old: [], new: [] });
+  });
+});
+
+describe('styleChange', () => {
+  const restyled = (old: [size: number, angle: number], now: [size: number, angle: number], over: Partial<ChangeItem> = {}) =>
+    styleChange({
+      kind: 'changed',
+      target: 'text',
+      oldValue: '配管',
+      newValue: '配管',
+      oldAttrs: { size: old[0], angle: old[1] },
+      newAttrs: { size: now[0], angle: now[1] },
+      ...over,
+    } as ChangeItem);
+
+  it('gives the size as it was and as it is, rounded as it is read', () => {
+    expect(restyled([11.04, 0], [10.32, 0])).toEqual({ size: [11, 10.3], turn: null });
+    expect(restyled([9.96, -90], [10.56, -90])).toEqual({ size: [10, 10.6], turn: null });
+  });
+  it('gives as many decimals as it takes to tell the two apart', () => {
+    expect(restyled([1.04, 0], [0.96, 0])).toEqual({ size: [1.04, 0.96], turn: null });
+    expect(restyled([0.054, 0], [0.051, 0])).toEqual({ size: [0.054, 0.051], turn: null });
+  });
+  it('is none where the letters look as large as they were', () => {
+    expect(restyled([8.16, 0], [8.52, 0])).toBeNull();
+  });
+  it('gives how far the text was turned, clockwise as the page is seen', () => {
+    // A direction of -90 reads upwards.
+    expect(restyled([10, 0], [10, -90])).toEqual({ size: null, turn: -90 });
+    expect(restyled([10, -90], [10, 0])).toEqual({ size: null, turn: 90 });
+    expect(restyled([10, 170], [10, -175])).toEqual({ size: null, turn: 15 });
+    expect(restyled([10, 0], [10, 180])).toEqual({ size: null, turn: 180 });
+    expect(restyled([10, 180], [10, 0])).toEqual({ size: null, turn: 180 });
+  });
+  it('leaves out what the comparison takes to be the same', () => {
+    // 1 % larger, and a hundredth of a degree: rounding of the software that wrote the file.
+    expect(restyled([10, 0], [10.1, 45])).toEqual({ size: null, turn: 45 });
+    expect(restyled([10, 0], [12, 0.01])).toEqual({ size: [10, 12], turn: null });
+  });
+  it('is nothing for any other item', () => {
+    expect(restyled([11, 0], [10, 0], { newValue: '給排水' })).toBeNull();
+    // Other spaces between its letters are no other words, but two figures are not one.
+    expect(restyled([11, 0], [10, 0], { oldValue: '100 - 200', newValue: '100-200' })).toEqual({ size: [11, 10], turn: null });
+    expect(restyled([11, 0], [10, 0], { oldValue: '1 200', newValue: '1200' })).toBeNull();
+    expect(restyled([11, 0], [10, 0], { kind: 'moved' })).toBeNull();
+    expect(restyled([11, 0], [10, 0], { oldAttrs: null })).toBeNull();
   });
 });
 

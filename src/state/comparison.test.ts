@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { ChangeItem, PageReport, Report } from '../core/report';
 import { DEFAULT_PARAMS } from '../core/params';
-import { EMPTY_COMPARISON, applyEvent, markExported, restoreReviews, setReview } from './comparison';
+import {
+  EMPTY_COMPARISON,
+  applyEvent,
+  carryReviews,
+  markedCount,
+  markExported,
+  restoreReviews,
+  setReview,
+  setReviews,
+} from './comparison';
 
 const page = (index: number): PageReport => ({
   index,
@@ -268,6 +277,45 @@ describe('setReview', () => {
   });
 });
 
+describe('setReviews', () => {
+  const finished = () => {
+    const items = [item('p1-1', 0), item('p1-2', 0), item('p2-1', 1)];
+    let state = applyEvent(EMPTY_COMPARISON, { type: 'page', page: page(0), items: items.slice(0, 2), repeated: [], absorbed: [] });
+    state = applyEvent(state, { type: 'page', page: page(1), items: items.slice(2), repeated: [], absorbed: [] });
+    return applyEvent(state, { type: 'done', report: report([page(0), page(1)], items) });
+  };
+
+  it('marks several items in one go, each with its own note', () => {
+    const before = finished();
+    const after = setReviews(
+      before,
+      new Map([
+        ['p1-1', { status: 'rejected' as const, note: '台帳' }],
+        ['p1-2', { status: 'rejected' as const }],
+      ]),
+    );
+    expect(after.report!.items.map((it) => it.review)).toEqual([
+      { status: 'rejected', note: '台帳' },
+      { status: 'rejected', note: '' },
+      { status: 'unreviewed', note: '' },
+    ]);
+    expect(after.items).toBe(after.report!.items);
+    expect(after.itemsByPage[0]).toEqual(after.items.slice(0, 2));
+    expect(after.unsaved).toBe(true);
+    // What it does not touch stays the same objects: nothing of it is drawn anew.
+    expect(after.itemsByPage[1]).toBe(before.itemsByPage[1]);
+    expect(after.items[2]).toBe(before.items[2]);
+  });
+
+  it('changes nothing where no item gets another status or note', () => {
+    const before = finished();
+    expect(setReviews(before, new Map())).toBe(before);
+    expect(
+      setReviews(before, new Map([['nope', { status: 'approved' as const }], ['p1-1', { status: 'unreviewed' as const, note: '' }]])),
+    ).toBe(before);
+  });
+});
+
 describe('restoreReviews', () => {
   const finished = () => {
     let state = applyEvent(EMPTY_COMPARISON, { type: 'page', page: page(0), items: [item('p1-1', 0), item('p1-2', 0)], repeated: [], absorbed: [] });
@@ -299,5 +347,59 @@ describe('restoreReviews', () => {
     const marked = setReview(finished(), 'p2-1', { note: '今回' });
     const state = restoreReviews(marked, new Map([['p1-1', { status: 'approved' as const, note: '' }]]));
     expect(state.unsaved).toBe(true);
+  });
+});
+
+describe('carryReviews', () => {
+  const run = () => {
+    let state = applyEvent(EMPTY_COMPARISON, { type: 'page', page: page(0), items: [item('p1-1', 0), item('p1-2', 0)], repeated: [], absorbed: [] });
+    state = applyEvent(state, { type: 'page', page: page(1), items: [item('p2-1', 1)], repeated: [], absorbed: [] });
+    return applyEvent(state, {
+      type: 'done',
+      report: report([page(0), page(1)], [item('p1-1', 0), item('p1-2', 0), item('p2-1', 1)]),
+    });
+  };
+
+  it('puts back the marks of the same comparison left before it was done, and whether they were saved', () => {
+    // Left after one page, two marks given, one of them saved.
+    let left = applyEvent(EMPTY_COMPARISON, { type: 'page', page: page(0), items: [item('p1-1', 0), item('p1-2', 0)], repeated: [], absorbed: [] });
+    left = markExported(setReview(left, 'p1-1', { status: 'approved' }));
+    left = setReview(left, 'p1-2', { status: 'rejected', note: '確認' });
+    const back = carryReviews(run(), left);
+    expect(back.report!.items.map((one) => one.review)).toEqual([
+      { status: 'approved', note: '' },
+      { status: 'rejected', note: '確認' },
+      { status: 'unreviewed', note: '' },
+    ]);
+    expect(back.itemsByPage[0]![1]).toBe(back.items[1]);
+    expect(back).toMatchObject({ unsaved: true, exported: true });
+  });
+
+  it('keeps a mark given again meanwhile over the one left', () => {
+    const left = setReview(run(), 'p1-1', { status: 'approved' });
+    const again = setReview(run(), 'p1-1', { status: 'dismissed' });
+    expect(carryReviews(again, left).items[0]!.review.status).toBe('dismissed');
+  });
+
+  it('puts each mark back once, as its item comes in: one taken back since stays so', () => {
+    const left = setReview(setReview(run(), 'p1-1', { status: 'approved' }), 'p2-1', { status: 'rejected' });
+    const first = applyEvent(EMPTY_COMPARISON, { type: 'page', page: page(0), items: [item('p1-1', 0), item('p1-2', 0)], repeated: [], absorbed: [] });
+    let state = carryReviews(first, left, EMPTY_COMPARISON);
+    expect(state.items[0]!.review.status).toBe('approved');
+    state = setReview(state, 'p1-1', { status: 'unreviewed' });
+    const before = state;
+    state = applyEvent(state, { type: 'page', page: page(1), items: [item('p2-1', 1)], repeated: [], absorbed: [] });
+    state = carryReviews(state, left, before);
+    expect(state.items.map((one) => one.review.status)).toEqual(['unreviewed', 'unreviewed', 'rejected']);
+    expect(carryReviews(state, left, state)).toBe(state);
+  });
+});
+
+describe('markedCount', () => {
+  it('counts the items with a verdict or a note', () => {
+    let state = applyEvent(EMPTY_COMPARISON, { type: 'page', page: page(0), items: [item('p1-1', 0), item('p1-2', 0), item('p1-3', 0)], repeated: [], absorbed: [] });
+    expect(markedCount(state)).toBe(0);
+    state = setReview(setReview(state, 'p1-1', { status: 'approved' }), 'p1-3', { note: '後で' });
+    expect(markedCount(state)).toBe(2);
   });
 });

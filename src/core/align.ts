@@ -51,13 +51,64 @@ const roundTo = (value: number, digits: number) => {
 const MAX_ANCHORS = 2000;
 const MAX_HYPOTHESES = 240;
 // Two anchors closer than this (points) say too little about the scale.
-const MIN_BASELINE = 10;
+export const MIN_BASELINE = 10;
 
-interface Anchor {
+/** A label that occurs exactly once on both pages: where it is on the old one, and on the new. */
+export interface Anchor {
   p: Point;
   q: Point;
   /** New text size over old text size; 0 if unknown. */
   ratio: number;
+}
+
+export function anchorsOf(older: readonly TextEntity[], newer: readonly TextEntity[]): Anchor[] {
+  const count = (items: readonly TextEntity[]) => {
+    const seen = new Map<string, { n: number; at: TextEntity }>();
+    for (const t of items) {
+      const entry = seen.get(t.text);
+      if (entry) entry.n++;
+      else seen.set(t.text, { n: 1, at: t });
+    }
+    return seen;
+  };
+  const inOld = count(older);
+  const inNew = count(newer);
+
+  const anchors: Anchor[] = [];
+  for (const [text, o] of inOld) {
+    const n = inNew.get(text);
+    if (o.n !== 1 || n?.n !== 1) continue;
+    anchors.push({
+      p: { x: o.at.x, y: o.at.y },
+      q: { x: n.at.x, y: n.at.y },
+      ratio: o.at.size > 0 && n.at.size > 0 ? n.at.size / o.at.size : 0,
+    });
+  }
+  return anchors;
+}
+
+/** The anchors in order down the page, and no more of them than are worked with. */
+export function sampled(all: readonly Anchor[]): Anchor[] {
+  const anchors = [...all].sort((a, b) => a.p.x + a.p.y - (b.p.x + b.p.y) || a.p.x - b.p.x);
+  if (anchors.length <= MAX_ANCHORS) return anchors;
+  const stride = anchors.length / MAX_ANCHORS;
+  return Array.from({ length: MAX_ANCHORS }, (_, i) => anchors[Math.floor(i * stride)]!);
+}
+
+/** Two at a time in a fixed pattern, near ones and far ones: those that are `apart` enough to say something about a scale. */
+export function* twoOf(anchors: readonly Anchor[], apart: (dx: number, dy: number) => boolean): Generator<[Anchor, Anchor]> {
+  const n = anchors.length;
+  const steps = [n >> 1, 1, 2, 3, 5, 8, 13, 21].filter((step) => step > 0 && step < n);
+  let tried = 0;
+  for (const step of steps) {
+    for (let i = 0; i < n && tried < MAX_HYPOTHESES; i++) {
+      const a = anchors[i]!;
+      const b = anchors[(i + step) % n]!;
+      if (!apart(b.p.x - a.p.x, b.p.y - a.p.y)) continue;
+      tried++;
+      yield [a, b];
+    }
+  }
 }
 
 /**
@@ -80,37 +131,12 @@ export function alignTexts(
   newer: readonly TextEntity[],
   params: AlignParams,
 ): Alignment {
-  const count = (items: readonly TextEntity[]) => {
-    const seen = new Map<string, { n: number; at: TextEntity }>();
-    for (const t of items) {
-      const entry = seen.get(t.text);
-      if (entry) entry.n++;
-      else seen.set(t.text, { n: 1, at: t });
-    }
-    return seen;
-  };
-  const inOld = count(older);
-  const inNew = count(newer);
-
-  let anchors: Anchor[] = [];
-  for (const [text, o] of inOld) {
-    const n = inNew.get(text);
-    if (o.n !== 1 || n?.n !== 1) continue;
-    anchors.push({
-      p: { x: o.at.x, y: o.at.y },
-      q: { x: n.at.x, y: n.at.y },
-      ratio: o.at.size > 0 && n.at.size > 0 ? n.at.size / o.at.size : 0,
-    });
-  }
-  const total = anchors.length;
+  const all = anchorsOf(older, newer);
+  const total = all.length;
   const none: Alignment = { transform: IDENTITY, anchors: total, inliers: 0, method: 'none' };
   if (total < params.minAnchors) return none;
 
-  anchors.sort((a, b) => a.p.x + a.p.y - (b.p.x + b.p.y) || a.p.x - b.p.x);
-  if (anchors.length > MAX_ANCHORS) {
-    const stride = anchors.length / MAX_ANCHORS;
-    anchors = Array.from({ length: MAX_ANCHORS }, (_, i) => anchors[Math.floor(i * stride)]!);
-  }
+  const anchors = sampled(all);
   const n = anchors.length;
   /** Counts among the sampled anchors, as a count among all of them. */
   const ofAll = (inliers: number) => (n === total ? inliers : Math.round((inliers * total) / n));
@@ -147,18 +173,9 @@ export function alignTexts(
   };
 
   // Candidates through pairs of anchors: any scale, any translation.
-  const steps = [n >> 1, 1, 2, 3, 5, 8, 13, 21].filter((step) => step > 0 && step < n);
-  let tried = 0;
-  for (const step of steps) {
-    for (let i = 0; i < n && tried < MAX_HYPOTHESES; i++) {
-      const a = anchors[i]!;
-      const b = anchors[(i + step) % n]!;
-      const before = Math.hypot(a.p.x - b.p.x, a.p.y - b.p.y);
-      if (before < MIN_BASELINE) continue;
-      tried++;
-      const scale = Math.hypot(a.q.x - b.q.x, a.q.y - b.q.y) / before;
-      consider({ scale, dx: a.q.x - a.p.x * scale, dy: a.q.y - a.p.y * scale });
-    }
+  for (const [a, b] of twoOf(anchors, (dx, dy) => Math.hypot(dx, dy) >= MIN_BASELINE)) {
+    const scale = Math.hypot(a.q.x - b.q.x, a.q.y - b.q.y) / Math.hypot(a.p.x - b.p.x, a.p.y - b.p.y);
+    consider({ scale, dx: a.q.x - a.p.x * scale, dy: a.q.y - a.p.y * scale });
   }
 
   // Candidates through single anchors, with the scale the text sizes give

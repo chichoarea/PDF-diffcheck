@@ -6,10 +6,16 @@ const labels: CsvLabels = {
   header: ['番号', '旧ページ', '新ページ', '種別', '旧', '新', '状態', 'メモ'],
   kind: { added: '追加', removed: '削除', changed: '変更', moved: '移動のみ', unexplained: '未説明' },
   status: { unreviewed: '未確認', approved: '問題なし', rejected: '要対応', dismissed: '誤検出' },
+  place: '位置',
+  placeOf: ({ where }) => where?.figure ?? (where ? 'ページ右上' : ''),
   strokes: (count) => `線分 ${count}`,
   page: 'ページ',
   movedText: '移動',
+  apart: (kind) => `${kind}（内容は別）`,
   restyled: '書式変更',
+  // No-break spaces, as the texts of the screen have them.
+  restyledTo: ({ size, turn }) =>
+    `${size ? `${size[0]}\u00a0→\u00a0${size[1]}\u00a0pt` : ''}${turn === null ? '' : `turned ${turn}°`}`,
   movedChanged: '移動・変更',
   renumbered: '番号変更',
   inHeader: (kind) => `ヘッダー ${kind}`,
@@ -17,6 +23,8 @@ const labels: CsvLabels = {
   inTable: (kind) => `表 ${kind}`,
   tableRow: (kind) => `表の行 ${kind}`,
   tableColumn: (kind) => `表の列 ${kind}`,
+  wholeTable: (kind) => `表全体 ${kind}`,
+  relaid: 'レイアウト変更',
   tableNames: ['表', '行', '列'],
   tableHead: '見出し',
   several: (kind, count) => `${kind}（${count}か所）`,
@@ -156,6 +164,22 @@ describe('reportToCsv', () => {
     expect(lines(csv).slice(1, 3)).toEqual(['1,1–3・5,2–4・6,変更,910,1820,問題なし,', '2,4,5,変更,910,1820,未確認,']);
   });
 
+  it('says where on its sheet a change is, next to the pages, where the report tells it of any', () => {
+    const where = { part: { x: 2, y: 0 } } as const;
+    const table = { part: 'cells', caption: '建具表', row: ['AW-1'], column: ['数量'] } as const;
+    const items = [
+      item({ where: { ...where, figure: '1階平面図' } }),
+      item({ id: 'p1-2', target: 'table', oldValue: '3', newValue: '4', table: table as unknown as ChangeItem['table'], where }),
+      item({ id: 'p2-1', page: 1, target: 'page', kind: 'added', oldValue: null, newValue: null }),
+    ];
+    const rows = lines(reportToCsv({ items, pages: pages([0, 0], [null, 1]) }, labels));
+    expect(rows[0]).toBe('番号,旧ページ,新ページ,位置,種別,旧,新,表,行,列,状態,メモ');
+    expect(rows[1]).toBe('1,1,1,1階平面図,変更,910,1820,,,,未確認,');
+    // Of a change in a table too, a line for each cell of it; of a whole page there is nothing to tell.
+    expect(rows[2]).toBe('2,1,1,ページ右上,表 変更,3,4,建具表,AW-1,数量,未確認,');
+    expect(rows[3]).toBe('3,,2,,追加,,ページ,,,,未確認,');
+  });
+
   it('gives the page number each file has for the page, and none where it has no such page', () => {
     const csv = reportToCsv({
       // Old page 2 was taken out; from there on the new file is one page behind.
@@ -212,7 +236,7 @@ describe('reportToCsv', () => {
     ]);
   });
 
-  it('writes the cells of a table that changed with their columns, and the table, row and column in columns of their own', () => {
+  it('writes a change to a table a line per cell: its value, its table, row and column in columns of their own', () => {
     const at = (page: number) => [{ page, box: { x: 0, y: 0, width: 10, height: 10 } }];
     const table = (part: 'cell' | 'head' | 'row' | 'column', row: string[], column: string[]) => ({
       caption: '数量表',
@@ -230,18 +254,45 @@ describe('reportToCsv', () => {
             target: 'table',
             oldValue: '0.39',
             newValue: '0.4',
-            count: 2,
+            count: 3,
             parts: [
               { oldValue: '0.39', newValue: '0.4', column: ['コンクリート量', 'V(m3/m)'] },
               { oldValue: '1.31', newValue: '1.3', column: ['型枠面積', 'A(m2/m)'] },
+              { oldValue: null, newValue: '2.5', column: ['鉄筋'] },
             ],
             oldSpans: at(2),
             newSpans: at(2),
             table: table('cell', ['71 A 1'], []),
           }),
           item({ id: 'c2', target: 'table', oldValue: '3.09', newValue: '3.1', oldSpans: at(2), newSpans: at(2), table: table('cell', ['コンクリート'], ['ブロック', '118型']) }),
-          item({ id: 'c3', target: 'table', kind: 'added', oldValue: null, newValue: '11 B 2 | 0.5', oldSpans: at(2), newSpans: at(2), table: table('row', ['11 B 2'], []) }),
-          item({ id: 'c4', target: 'table', kind: 'removed', oldValue: '必需 | 可选', newValue: null, oldSpans: at(2), newSpans: at(2), table: { ...table('column', [], ['必需/', '可选']), caption: null } }),
+          item({
+            id: 'c3',
+            target: 'table',
+            kind: 'added',
+            oldValue: null,
+            newValue: '11 B 2 | 0.5',
+            parts: [
+              { oldValue: null, newValue: '11 B 2', column: ['型式'] },
+              { oldValue: null, newValue: '0.5', column: ['コンクリート量'] },
+            ],
+            oldSpans: at(2),
+            newSpans: at(2),
+            table: table('row', ['11 B 2'], []),
+          }),
+          item({
+            id: 'c4',
+            target: 'table',
+            kind: 'removed',
+            oldValue: '必需 | 可选',
+            newValue: null,
+            parts: [
+              { oldValue: '必需', newValue: null, row: ['底图数据'] },
+              { oldValue: '可选', newValue: null, row: ['专题数据'] },
+            ],
+            oldSpans: at(2),
+            newSpans: at(2),
+            table: { ...table('column', [], ['必需/', '可选']), caption: null },
+          }),
           item({ id: 'c5', target: 'table', oldValue: '序', newValue: '序号', oldSpans: at(2), newSpans: at(2), table: table('head', [], ['序']) }),
           item({ id: 't1', oldValue: '2週間', newValue: '1週間', context: '2週間前までに届け出る。', oldSpans: at(3), newSpans: at(3) }),
         ],
@@ -249,12 +300,20 @@ describe('reportToCsv', () => {
       labels,
     );
     expect(lines(csv)[0]).toBe('番号,旧ページ,新ページ,種別,旧,新,変更箇所,前後の文,表,行,列,状態,メモ');
-    expect(lines(csv).slice(1, 7)).toEqual([
-      '1,3,3,表 変更（2か所）,0.39 / 1.31,0.4 / 1.3,コンクリート量 V(m3/m) 0.39 → 0.4 / 型枠面積 A(m2/m) 1.31 → 1.3,,数量表,71 A 1,コンクリート量 V(m3/m) / 型枠面積 A(m2/m),未確認,',
-      '2,3,3,表 変更,3.09,3.1,ブロック 118型 3.09 → 3.1,,数量表,コンクリート,ブロック 118型,未確認,',
-      '3,3,3,表の行 追加,,11 B 2 | 0.5,,,数量表,11 B 2,,未確認,',
-      '4,3,3,表の列 削除,必需 | 可选,,,,,,必需/ 可选,未確認,',
-      '5,3,3,表 変更,序,序号,序 → 序号,,数量表,見出し,序,未確認,',
+    // A line for each cell, with the number of its item: a value a cell, which
+    // Excel reads as it is, and the names of its row and column beside it. Each
+    // says what was done to its cell; the values say it all, the two columns
+    // after them stay empty.
+    expect(lines(csv).slice(1, 11)).toEqual([
+      '1,3,3,表 変更,0.39,0.4,,,数量表,71 A 1,コンクリート量 V(m3/m),未確認,',
+      '1,3,3,表 変更,1.31,1.3,,,数量表,71 A 1,型枠面積 A(m2/m),未確認,',
+      '1,3,3,表 追加,,2.5,,,数量表,71 A 1,鉄筋,未確認,',
+      '2,3,3,表 変更,3.09,3.1,,,数量表,コンクリート,ブロック 118型,未確認,',
+      '3,3,3,表の行 追加,,11 B 2,,,数量表,11 B 2,型式,未確認,',
+      '3,3,3,表の行 追加,,0.5,,,数量表,11 B 2,コンクリート量,未確認,',
+      '4,3,3,表の列 削除,必需,,,,,底图数据,必需/ 可选,未確認,',
+      '4,3,3,表の列 削除,可选,,,,,专题数据,必需/ 可选,未確認,',
+      '5,3,3,表 変更,序,序号,,,数量表,見出し,序,未確認,',
       '6,4,4,変更,2週間,1週間,,2週間前までに届け出る。,,,,未確認,',
     ]);
     // Page by page too, after the values; and none where no change is in a table.
@@ -262,6 +321,61 @@ describe('reportToCsv', () => {
     expect(lines(fixed)[0]).toBe('番号,旧ページ,新ページ,種別,旧,新,表,行,列,状態,メモ');
     expect(lines(fixed)[1]).toBe('1,,,変更,910,1820,数量表,71 A 1,数量,未確認,');
     expect(lines(reportToCsv({ pages: [], items: [item({})] }, labels))[0]).toBe('番号,旧ページ,新ページ,種別,旧,新,状態,メモ');
+  });
+
+  it('writes a change to a table of a sheet a line per cell too, and a whole table put in or taken out a line per row', () => {
+    const table = (part: 'cell' | 'row' | 'table', row: string[] = []) => ({ caption: '部材リスト', part, row, column: [] });
+    const text = '符号 | 数量\nC1 | 12';
+    const look = (size: number) => ({ size, angle: 0 });
+    const items = [
+      item({
+        target: 'table',
+        oldValue: '10',
+        newValue: '12',
+        count: 2,
+        parts: [
+          { oldValue: '10', newValue: '12', column: ['数量'] },
+          { oldValue: null, newValue: 'M20', column: ['備考'] },
+        ],
+        table: table('cell', ['G2']),
+      }),
+      item({
+        target: 'table',
+        kind: 'removed',
+        oldValue: 'V1 | 6',
+        newValue: null,
+        parts: [
+          { oldValue: 'V1', newValue: null, column: ['符号'] },
+          { oldValue: '6', newValue: null, column: ['数量'] },
+        ],
+        table: table('row', ['V1']),
+      }),
+      item({ target: 'table', kind: 'added', oldValue: null, newValue: text, table: table('table') }),
+      item({ target: 'table', oldValue: text, newValue: text, count: 6, oldAttrs: look(8), newAttrs: look(7), table: table('table') }),
+      item({ target: 'table', kind: 'moved', oldValue: text, newValue: text, table: table('table') }),
+      item({ target: 'table', kind: 'moved', oldValue: text, newValue: text, table: { ...table('table'), relaid: true } }),
+      item({ target: 'table', kind: 'moved', oldValue: text, newValue: text.replace('12', '14'), table: table('table') }),
+    ];
+    expect(lines(reportToCsv({ pages: same, items }, labels)).slice(0, 11)).toEqual([
+      '番号,旧ページ,新ページ,種別,旧,新,変更箇所,表,行,列,状態,メモ',
+      '1,1,1,表 変更,10,12,,部材リスト,G2,数量,未確認,',
+      '1,1,1,表 追加,,M20,,部材リスト,G2,備考,未確認,',
+      '2,1,1,表の行 削除,V1,,,部材リスト,V1,符号,未確認,',
+      '2,1,1,表の行 削除,6,,,部材リスト,V1,数量,未確認,',
+      // All it says, a line for each of its rows.
+      '3,1,1,表全体 追加,,符号 | 数量,,部材リスト,,,未確認,',
+      '3,1,1,表全体 追加,,C1 | 12,,部材リスト,,,未確認,',
+      // It says what it said: what stands at its top tells which it is.
+      '4,1,1,表全体 書式変更,符号 | 数量,符号 | 数量,8 → 7 pt,部材リスト,,,未確認,',
+      '5,1,1,表全体 移動のみ,符号 | 数量,符号 | 数量,,部材リスト,,,未確認,',
+      '6,1,1,表全体 レイアウト変更,符号 | 数量,符号 | 数量,,部材リスト,,,未確認,',
+      '7,1,1,表全体 移動（内容は別）,符号 | 数量,符号 | 数量,,部材リスト,,,未確認,',
+    ]);
+    // No look changed: no column for it.
+    expect(lines(reportToCsv({ pages: same, items: items.slice(0, 2) }, labels)).slice(0, 2)).toEqual([
+      '番号,旧ページ,新ページ,種別,旧,新,表,行,列,状態,メモ',
+      '1,1,1,表 変更,10,12,部材リスト,G2,数量,未確認,',
+    ]);
   });
 
   it('leaves a value column empty where every change of the sentence has nothing on that side', () => {
@@ -353,6 +467,74 @@ describe('reportToCsv', () => {
     expect(lines(csv)[1]).toBe('1,1,1,書式変更,910,910,未確認,');
   });
 
+  it('says what of its look changed in a column of its own, there where any text was restyled', () => {
+    const look = (size: number, angle = 0) => ({ size, angle });
+    const items = [
+      item({}),
+      item({ oldValue: '配管', newValue: '配管', oldAttrs: look(11.04), newAttrs: look(10.32) }),
+      item({ oldValue: '20', newValue: '20', oldAttrs: look(10), newAttrs: look(10, -90) }),
+    ];
+    expect(lines(reportToCsv({ pages: same, items }, labels)).slice(0, 4)).toEqual([
+      '番号,旧ページ,新ページ,種別,旧,新,変更箇所,状態,メモ',
+      '1,1,1,変更,910,1820,,未確認,',
+      '2,1,1,書式変更,配管,配管,11 → 10.3 pt,未確認,',
+      '3,1,1,書式変更,20,20,turned -90°,未確認,',
+    ]);
+    // The columns do not depend on what is kept: the same file whatever the list was narrowed to.
+    const narrowed = reportToCsv({ pages: same, items }, labels, (one) => one.oldValue === '910');
+    expect(lines(narrowed).slice(0, 2)).toEqual(['番号,旧ページ,新ページ,種別,旧,新,変更箇所,状態,メモ', '1,1,1,変更,910,1820,,未確認,']);
+    expect(lines(reportToCsv({ pages: same, items: items.slice(0, 1) }, labels))[0]).toBe('番号,旧ページ,新ページ,種別,旧,新,状態,メモ');
+  });
+
+  it('says of the notes of a sheet what flowing text says: how many places, new numbers, and the sentence around a change', () => {
+    const items = [
+      item({ oldValue: '25mm', newValue: '40mm', context: '保温の厚さは、40mmとする。' }),
+      item({
+        oldValue: '25mm',
+        newValue: '40mm',
+        count: 2,
+        parts: [
+          { oldValue: '25mm', newValue: '40mm', span: 0 },
+          { oldValue: null, newValue: '鋼板', span: 1 },
+        ],
+      }),
+      item({
+        oldValue: 'A。',
+        newValue: 'B。',
+        count: 2,
+        sentence: true,
+        parts: [
+          { oldValue: 'a', newValue: 'b' },
+          { oldValue: 'c', newValue: null },
+        ],
+      }),
+      item({ oldValue: '(イ)–(ハ)', newValue: '(ア)–(ウ)', count: 3, renumbered: true, parts: [{ oldValue: '(イ)', newValue: '(ア)', span: 0 }] }),
+      item({ kind: 'moved', oldValue: '注1', newValue: '注1' }),
+      item({ kind: 'moved', oldValue: '注2', newValue: '注2', relaid: true }),
+      // Another text in the two columns is not 「only moved」: what changed in it has a line of its own.
+      item({ kind: 'moved', oldValue: '注3 25mm', newValue: '注3 40mm' }),
+      item({ kind: 'moved', oldValue: '注4 25mm', newValue: '注4 40mm', relaid: true }),
+    ];
+    expect(lines(reportToCsv({ pages: same, items }, labels)).slice(0, 9)).toEqual([
+      '番号,旧ページ,新ページ,種別,旧,新,変更箇所,前後の文,状態,メモ',
+      '1,1,1,変更,25mm,40mm,,保温の厚さは、40mmとする。,未確認,',
+      '2,1,1,変更（2か所）,"25mm / ",40mm / 鋼板,,,未確認,',
+      '3,1,1,変更（2か所）,A。,B。,a → b / 「c」削除,,未確認,',
+      '4,1,1,番号変更（3か所）,(イ)–(ハ),(ア)–(ウ),,,未確認,',
+      '5,1,1,移動のみ,注1,注1,,,未確認,',
+      '6,1,1,レイアウト変更,注2,注2,,,未確認,',
+      '7,1,1,移動（内容は別）,注3 25mm,注3 40mm,,,未確認,',
+      '8,1,1,レイアウト変更（内容は別）,注4 25mm,注4 40mm,,,未確認,',
+    ]);
+    // One number that changed alone too: 「8.1」 to 「7.3」 would read as a value.
+    const number = item({ oldValue: '8.1', newValue: '7.3', context: '7.3本工事は、沈下観測を行う。' });
+    expect(lines(reportToCsv({ pages: same, items: [number] }, labels))[1]).toBe('1,1,1,番号変更,8.1,7.3,7.3本工事は、沈下観測を行う。,未確認,');
+    expect(lines(reportToCsv({ mode: 'flow', pages: [], items: [number] }, labels))[1]).toBe('1,,,番号変更,8.1,7.3,,7.3本工事は、沈下観測を行う。,未確認,');
+    // Each of the two columns only where it says something of any of them.
+    expect(lines(reportToCsv({ pages: same, items: items.slice(0, 2) }, labels))[0]).toBe('番号,旧ページ,新ページ,種別,旧,新,前後の文,状態,メモ');
+    expect(lines(reportToCsv({ pages: same, items: items.slice(2) }, labels))[0]).toBe('番号,旧ページ,新ページ,種別,旧,新,変更箇所,状態,メモ');
+  });
+
   it('writes a row of leader dots as one', () => {
     const csv = reportToCsv({
       mode: 'flow',
@@ -372,16 +554,19 @@ describe('reportToCsv', () => {
         item({ target: 'stroke', kind: 'added', count: 4, oldValue: null, newValue: null }),
         item({ target: 'stroke', kind: 'removed', count: 2, oldValue: null, newValue: null }),
         item({ target: 'stroke', kind: 'moved', count: 6, oldValue: null, newValue: null }),
+        // Lines in the place of others: how many on each side.
+        item({ target: 'stroke', kind: 'changed', count: 6, oldCount: 4, oldValue: null, newValue: null }),
         item({ target: 'page', kind: 'added', oldValue: null, newValue: null }),
         item({ target: 'region', kind: 'unexplained', oldValue: null, newValue: null }),
       ],
     }, labels);
-    expect(lines(csv).slice(1, 6)).toEqual([
+    expect(lines(csv).slice(1, 7)).toEqual([
       '1,1,1,未説明,,,未確認,',
       '2,1,1,追加,,線分 4,未確認,',
       '3,1,1,削除,線分 2,,未確認,',
-      '4,1,1,追加,,ページ,未確認,',
-      '5,1,1,移動のみ,線分 6,線分 6,未確認,',
+      '4,1,1,変更,線分 4,線分 6,未確認,',
+      '5,1,1,追加,,ページ,未確認,',
+      '6,1,1,移動のみ,線分 6,線分 6,未確認,',
     ]);
   });
 

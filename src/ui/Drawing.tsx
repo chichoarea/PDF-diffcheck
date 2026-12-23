@@ -46,12 +46,15 @@ interface Props {
   /** Null until this page has been compared. */
   marks: PageMarks | null;
   selectedId: string | null;
+  /** The items picked, which stand out with the selected one (see Picked). */
+  picked: ReadonlySet<string>;
   focus: FocusRequest | null;
   /** Each new number shows all of the page again. */
   fit: number;
   /** 単体 only: show the old page for as long as this is true. */
   showOld: boolean;
-  onPick: (id: string) => void;
+  /** A marker pressed, with the click that did. */
+  onPick: (id: string, event: PointerEvent) => void;
 }
 
 function contentsFor(
@@ -93,7 +96,7 @@ function marksFor(mode: ViewMode, page: PagePair, marks: PageMarks | null): (Lay
 
 /** The centre of the screen: the drawing, with its change markers. */
 export function Drawing(props: Props) {
-  const { mode, older, newer, page, marks, selectedId, focus, fit, showOld } = props;
+  const { mode, older, newer, page, marks, selectedId, picked, focus, fit, showOld } = props;
   const t = useMessages();
   const hostRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<SyncViewer | null>(null);
@@ -108,7 +111,7 @@ export function Drawing(props: Props) {
   // finds the viewer and the page that the ones before it set up.
   useEffect(() => {
     const panes = [...hostRef.current!.children] as HTMLElement[];
-    const viewer = new SyncViewer(panes, { onPick: (id) => onPickRef.current(id) });
+    const viewer = new SyncViewer(panes, { onPick: (id, event) => onPickRef.current(id, event) });
     viewerRef.current = viewer;
     // Fixed defaults, the same ones the Report records.
     const compositor = mode === 'overlay' ? new OverlayCompositor(DEFAULT_PARAMS.pixel) : null;
@@ -141,8 +144,8 @@ export function Drawing(props: Props) {
   }, [...pageKey, marks]);
 
   useEffect(() => {
-    viewerRef.current!.setSelected(selectedId);
-  }, [mode, selectedId]);
+    viewerRef.current!.setSelected(selectedId, picked);
+  }, [mode, selectedId, picked]);
 
   useEffect(() => {
     if (!focus) return;

@@ -164,23 +164,33 @@ const isMarked = (review: Review) => review.status !== 'unreviewed' || review.no
  * is replaced by a copy that holds the change; nothing else stores it.
  */
 export function setReview(state: Comparison, id: string, patch: Partial<Review>): Comparison {
-  const at = state.items.findIndex((item) => item.id === id);
-  const item = state.items[at];
-  if (!item) return state;
-  const review = { ...item.review, ...patch };
-  if (review.status === item.review.status && review.note === item.review.note) return state;
+  return setReviews(state, new Map([[id, patch]]));
+}
 
-  const changed = { ...item, review };
-  const items = state.items.map((other, i) => (i === at ? changed : other));
-  const itemsByPage = state.itemsByPage.map((list, page) =>
-    isOnPage(item, page) ? list.map((other) => (other.id === id ? changed : other)) : list,
-  );
+/** As setReview, for several items in one go: what is set of each, by its id. */
+export function setReviews(state: Comparison, patches: ReadonlyMap<string, Partial<Review>>): Comparison {
+  const changed = new Map<string, ChangeItem>();
+  for (const item of state.items) {
+    const patch = patches.get(item.id);
+    if (!patch) continue;
+    const review = { ...item.review, ...patch };
+    if (review.status === item.review.status && review.note === item.review.note) continue;
+    changed.set(item.id, { ...item, review });
+  }
+  if (changed.size === 0) return state;
+  const next = withItems(state, changed);
+  return { ...next, unsaved: state.exported || next.items.some((item) => isMarked(item.review)) };
+}
+
+/** The state with other versions of some of its items; lists none of them is in stay the same objects. */
+function withItems(state: Comparison, changed: ReadonlyMap<string, ChangeItem>): Comparison {
+  const put = (item: ChangeItem) => changed.get(item.id) ?? item;
+  const items = state.items.map(put);
   return {
     ...state,
     items,
-    itemsByPage,
+    itemsByPage: state.itemsByPage.map((list) => (list.some((item) => changed.has(item.id)) ? list.map(put) : list)),
     report: state.report && { ...state.report, items },
-    unsaved: state.exported || items.some((other) => isMarked(other.review)),
   };
 }
 
@@ -195,6 +205,41 @@ export function restoreReviews(state: Comparison, reviews: ReadonlyMap<string, R
     const review = reviews.get(item.id);
     if (review) changed.set(item.id, { ...item, review });
   }
+  const next = withItems(state, changed);
+  return {
+    ...next,
+    exported: true,
+    unsaved: next.items.some((item) => !changed.has(item.id) && isMarked(item.review)),
+  };
+}
+
+/** The Report as it is now has been exported. */
+export function markExported(state: Comparison): Comparison {
+  return { ...state, unsaved: false, exported: true };
+}
+
+/** How many items have a verdict or a note. */
+export const markedCount = (state: Comparison): number => state.items.filter((item) => isMarked(item.review)).length;
+
+/**
+ * The same comparison, left before it was done and run again: the marks it
+ * had are put back on their items (by id) as they come in. `before`: the
+ * state before the event that brought them, whose items are left as they are
+ * (a mark taken back since is not given again). An item marked again
+ * meanwhile keeps that mark. Whether they were saved goes with them.
+ */
+export function carryReviews(state: Comparison, left: Comparison, before?: Comparison): Comparison {
+  if (before && state.items === before.items) return state;
+  const marks = new Map<string, Review>();
+  for (const item of left.items) if (isMarked(item.review)) marks.set(item.id, item.review);
+  if (marks.size === 0) return state;
+  const had = before ? new Set(before.items.map((item) => item.id)) : null;
+  const changed = new Map<string, ChangeItem>();
+  for (const item of state.items) {
+    const review = marks.get(item.id);
+    if (review && !had?.has(item.id) && !isMarked(item.review)) changed.set(item.id, { ...item, review });
+  }
+  if (changed.size === 0) return state;
   const put = (item: ChangeItem) => changed.get(item.id) ?? item;
   const items = state.items.map(put);
   const itemsByPage = state.itemsByPage.map((list) => (list.some((item) => changed.has(item.id)) ? list.map(put) : list));
@@ -203,12 +248,7 @@ export function restoreReviews(state: Comparison, reviews: ReadonlyMap<string, R
     items,
     itemsByPage,
     report: state.report && { ...state.report, items },
-    exported: true,
-    unsaved: items.some((item) => !changed.has(item.id) && isMarked(item.review)),
+    exported: state.exported || left.exported,
+    unsaved: state.unsaved || left.unsaved,
   };
-}
-
-/** The Report as it is now has been exported. */
-export function markExported(state: Comparison): Comparison {
-  return { ...state, unsaved: false, exported: true };
 }

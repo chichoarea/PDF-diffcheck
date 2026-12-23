@@ -54,6 +54,17 @@ interface Mask extends Outline {
 
 const GRID_CELL = 64;
 
+/** The place this far along a text (0 to 1), in the middle of its height. */
+function placeAlong({ bbox, angle, size }: RawText, share: number): Point {
+  const [cos, sin] = [Math.cos((angle * Math.PI) / 180), Math.sin((angle * Math.PI) / 180)];
+  const length =
+    Math.abs(cos) >= Math.abs(sin)
+      ? (bbox.width - size * Math.abs(sin)) / Math.abs(cos)
+      : (bbox.height - size * Math.abs(cos)) / Math.abs(sin);
+  const off = (share - 0.5) * length;
+  return { x: bbox.x + bbox.width / 2 + off * cos, y: bbox.y + bbox.height / 2 + off * sin };
+}
+
 function outlineOf(subpaths: readonly Subpath[], evenOdd: boolean, flatness: number): Outline {
   const polygons: Point[][] = [];
   let x0 = Infinity;
@@ -281,7 +292,10 @@ export function resolveVisibility(content: PageContent, params: VisibilityParams
   for (const text of content.texts) {
     const { bbox } = text;
     const centre = { x: bbox.x + bbox.width / 2, y: bbox.y + bbox.height / 2 };
-    let visible = !text.invisible && text.layerOn && pointInClip(centre, text.clip);
+    const within = text.clips
+      ? text.clips.some(({ from, to, clip }) => pointInClip(placeAlong(text, (from + to) / 2), clip))
+      : pointInClip(centre, text.clip);
+    let visible = !text.invisible && text.layerOn && within;
     if (visible) {
       // Hidden only if one mask covers all of it: the middle and, a little
       // way in, the four corners.

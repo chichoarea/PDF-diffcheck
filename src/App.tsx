@@ -5,11 +5,12 @@ import { swappedDates, type CompareMode } from './core/report';
 import { readRecord } from './core/resume';
 import { pdfjsEngine } from './engine/pdfjsEngine';
 import { LANGUAGE_TAGS, chooseLanguage, messages, withLanguage, type Language } from './i18n';
+import { keep, keptOf, type Kept } from './state/kept';
 import { inRecordOrder, isRecordFile, type Resume } from './state/resume';
 import { bothReady, initialSlots, orderingSlotsReducer, planDrop, type SlotIndex } from './state/slots';
 import { newerByName } from './core/fileOrder';
 import { DropPage, type Refusal } from './ui/DropPage';
-import { ResultView, type LoadedPdf } from './ui/ResultView';
+import { ResultView, type LeftView, type LoadedPdf } from './ui/ResultView';
 import { MessagesContext } from './ui/useMessages';
 
 type Doc = LoadedPdf;
@@ -65,6 +66,12 @@ export function App() {
     setResume((last) => (last?.kind === 'record' && last.switched ? { ...last, switched: false } : last));
   }, []);
   const resumed = useCallback((used: Resume) => setResume((last) => (last === used ? null : last)), []);
+  /**
+   * What was left of each way of comparing the two files on the result page
+   * on going to the other way: the marks, and where the review was, to come
+   * back to (see ResultView). Of those two files only, in that order.
+   */
+  const [kept, setKept] = useState<Kept<LeftView> | null>(null);
   const resumeRef = useRef(resume);
   resumeRef.current = resume;
   const [language, setLanguage] = useState<Language>(() =>
@@ -212,7 +219,10 @@ export function App() {
     };
   }, [takeFiles, open, mode, refuse]);
 
-  const swap = useCallback(() => dispatch({ type: 'swap' }), []);
+  const swap = useCallback(() => {
+    dispatch({ type: 'swap' });
+    setKept(null);
+  }, []);
   /** The wrong file was put in: out with it, and its document closed. */
   const remove = useCallback((slot: SlotIndex) => {
     const current = stateRef.current.slots[slot];
@@ -220,6 +230,7 @@ export function App() {
     if (current.status === 'ready') void current.doc.display.close();
     dispatch({ type: 'remove', slot });
     setRefusal(null);
+    setKept(null);
   }, []);
 
   // 新しい比較: back to the empty page. The two documents are closed once
@@ -231,24 +242,32 @@ export function App() {
     setMode(null);
     setRefusal(null);
     setResume(null);
+    setKept(null);
   }, []);
   useEffect(() => {
     if (comparing) return;
     for (const doc of leaving.current.splice(0)) void doc.display.close();
   }, [comparing]);
 
-  // A new pair (or the same pair swapped, or compared the other way) is a new
-  // comparison from scratch.
+  // A new pair, or the same pair swapped, is a new comparison from scratch.
+  // Compared the other way, it is another comparison; what was left of each
+  // way is kept, to come back to.
+  const pair = ready && `${ready[0].loadId}:${ready[1].loadId}`;
   return (
     <MessagesContext.Provider value={t}>
-      {ready && mode ? (
+      {ready && pair && mode ? (
         <ResultView
-          key={`${ready[0].loadId}:${ready[1].loadId}:${mode}`}
+          key={`${pair}:${mode}`}
           older={ready[0]}
           newer={ready[1]}
           ordered={state.ordered}
           mode={mode}
-          onMode={pickMode}
+          onMode={(next, left) => {
+            setKept((last) => keep(last, pair, mode, left));
+            pickMode(next);
+          }}
+          back={keptOf(kept, pair, mode)}
+          other={keptOf(kept, pair, mode === 'flow' ? 'fixed' : 'flow')}
           onSwap={swap}
           onNew={startOver}
           resume={resume}

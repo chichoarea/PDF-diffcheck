@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { ChangeItem } from '../core/report';
 import { messages } from '../i18n';
-import { changedPart, itemParts, itemText as itemTextIn, itemWhole, searchText, withNote } from './itemText';
+import { searchKey } from '../state/listFilter';
+import { changeText, changedPart, itemParts, itemText as itemTextIn, itemWhole, searchText, withNote } from './itemText';
 
 const itemText = (it: ChangeItem) => itemTextIn(it, messages.ja);
 
@@ -39,8 +40,63 @@ describe('itemText', () => {
   it('writes a move', () => {
     expect(itemText(item({ kind: 'moved', oldValue: 'NOTE', newValue: 'NOTE' }))).toBe('「NOTE」移動');
   });
+  it('says of a note that is only broken into lines otherwise just that, and not that it says the same where it does not', () => {
+    const said = (over: Partial<ChangeItem>, room = false) =>
+      (['ja', 'en', 'zh'] as const).map((language) => itemTextIn(item({ kind: 'moved', oldValue: '注1', newValue: '注1', ...over }), messages[language], { room }));
+    expect(said({ relaid: true })).toEqual(['「注1」レイアウト変更', '“注1” layout changed', '“注1”排版变动']);
+    expect(said({ relaid: true }, true)).toEqual(['「注1」レイアウト変更（文言は同じ）', '“注1” layout changed (same words)', '“注1”排版变动（文字未变）']);
+    // What changed in it is an item of its own.
+    const other = { oldValue: '注' };
+    expect(said({ relaid: true, ...other }, true)[0]).toBe('「注1」レイアウト変更（内容の変更は別の項目）');
+    expect(said(other, true)).toEqual([
+      '「注1」移動（内容の変更は別の項目）',
+      '“注1” moved (what changed in it is listed separately)',
+      '移动“注1”（内容的改动另行列出）',
+    ]);
+    // Its text may be cut short, what was done to it not.
+    expect(itemParts(item({ kind: 'moved', relaid: true, oldValue: '注1', newValue: '注1' }), messages.ja, { room: true })).toEqual({
+      body: '「注1',
+      tail: '」レイアウト変更（文言は同じ）',
+    });
+  });
   it('does not show "X → X" when only the lettering changed', () => {
     expect(itemText(item({ oldValue: 'X1', newValue: 'X1' }))).toBe('「X1」書式変更');
+  });
+  it('says which way the lettering changed, and where there is room, from what to what', () => {
+    const lettering = (old: [size: number, angle: number], now: [size: number, angle: number]) =>
+      item({
+        oldValue: '配管',
+        newValue: '配管',
+        oldAttrs: { size: old[0], angle: old[1] },
+        newAttrs: { size: now[0], angle: now[1] },
+      });
+    const said = (it: ChangeItem, language: 'ja' | 'en' | 'zh') => [
+      itemTextIn(it, messages[language]),
+      itemTextIn(it, messages[language], { room: true }).replace(/\u00a0/g, ' '),
+    ];
+    // "Restyled" alone was read as a false alarm: the two pictures look the same.
+    const smaller = lettering([11.04, 0], [10.32, 0]);
+    expect(said(smaller, 'ja')).toEqual(['「配管」文字サイズ縮小', '「配管」文字サイズ 11 → 10.3 pt']);
+    expect(said(smaller, 'en')).toEqual(['“配管” font smaller', '“配管” font size 11 → 10.3 pt']);
+    expect(said(smaller, 'zh')).toEqual(['“配管” 的字号变小', '“配管” 字号 11 → 10.3 磅']);
+    const larger = lettering([10, 0], [12, 0]);
+    expect(said(larger, 'ja')).toEqual(['「配管」文字サイズ拡大', '「配管」文字サイズ 10 → 12 pt']);
+    expect(said(larger, 'en')).toEqual(['“配管” font larger', '“配管” font size 10 → 12 pt']);
+    expect(said(larger, 'zh')).toEqual(['“配管” 的字号变大', '“配管” 字号 10 → 12 磅']);
+    const turned = lettering([10, 0], [10, -90]);
+    expect(said(turned, 'ja')).toEqual(['「配管」回転', '「配管」左に 90° 回転']);
+    expect(said(turned, 'en')).toEqual(['“配管” rotated', '“配管” rotated 90° counterclockwise']);
+    expect(said(turned, 'zh')).toEqual(['“配管” 的方向变了', '“配管” 逆时针转 90°']);
+    const both = lettering([10, 90], [8, 180]);
+    expect(said(both, 'ja')).toEqual(['「配管」文字サイズ縮小・回転', '「配管」文字サイズ 10 → 8 pt、右に 90° 回転']);
+    expect(said(both, 'en')).toEqual(['“配管” font smaller, rotated', '“配管” font size 10 → 8 pt, rotated 90° clockwise']);
+    expect(said(both, 'zh')).toEqual(['“配管” 的字号变小、方向变了', '“配管” 字号 10 → 8 磅，顺时针转 90°']);
+    // Upside down has no way round.
+    expect(said(lettering([10, 0], [10, 180]), 'ja')[1]).toBe('「配管」180° 回転');
+    // A long text is cut short, not what was done to it.
+    expect(itemParts(smaller, messages.ja).tail).toBe('」文字サイズ縮小');
+    // …and the two sizes stay on one line of the bar.
+    expect(itemParts(smaller, messages.ja, { room: true }).tail).toBe('」文字サイズ 11\u00a0→\u00a010.3\u00a0pt');
   });
   it('writes stroke changes as a count, as the spec does', () => {
     const strokes = (kind: ChangeItem['kind'], count: number) =>
@@ -49,6 +105,10 @@ describe('itemText', () => {
     expect(strokes('removed', 2)).toBe('線分 2本 削除');
     expect(strokes('changed', 1)).toBe('線分 1本 変更');
     expect(strokes('moved', 12)).toBe('線分 12本 移動');
+    // Lines in the place of others: how many there were as well, where that differs.
+    const replaced = (oldCount: number) => itemText(item({ kind: 'changed', target: 'stroke', count: 6, oldCount, oldValue: null, newValue: null }));
+    expect(replaced(4)).toBe('線分 4 → 6本 変更');
+    expect(replaced(6)).toBe('線分 6本 変更');
   });
   it('writes whole pages', () => {
     expect(itemText(item({ kind: 'added', target: 'page', oldValue: null, newValue: null }))).toBe('ページ追加');
@@ -158,18 +218,17 @@ describe('itemText', () => {
     expect(roomy(short)).toBe('71 A 1・V(m3/m)：0.39 → 0.4');
     expect(itemText(short)).toBe('71 A 1・V(m3/m)：0.39 → 0.4');
     expect(itemText({ ...cell, table: { ...where, row: [] } })).toBe('コンクリート量 V(m3/m)：0.39 → 0.4');
-    // Cut short, the names give way: what changed stays in sight.
-    expect(itemParts(short, messages.ja)).toEqual({ body: '71 A 1・V(m3/m)：', tail: '0.39 → 0.4' });
-    expect(itemParts(short, messages.en)).toEqual({ body: '71 A 1, V(m3/m):', tail: '\u00a00.39 → 0.4' });
-    // …where it is short: a long value is cut at its end, after the names.
-    const long = { ...short, kind: 'added' as const, oldValue: null, newValue: '鉄筋はすべて SD345 とし、かぶりは 70mm 以上とする' };
-    expect(itemParts(long, messages.ja)).toEqual({
-      body: '71 A 1・V(m3/m)：「鉄筋はすべて SD345 とし、かぶりは 70mm 以上とする',
+    // Where there is room, what changed stays in sight and the names give way…
+    expect(itemParts(short, messages.ja, { room: true })).toEqual({ body: '71 A 1・V(m3/m)：', tail: '0.39 → 0.4' });
+    expect(itemParts(short, messages.en, { room: true })).toEqual({ body: '71 A 1, V(m3/m):', tail: '\u00a00.39 → 0.4' });
+    // …but for a long value, which is cut at its end, after the names.
+    const long = { ...short, kind: 'added' as const, oldValue: null, newValue: '鉄筋はすべて SD345 とし、かぶりは 70mm 以上とし、継手は同じ位置に設けない' };
+    expect(itemParts(long, messages.ja, { room: true })).toEqual({
+      body: '71 A 1・V(m3/m)：「鉄筋はすべて SD345 とし、かぶりは 70mm 以上とし、継手は同じ位置に設けない',
       tail: '」追加',
     });
-    // A row known by as few of its names as tell it apart: so in a line of the
-    // list, whole where there is room. Figures that would leave the row no
-    // room are cut instead: which row it is stays in sight.
+    // A row known by as few of its names as tell it apart: so in a line of
+    // the list, by all of them where there is room.
     const total = item({
       target: 'table',
       oldValue: '9,776,425',
@@ -230,6 +289,13 @@ describe('itemText', () => {
     expect(itemText(added)).toBe('行追加：Grapes | 3 | 4');
     expect(itemTextIn(added, messages.zh)).toBe('新增行：Grapes | 3 | 4');
     expect(roomy(added)).toBe('行追加：Item Grapes ／ Old 3 ／ New 4');
+    // A heading over several columns, and one over others: said once.
+    const under = (newValue: string, column: string[]) => ({ oldValue: null, newValue, column });
+    const symbols = item({
+      ...added,
+      parts: [under('空調', ['種別']), under('冷媒管', ['種別']), under('R', ['記号']), under('暖房', ['仕様', '用途']), under('15', ['仕様', '範囲'])],
+    });
+    expect(roomy(symbols)).toBe('行追加：種別 空調 ／ 冷媒管 ／ 記号 R ／ 仕様 用途 暖房 ／ 範囲 15');
     expect(itemWhole(added, messages.ja)).toMatchObject({
       old: null,
       new: null,
@@ -237,11 +303,31 @@ describe('itemText', () => {
       cells: ['Item：Grapes', 'Price Old：3', 'Price New：4'],
       table: { caption: '数量表', row: 'Grapes', column: '' },
     });
-    const column = item({ target: 'table', kind: 'removed', oldValue: '必需 | 可选', newValue: null, table: { ...where, part: 'column', row: [], column: ['必需/', '可选'] } });
+    // A column's cells, read whole, each after its row; one over rows with no
+    // name in common, as it is.
+    const column = item({
+      target: 'table',
+      kind: 'removed',
+      oldValue: '必需 | 可选 | 同上',
+      newValue: null,
+      parts: [
+        { oldValue: '必需', newValue: null, row: ['底图数据'] },
+        { oldValue: '可选', newValue: null, row: ['专题数据'] },
+        { oldValue: '同上', newValue: null, row: [] },
+      ],
+      table: { ...where, part: 'column', row: [], column: ['必需/', '可选'] },
+    });
     expect(itemText(column)).toBe('列削除：必需/ 可选');
+    expect(itemWhole(column, messages.zh)).toMatchObject({
+      old: null,
+      new: null,
+      places: [],
+      cells: ['底图数据：必需', '专题数据：可选', '同上'],
+      table: { caption: '数量表', row: '', column: '必需/ 可选' },
+    });
+    expect(searchText(column, messages.ja)).toContain('专题数据');
     const head = item({ target: 'table', oldValue: '序', newValue: '序号', table: { ...where, part: 'head', row: [], column: ['序号'] } });
     expect(itemText(head)).toBe('見出し：序 → 序号');
-    expect(itemParts(head, messages.ja)).toEqual({ body: '見出し：', tail: '序 → 序号' });
     // Searched for by the names of its table, row and column too.
     expect(searchText(row, messages.ja)).toContain('通期2014年度実績');
     expect(searchText(cell, messages.ja)).toContain('数量表');
@@ -257,7 +343,7 @@ describe('itemText', () => {
     const where = { caption: '数量表', part: 'cell' as const, row: ['71 B 1'], column: ['コンクリート量 V'], short: ['コンクリート量 V'] };
     const text = item({ oldValue: '0.36', newValue: '0.4', table: where });
     expect(itemText(text)).toBe('71 B 1・コンクリート量 V：0.36 → 0.4');
-    expect(itemParts(text, messages.ja)).toEqual({ body: '71 B 1・コンクリート量 V：', tail: '0.36 → 0.4' });
+    expect(itemParts(text, messages.ja, { room: true })).toEqual({ body: '71 B 1・コンクリート量 V：', tail: '0.36 → 0.4' });
     expect(itemText({ ...text, kind: 'added', oldValue: null })).toBe('71 B 1・コンクリート量 V：「0.4」追加');
     expect(itemText({ ...text, kind: 'removed', newValue: null })).toBe('71 B 1・コンクリート量 V：「0.36」削除');
     expect(itemText({ ...text, kind: 'moved', oldValue: '0.4' })).toBe('71 B 1・コンクリート量 V：「0.4」移動');
@@ -265,6 +351,83 @@ describe('itemText', () => {
     // Read whole: where in the table it is; and searched for by it.
     expect(itemWhole(text, messages.ja).table).toEqual({ caption: '数量表', row: '71 B 1', column: 'コンクリート量 V' });
     expect(searchText(text, messages.ja)).toContain('数量表');
+  });
+  it('writes several changes of a header each once: what a column is called now is not said before it as its name', () => {
+    const head = item({
+      target: 'table',
+      oldValue: 'イ',
+      newValue: 'ア、イ',
+      count: 3,
+      parts: [
+        { oldValue: 'イ', newValue: 'ア、イ', column: ['(1)', 'ア、イ'], short: ['(1)', 'ア、イ'] },
+        { oldValue: 'ロ', newValue: 'ウ', column: ['(1)', 'ウ'], short: ['(1)', 'ウ'] },
+        { oldValue: '容量(L)', newValue: null, column: ['(2)', '容量', '(L)'], short: ['容量', '(L)'] },
+      ],
+      table: { caption: null, part: 'head', row: [], column: [] },
+    });
+    expect(itemTextIn(head, messages.ja, { room: true })).toBe('見出し：(1) イ → ア、イ ／ ロ → ウ ／ 「容量(L)」削除（3か所）');
+    expect(itemWhole(head, messages.ja).places).toEqual(['(1) イ → ア、イ', '(1) ロ → ウ', '(2) 「容量(L)」削除']);
+    // Nor what the one over it is called now, right after that was said to have changed.
+    const group = item({
+      target: 'table',
+      count: 2,
+      parts: [
+        { oldValue: '信頼度', newValue: '信頼水準', column: ['信頼水準'], short: ['信頼水準'] },
+        { oldValue: '片側', newValue: '両側', column: ['信頼水準', '両側'], short: ['信頼水準', '両側'] },
+      ],
+      table: { caption: null, part: 'head', row: [], column: [] },
+    });
+    expect(itemTextIn(group, messages.ja, { room: true })).toBe('見出し：信頼度 → 信頼水準 ／ 片側 → 両側（2か所）');
+  });
+  it('writes a whole table of a sheet by its title, or else by what its header says', () => {
+    const text = '符号 | 断面 | 数量\nC1 | H-300 | 12\nC2 | H-250 | 8';
+    const table = { caption: '部材リスト', part: 'table' as const, row: [], column: [] };
+    const whole = item({ target: 'table', kind: 'added', oldValue: null, newValue: text, table });
+    const said = (over: Partial<ChangeItem>, room = false) =>
+      (['ja', 'en', 'zh'] as const).map((language) => itemTextIn({ ...whole, ...over }, messages[language], { room }).replace(/\u00a0/g, ' '));
+    expect(said({})).toEqual(['表「部材リスト」追加', 'Table “部材リスト” added', '新增表格“部材リスト”']);
+    const removed = { kind: 'removed' as const, oldValue: text, newValue: null };
+    expect(said(removed)).toEqual(['表「部材リスト」削除', 'Table “部材リスト” removed', '删除表格“部材リスト”']);
+    // Without a title, or with a note of the unit alone: what stands at its top.
+    const untitled = { table: { ...table, caption: null } };
+    expect(said(untitled)[0]).toBe('表「符号 | 断面 | 数量」追加');
+    expect(said({ table: { ...table, caption: '単位:mm' } })[0]).toBe('表「符号 | 断面 | 数量」追加');
+    // One that says what it said: gone elsewhere, laid out otherwise, or set in another type, so many cells of it.
+    const same = { kind: 'moved' as const, oldValue: text };
+    expect(said(same)).toEqual(['表「部材リスト」移動', 'Table “部材リスト” moved', '移动表格“部材リスト”']);
+    expect(said(same, true)).toEqual([
+      '表「部材リスト」移動（内容は同じ）',
+      'Table “部材リスト” moved (same contents)',
+      '移动表格“部材リスト”（内容未变）',
+    ]);
+    const relaid = { ...same, table: { ...table, relaid: true as const } };
+    expect(said(relaid)).toEqual(['表「部材リスト」レイアウト変更', 'Table “部材リスト” layout changed', '表格“部材リスト”排版变动']);
+    expect(said(relaid, true)[0]).toBe('表「部材リスト」レイアウト変更（内容は同じ）');
+    // Moved, and cells of it changed as well: each is an item of its own. How its text is spaced is no change.
+    const changed = { ...same, oldValue: text.replace('| 8', '| 6') };
+    expect(said(changed)[0]).toBe('表「部材リスト」移動');
+    expect(said(changed, true)).toEqual([
+      '表「部材リスト」移動（内容の変更は別の項目）',
+      'Table “部材リスト” moved (what changed in it is listed separately)',
+      '移动表格“部材リスト”（内容的改动另行列出）',
+    ]);
+    expect(said({ ...same, oldValue: text.replace('H-300', 'H - 300') }, true)[0]).toBe('表「部材リスト」移動（内容は同じ）');
+    const look = { kind: 'changed' as const, oldValue: text, count: 6, oldAttrs: { size: 8, angle: 0 }, newAttrs: { size: 7, angle: 0 } };
+    expect(said(look)).toEqual([
+      '表「部材リスト」文字サイズ縮小（6か所）',
+      'Table “部材リスト” font smaller (6 places)',
+      '表格“部材リスト” 的字号变小（6 处）',
+    ]);
+    expect(said(look, true)[0]).toBe('表「部材リスト」文字サイズ 8 → 7 pt（6か所）');
+    // Its name may be cut short, what was done to it not.
+    expect(itemParts({ ...whole, ...look }, messages.ja)).toEqual({ body: '表「部材リスト', tail: '」文字サイズ縮小（6か所）' });
+    expect(itemParts(whole, messages.zh)).toEqual({ body: '新增表格“部材リスト', tail: '”' });
+    // Read whole: its title, and all it says, a line for each row.
+    expect(itemWhole(whole, messages.ja)).toMatchObject({ title: '部材リスト', old: null, new: text, places: [], cells: [], table: null });
+    expect(itemWhole({ ...whole, ...untitled }, messages.ja)).toMatchObject({ title: null, table: null });
+    expect(itemWhole({ ...whole, ...look }, messages.ja).places).toEqual(['文字サイズ 8\u00a0→\u00a07\u00a0pt']);
+    // Several of them that say the same are written as the first, not as text.
+    expect(changeText([{ ...whole, ...removed }, { ...whole, ...removed, id: 'p2-1' }], messages.ja)).toBe('表「部材リスト」削除');
   });
   it('writes them in the language it is given', () => {
     const removal = item({ kind: 'removed', oldValue: 'NOTE', newValue: null });
@@ -318,6 +481,29 @@ describe('itemParts', () => {
     expect(parts(rewritten)).toEqual({ body: '「新しい文。', tail: '」を3か所変更' });
     const run = item({ oldValue: '(4)–(10)', newValue: '(3)–(9)', count: 7, renumbered: true });
     expect(parts(run)).toEqual({ body: '番号 (4)–(10) → (3)–(9)', tail: '（7か所）' });
+  });
+  it('says of one number of a note or a clause that it is a number, not an amount', () => {
+    const said = (oldValue: string, newValue: string, rest: string) => parts(item({ oldValue, newValue, context: `${newValue}${rest}` })).body;
+    expect(said('8.1', '7.3', '本工程应进行沉降观测')).toBe('番号 8.1 → 7.3');
+    expect(said('(ロ)', '(イ)', 'インサート金物は')).toBe('番号 (ロ) → (イ)');
+    expect(said('③', '②', '二次圧力計を設ける。')).toBe('番号 ③ → ②');
+    expect(said('注(イ)', '注(ア)', '桝には')).toBe('番号 注(イ) → 注(ア)');
+    // An amount that a sentence begins with, a mark, a word.
+    expect(said('2.5', '3.5', ' kg以下の')).toBe('2.5 → 3.5');
+    expect(said('3', '4', ' units are required')).toBe('3 → 4');
+    expect(said('・', '●', '配管は')).toBe('・ → ●');
+    expect(said('点検口', '点検孔', 'は')).toBe('点検口 → 点検孔');
+  });
+
+  it('says of a cell whose list has other numbers and the same words that it has other numbers', () => {
+    const cell = item({
+      target: 'table',
+      oldValue: '(イ) 末尾のSは1列とする。 (ロ) 表示は記号とする。',
+      newValue: '(ア) 末尾のSは1列とする。 (イ) 表示は記号とする。',
+      table: { caption: null, part: 'cell', row: ['線状吹出口'], column: ['記事'] },
+    });
+    expect(parts(cell).body).toBe('線状吹出口・記事：番号 (イ)–(ロ) → (ア)–(イ)');
+    expect(itemWhole(cell, messages.ja)).toMatchObject({ old: cell.oldValue, new: cell.newValue });
   });
   it('keeps in sight what changed in text that moved, or how much where that is long', () => {
     const moved = (changes: [string, string][]) =>
@@ -377,6 +563,7 @@ describe('itemWhole', () => {
       t,
     );
     expect(whole).toEqual({
+      title: null,
       cells: [],
       old: null,
       new: null,
@@ -409,6 +596,7 @@ describe('itemWhole', () => {
   it('gives all of a long text that was put in or taken out, which a line cuts short', () => {
     const text = 'A'.repeat(300);
     expect(itemWhole(item({ kind: 'added', oldValue: null, newValue: text }), t)).toEqual({
+      title: null,
       cells: [],
       old: null,
       new: text,
@@ -423,11 +611,12 @@ describe('itemWhole', () => {
       item({ kind: 'moved', oldValue: 'within three days', newValue: 'within six days', parts: [{ oldValue: 'three', newValue: 'six' }] }),
       t,
     );
-    expect(whole).toEqual({ cells: [], old: 'within three days', new: 'within six days', places: ['three → six'], context: null, table: null });
+    expect(whole).toEqual({ title: null, cells: [], old: 'within three days', new: 'within six days', places: ['three → six'], context: null, table: null });
   });
 
   it('has nothing more for lines on a drawing, which have no words', () => {
     expect(itemWhole(item({ target: 'stroke', kind: 'added', count: 4, oldValue: null, newValue: null }), t)).toEqual({
+      title: null,
       cells: [],
       old: null,
       new: null,
@@ -435,6 +624,72 @@ describe('itemWhole', () => {
       context: null,
       table: null,
     });
+  });
+});
+
+describe('changeText', () => {
+  const text = (items: ChangeItem[], t = messages.ja) => changeText(items, t);
+  const twice = (over: Partial<ChangeItem>) => [item(over), item({ ...over, id: 'p2-1', page: 1 })];
+
+  it('writes one item as the bar does, where it is and all', () => {
+    const table = { caption: null, part: 'cell' as const, row: ['Rib'], column: ['Steel'] };
+    expect(text([item({ oldValue: 'Q235B', newValue: 'Q355B', table })])).toBe('Rib・Steel：Q235B → Q355B');
+  });
+
+  it('writes several by what changed, not by where the first of them is', () => {
+    const table = { caption: null, part: 'cell' as const, row: ['Rib'], column: ['Steel'] };
+    expect(text(twice({ oldValue: 'Q235B', newValue: 'Q355B', table }))).toBe('Q235B → Q355B');
+    expect(text(twice({ kind: 'added', oldValue: null, newValue: '最新', table }))).toBe('「最新」追加');
+  });
+
+  it('writes the changes of a sentence, each once', () => {
+    const part = (oldValue: string | null, newValue: string | null) => ({ oldValue, newValue });
+    const renamed = part('Supplier', 'Contractor');
+    expect(text(twice({ oldValue: 'Supplier / Supplier', newValue: 'Contractor / Contractor', count: 2, parts: [renamed, renamed] }))).toBe(
+      'Supplier → Contractor',
+    );
+    expect(text(twice({ oldValue: 'a', newValue: 'b', count: 2, parts: [part(null, '3要素'), part('第1項違反', null)] }))).toBe(
+      '「3要素」追加 ／ 「第1項違反」削除',
+    );
+  });
+
+  it('writes a change that one sentence has twice once, and in how many places', () => {
+    const part = (oldValue: string | null, newValue: string | null) => ({ oldValue, newValue });
+    const renamed = part('Supplier', 'Contractor');
+    const one = (...parts: { oldValue: string | null; newValue: string | null }[]) => item({ ...renamed, count: parts.length, parts });
+    expect(text([one(renamed, renamed)], messages.en)).toBe('Supplier → Contractor (2 places)');
+    expect(text([one(renamed, part('30', '45'), renamed)])).toBe('Supplier → Contractor ／ 30 → 45（3か所）');
+    // Where each is another one, that there are two is seen.
+    expect(text([one(renamed, part('30', '45'))])).toBe('Supplier → Contractor ／ 30 → 45');
+    // In a cell of a table: after where it is, as the bar has it.
+    const table = { caption: null, part: 'cell' as const, row: ['Rib'], column: ['Steel'] };
+    expect(text([{ ...one(renamed, renamed), table }])).toBe('Rib・Steel：Supplier → Contractor ／ Supplier → Contractor');
+  });
+
+  it('writes the cells of a row the same way, and a row put in as a row', () => {
+    const row = { caption: null, part: 'cell' as const, row: ['D16'], column: [] };
+    const cell = (oldValue: string, newValue: string) => ({ oldValue, newValue, column: ['A'], row: ['D16'] });
+    expect(text(twice({ target: 'table', count: 2, parts: [cell('5.2', '5'), cell('4.2', '4')], table: row }))).toBe('5.2 → 5 ／ 4.2 → 4');
+    expect(text(twice({ target: 'table', kind: 'added', oldValue: null, newValue: 'A / 1', table: { ...row, part: 'row' } }))).toBe('行追加：A / 1');
+  });
+
+  it('writes a change of the look from what to what, without the words of the first', () => {
+    const smaller = { oldValue: '1,096', newValue: '1,096', oldAttrs: { size: 8.4, angle: 0 }, newAttrs: { size: 7.8, angle: 0 } };
+    expect(text(twice(smaller))).toBe('文字サイズ 8.4\u00a0→\u00a07.8\u00a0pt');
+    // It stands by itself: with a capital where the language has them.
+    expect(text(twice(smaller), messages.en)).toBe('Font size 8.4\u00a0→\u00a07.8\u00a0pt');
+    expect(text(twice({ oldValue: 'X1', newValue: 'X1' }))).toBe('書式変更');
+  });
+
+  it('counts no lines of a drawing beside the items: 「2 件　線分 76本 追加」 was not understood', () => {
+    const lines = (count: number, kind: ChangeItem['kind'] = 'added') => item({ kind, target: 'stroke', oldValue: null, newValue: null, count });
+    expect(text([lines(75), lines(1)])).toBe('線分 追加');
+    expect(text([lines(75), lines(1)], messages.en)).toBe('Line segments added');
+    expect(text([lines(75), lines(1)], messages.zh)).toBe('新增线段');
+    expect(text([lines(3, 'removed'), lines(1, 'removed')])).toBe('線分 削除');
+    // A single one as in the list.
+    expect(text([lines(75)])).toBe('線分 75本 追加');
+    expect(text(twice({ kind: 'unexplained', target: 'region', oldValue: null, newValue: null }))).toBe('未説明の差分');
   });
 });
 
@@ -463,6 +718,25 @@ describe('changedPart', () => {
   });
 });
 
+describe('text that reads the same and looks different', () => {
+  const smaller = item({
+    oldValue: 'この標準図は、国土交通省官庁営繕部の基準です。',
+    newValue: 'この標準図は、国土交通省官庁営繕部の基準です。',
+    oldAttrs: { size: 11.04, angle: 0 },
+    newAttrs: { size: 10.32, angle: 0 },
+  });
+
+  it('says in the panel with the whole text what changed: the two texts are the same', () => {
+    expect(itemWhole(smaller, messages.ja)).toMatchObject({ old: smaller.oldValue, new: smaller.newValue, places: ['文字サイズ 11\u00a0→\u00a010.3\u00a0pt'] });
+    expect(itemWhole(item({ oldValue: 'X1', newValue: 'X1' }), messages.ja).places).toEqual([]);
+  });
+  it('is found by the line of the list, by the bar, and by its type in the CSV', () => {
+    const key = searchText(smaller, messages.ja);
+    for (const words of ['文字サイズ縮小', '文字サイズ 11', '書式変更']) expect(key).toContain(searchKey(words));
+    expect(searchText(item({}), messages.ja)).not.toContain('書式変更');
+  });
+});
+
 describe('searchText', () => {
   const find = (it: ChangeItem, words: string) => searchText(it, messages.ja).includes(words);
 
@@ -485,6 +759,16 @@ describe('searchText', () => {
       ],
     });
     expect(find(sentence, '速やかに書面')).toBe(true);
+  });
+
+  it('holds where on its sheet it is, as the page writes that', () => {
+    const wall = item({ target: 'stroke', oldValue: null, newValue: null, where: { figure: '1階平面図', axes: [['X2', 'X3'], ['Y0']], near: 'トイレ', part: { x: 1, y: 2 } } });
+    expect(find(wall, '1階平面図')).toBe(true);
+    expect(find(wall, searchKey('X2-X3・Y0通り'))).toBe(true);
+    expect(find(wall, 'トイレ')).toBe(true);
+    // Found by what is nowhere to be read, it would look like a mistake.
+    expect(find({ ...wall, where: { ...wall.where!, axes: [['X2'], ['Y0']] } }, 'トイレ')).toBe(false);
+    expect(find(item({ where: { block: true, part: {} } }), '表題欄')).toBe(true);
   });
 
   it('does not join the pieces it is made of', () => {

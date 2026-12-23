@@ -42,6 +42,32 @@ async function textsOf(pdf: Uint8Array, pageIndex = 0) {
 }
 
 describe('pdf.js extraction', () => {
+  it('reads what AutoCAD notes beside text that it draws as lines, and no other annotation', async () => {
+    const notes = [
+      { title: 'AutoCAD SHX Text', says: '%%uSECTION%%u', box: [100, 500, 160, 510] },
+      { title: 'AutoCAD SHX Text', says: '%%C13 %%P5 45%%D 50%%%', box: [200, 500, 300, 510] },
+      { title: 'AutoCAD SHX Text', says: ' ', box: [300, 500, 310, 510] },
+      { title: 'A reviewer', says: 'Please check', box: [400, 500, 500, 510] },
+    ] as { title: string; says: string; box: [number, number, number, number] }[];
+    const noted = async (extra: object) => {
+      const doc = await engine.open(buildPdf([page((c) => c.line(100, 500, 160, 510), { notes, ...extra })]));
+      try {
+        const { texts, noted } = await doc.extract(0);
+        expect(texts).toEqual([]);
+        return noted!;
+      } finally {
+        await doc.close();
+      }
+    };
+    const [title, sizes, ...others] = await noted({});
+    expect(title).toEqual({ str: 'SECTION', bbox: { x: 100, y: expect.closeTo(H - 510, 3), width: 60, height: expect.closeTo(10, 3) } });
+    expect(sizes!.str).toBe('Ø13 ±5 45° 50%');
+    expect(others).toEqual([]);
+    // On a page that is turned, where the page is as it is seen.
+    const [turned] = await noted({ rotate: 90 });
+    expect(turned!.bbox).toEqual({ x: expect.closeTo(500, 3), y: expect.closeTo(100, 3), width: expect.closeTo(10, 3), height: expect.closeTo(60, 3) });
+  });
+
   it('reads Japanese and ASCII text at top-left page coordinates', async () => {
     const pdf = buildPdf([
       page((c) => c.text(100, 700, 12, '筋かい').text(300, 600, 10, '910')),
@@ -70,6 +96,27 @@ describe('pdf.js extraction', () => {
     expect(texts[0]!.text).toBe('Y1');
     expect(texts[0]!.angle).toBeCloseTo(-90, 3); // reads upwards on screen
     expect(texts[0]!.bbox.height).toBeGreaterThan(texts[0]!.bbox.width);
+  });
+
+  it('reads vertical writing as a column down the page, each column a text of its own', async () => {
+    // 「室内形」 and 「二位置」 set down the page side by side; the second goes on in a run of its own.
+    const pdf = buildPdf([
+      page((c) =>
+        c
+          .text(100, 700, 10, '室内形', { vertical: true })
+          .text(112, 700, 10, '二位', { vertical: true })
+          .text(112, 680, 10, '置', { vertical: true }),
+      ),
+    ]);
+    const { texts } = await textsOf(pdf);
+    expect(texts.map((t) => t.text).sort()).toEqual(['二位置', '室内形'].sort());
+    const room = texts.find((t) => t.text === '室内形')!;
+    expect(room.angle).toBeCloseTo(90, 3);
+    expect(room.size).toBeCloseTo(10, 2);
+    expect(room.bbox.x).toBeCloseTo(95, 1);
+    expect(room.bbox.width).toBeCloseTo(10, 1);
+    expect(room.bbox.y).toBeCloseTo(H - 700, 1);
+    expect(room.bbox.height).toBeCloseTo(30, 1);
   });
 
   it('applies /Rotate: size and coordinates are those of the page as shown', async () => {
@@ -320,7 +367,9 @@ describe('pdf.js extraction: how things were painted', () => {
     const byHand = await canonical((c) => {
       for (let x = 100; x < 190; x += 9) c.line(x, 500, x + 6, 500);
     });
-    expect(byPattern).toHaveLength(10);
+    // One line, of ten dashes.
+    expect(byPattern).toHaveLength(1);
+    expect(byPattern[0]!.dashes).toHaveLength(20);
     expect(byPattern).toEqual(byHand);
   });
 });
@@ -432,6 +481,32 @@ describe('pipeline on real PDFs: visibility and strokes', () => {
     const [item] = report.items;
     expect(item!.newBox!.x - item!.oldBox!.x).toBeCloseTo(200, 1);
     expect(item!.newBox!.y - item!.oldBox!.y).toBeCloseTo(-150, 1);
+  });
+
+  it('reports only what changed on a drawing put out again: cut elsewhere, a fraction off, a near black', async () => {
+    const xs = [450, 500, 550, 600, 650, 700];
+    const grid = (again: boolean): Draw => (c) => {
+      // The second time: #2c2e35 for black, the columns a third of a point to
+      // the right, and the rows cut where a column crosses them, at its ink.
+      if (again) c.strokeColor(0.173, 0.18, 0.208);
+      c.lineWidth(0.48);
+      for (const x of xs) c.line(x + (again ? 0.3 : 0), 150, x + (again ? 0.3 : 0), 350);
+      for (let y = 150; y <= 350; y += 50) {
+        if (!again) c.line(450, y, 700, y);
+        else for (let k = 1; k < xs.length; k++) c.line(xs[k - 1]! + 0.54, y, xs[k]! + 0.06, y);
+      }
+      // A piece at a corner, the first time only.
+      if (!again) c.line(449.8, 149.8, 450.2, 150.2);
+      c.strokeColor(0, 0, 0);
+    };
+    const report = await both(
+      (c) => (grid(false)(c), c.text(470, 380, 8, '1820')),
+      (c) => (grid(true)(c), c.text(470, 380, 8, '3640'), c.lineWidth(0.48).line(800, 200, 850, 200)),
+    );
+    expect(brief(report)).toEqual([
+      ['text', 'changed', '3640'],
+      ['stroke', 'added', 1],
+    ]);
   });
 
   it('reports a wall that moved on its own as a change, not as moved', async () => {

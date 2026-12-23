@@ -204,7 +204,7 @@ describe('runPipeline, flowing text', () => {
       minPieceWidth: 20,
       pieceReach: 1,
     });
-    expect(report.params.flow.sentences).toEqual({ wholeFrom: 3, maxLength: 400, minKept: 0.33 });
+    expect(report.params.flow.sentences).toEqual({ wholeFrom: 3, maxLength: 400, minKept: 0.33, minSame: 0.5 });
   });
 
   describe('a table ruled into cells', () => {

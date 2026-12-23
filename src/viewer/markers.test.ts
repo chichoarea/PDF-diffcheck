@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChangeItem, PageReport } from '../core/report';
-import { markersFor, mergeOverlapping, pickMarker, referenceBox, type Marker } from './markers';
+import { cropMarks, markersFor, mergeOverlapping, pickMarker, referenceBox, type Marker } from './markers';
 
 const page = (transform = { scale: 1, dx: 0, dy: 0 }): PageReport => ({
   index: 0,
@@ -43,10 +43,45 @@ describe('markersFor', () => {
     expect(m).toMatchObject({ id: 'p1-1', kind: 'changed', box: box(100, 100, 40), label: '910' });
   });
 
+  it('…and with where that has room, and what of it differs, for where all of it has none', () => {
+    const room = { box: box(100, 100, 40), free: [] };
+    const part = (oldValue: string, newValue: string) => `${oldValue}/${newValue}`;
+    const [m] = markersFor([item({ room: [room] })], page(), 'new', { ...show, part });
+    expect(m).toMatchObject({ label: '910', short: '910/1820', room });
+    // Nothing of it differs that is less than all of it.
+    expect(markersFor([item({ room: [room] })], page(), 'new', { ...show, part: () => null })[0]).not.toHaveProperty('short');
+    expect(markersFor([item({ room: [room] })], page(), 'old', { ...show, part })[0]).not.toHaveProperty('room');
+  });
+
   it('marks a change on the old side at the old box, without a label', () => {
     const [m] = markersFor([item({})], page(), 'old', show);
     expect(m!.box).toEqual(box(100, 100));
     expect(m!.label).toBeNull();
+  });
+
+  // A mark a little further along its wall, a symbol in the place of another: one change (see groupStrokeChanges).
+  it('frames lines that took the place of others together with where those were', () => {
+    const mark = item({ target: 'stroke', oldValue: null, newValue: null, count: 3, oldCount: 3, oldBox: box(100, 100, 4, 4), newBox: box(108, 101, 4, 4) });
+    expect(markersFor([mark], page(), 'new', show)).toEqual([
+      { id: 'p1-1', kind: 'changed', box: box(100, 100, 12, 5), label: null, link: null, ghost: null },
+    ]);
+    // On each page where they are on that page.
+    const shifted = page({ scale: 1, dx: 10, dy: 0 });
+    expect(markersFor([mark], shifted, 'new', show)[0]!.box).toEqual(box(108, 100, 6, 5));
+    expect(markersFor([mark], shifted, 'old', show)[0]!.box).toEqual(box(98, 100, 6, 5));
+    expect(referenceBox(mark, page())).toEqual(box(100, 100, 12, 5));
+    // The two places of a text that changed are told apart as before.
+    expect(markersFor([item({ newBox: box(108, 101, 40) })], page(), 'new', show)[0]!.box).toEqual(box(108, 101, 40));
+  });
+
+  // Three of those who tried it could not tell from the pictures alone where in them the change is.
+  it('frames the lines of an item in the pictures of the bar, on both sides', () => {
+    const lines = (over: Partial<ChangeItem>) => item({ target: 'stroke', oldValue: null, newValue: null, ...over });
+    const added = lines({ kind: 'added', oldBox: null, newBox: box(100, 100) });
+    expect(cropMarks(added, page(), 'new')).toMatchObject([{ kind: 'added', box: box(100, 100) }]);
+    expect(cropMarks(added, page(), 'old')).toMatchObject([{ kind: 'added', box: box(100, 100) }]);
+    const moved = lines({ kind: 'moved', oldBox: box(100, 100), newBox: box(150, 100) });
+    expect(cropMarks(moved, page(), 'old')).toMatchObject([{ kind: 'moved', box: box(100, 100) }]);
   });
 
   it('carries a box across as the pages were compared: each direction scaled on its own', () => {
@@ -101,11 +136,192 @@ describe('markersFor', () => {
     const moved = item({ kind: 'moved', newValue: '910', oldBox: box(100, 100), newBox: box(400, 200) });
     const [onNew] = markersFor([moved], page(), 'new', { showMoved: true });
     expect(onNew!.box).toEqual(box(400, 200));
-    expect(onNew!.link).toEqual({ from: { x: 115, y: 105 }, to: { x: 415, y: 205 } });
+    // From the edge of the one to that of the other, not across what they say.
+    expect(onNew!.link).toEqual({ from: { x: 130, y: 110 }, to: { x: 400, y: 200 } });
     expect(onNew!.ghost).toEqual(box(100, 100));
     const [onOld] = markersFor([moved], page(), 'old', { showMoved: true });
     expect(onOld!.box).toEqual(box(100, 100));
     expect(onOld!.ghost).toEqual(box(400, 200));
+    // Moved by less than its own size: the two outlines say it all.
+    const [near] = markersFor([{ ...moved, newBox: box(110, 104) }], page(), 'new', { showMoved: true });
+    expect([near!.ghost, near!.link]).toEqual([box(100, 100), null]);
+  });
+
+  describe('of a table', () => {
+    const span = (at: ReturnType<typeof box>) => ({ page: 0, box: at });
+    const cells = item({
+      target: 'table',
+      count: 2,
+      parts: [
+        { oldValue: '10', newValue: '12' },
+        { oldValue: null, newValue: 'M20' },
+      ],
+      oldBox: box(100, 100, 200, 20),
+      newBox: box(100, 140, 200, 20),
+      oldSpans: [span(box(100, 100, 50, 20)), span(box(250, 100, 50, 20))],
+      newSpans: [span(box(100, 140, 50, 20)), span(box(250, 140, 50, 20))],
+      table: { caption: null, part: 'cell', row: ['G2'], column: [] },
+    });
+    const row = item({
+      target: 'table',
+      kind: 'added',
+      oldValue: null,
+      newValue: 'C3 | 6',
+      oldBox: null,
+      newBox: box(100, 140, 300, 20),
+      oldSpans: [span(box(100, 120, 200, 0))],
+      newSpans: [span(box(100, 140, 300, 20))],
+      table: { caption: null, part: 'row', row: ['C3'], column: [] },
+    });
+
+    it('marks each cell that changed, with what it had', () => {
+      // Right above the frame is another cell: the label must not lie over what it says.
+      expect(markersFor([cells], page(), 'new', show).map(({ box, label, kind, cell }) => [box, label, kind, cell])).toEqual([
+        [box(100, 140, 50, 20), '10', 'changed', true],
+        [box(250, 140, 50, 20), null, 'changed', true],
+      ]);
+      expect(markersFor([cells], page(), 'old', show).map(({ box, label }) => [box, label])).toEqual([
+        [box(100, 100, 50, 20), null],
+        [box(250, 100, 50, 20), null],
+      ]);
+      const room = [100, 250].map((x) => ({ box: box(x + 5, 145, 10), free: [] }));
+      expect(markersFor([{ ...cells, room }], page(), 'new', show).map((marker) => marker.room)).toEqual([room[0], undefined]);
+    });
+
+    it('marks where a row or a column would stand in the other file, not where it is in its own', () => {
+      expect(markersFor([row], page(), 'new', show).map((marker) => marker.box)).toEqual([box(100, 140, 300, 20)]);
+      expect(markersFor([row], page(), 'old', show)).toEqual([
+        { id: 'p1-1', kind: 'added', box: box(100, 120, 200, 0), label: null, link: null, ghost: null },
+      ]);
+      const column = { ...row, oldSpans: [span(box(180, 100, 0, 80))], table: { ...row.table!, part: 'column' as const } };
+      expect(markersFor([column], page(), 'old', show)).toMatchObject([{ box: box(180, 100, 0, 80), caret: true }]);
+    });
+
+    it('draws a line to where a table went, but not for one laid out otherwise where it was', () => {
+      const table = { caption: 'ボルト', part: 'table' as const, row: [], column: [] };
+      const moved = item({ target: 'table', kind: 'moved', oldBox: box(100, 100, 200, 80), newBox: box(400, 300, 200, 80), table });
+      const [marker] = markersFor([moved], page(), 'new', { showMoved: true });
+      expect(marker).toMatchObject({ box: box(400, 300, 200, 80), ghost: box(100, 100, 200, 80), link: { to: { x: 440, y: 300 } } });
+      const relaid = { ...moved, newBox: box(100, 100, 240, 80), table: { ...table, relaid: true as const } };
+      expect(markersFor([relaid], page(), 'new', { showMoved: true })).toMatchObject([
+        { box: box(100, 100, 240, 80), ghost: box(100, 100, 200, 80), link: null },
+      ]);
+    });
+
+    it('is marked in the pictures of the bar too, but for a whole table, which fills them', () => {
+      expect(cropMarks(cells, page(), 'old').map((marker) => marker.box)).toEqual([box(100, 100, 50, 20), box(250, 100, 50, 20)]);
+      expect(cropMarks(row, page(), 'old').map((marker) => marker.box)).toEqual([box(100, 120, 200, 0)]);
+      expect(cropMarks(item({ target: 'table', table: { caption: null, part: 'table', row: [], column: [] } }), page(), 'new')).toEqual([]);
+    });
+
+    it('is gone to where it is, or would stand, on the new page', () => {
+      expect(referenceBox(row, page())).toEqual(box(100, 140, 300, 20));
+      const removed = { ...row, kind: 'removed' as const, oldBox: row.newBox, newBox: null, oldSpans: row.newSpans!, newSpans: row.oldSpans! };
+      expect(referenceBox(removed, page())).toEqual(box(100, 120, 200, 0));
+      // A page the new file does not have: where it is on the old one.
+      expect(referenceBox(removed, { ...page(), new: null, newSize: null })).toEqual(box(100, 140, 300, 20));
+    });
+  });
+
+  describe('of a note', () => {
+    const span = (at: ReturnType<typeof box>) => ({ page: 0, box: at });
+    const added = item({
+      kind: 'added',
+      oldValue: null,
+      newValue: '(オ)舗装面に設置する場合は、桝の上面を舗装面に合わせる。蓋は特記による。',
+      oldBox: null,
+      newBox: box(50, 200, 330, 42),
+      oldSpans: [span(box(210, 184, 0))],
+      newSpans: [span(box(50, 200, 330)), span(box(80, 216, 300)), span(box(80, 232, 90))],
+    });
+    const several = item({
+      oldValue: '25mm',
+      newValue: '40mm',
+      count: 3,
+      parts: [
+        { oldValue: 'なお', newValue: null },
+        { oldValue: '25mm', newValue: '40mm', span: 0 },
+        { oldValue: null, newValue: '鋼板', span: 1 },
+        { oldValue: '2か所', newValue: '4か所', span: 2 },
+      ],
+      oldSpans: [span(box(90, 100, 20)), span(box(100, 100, 40)), span(box(80, 116, 30))],
+      newSpans: [span(box(100, 100, 40)), span(box(200, 100, 20)), span(box(80, 116, 30))],
+    });
+
+    it('frames what was put in, line under line in one, and marks where it is not', () => {
+      expect(markersFor([added], page(), 'new', show).map((marker) => marker.box)).toEqual([box(50, 200, 330, 26), box(80, 232, 90)]);
+      expect(markersFor([added], page(), 'old', show)).toEqual([
+        { id: 'p1-1', kind: 'added', box: box(210, 184, 0), label: null, link: null, ghost: null, caret: true },
+      ]);
+      const removed = { ...added, kind: 'removed' as const, oldBox: added.newBox, newBox: null, oldSpans: added.newSpans!, newSpans: added.oldSpans! };
+      expect(markersFor([removed], page(), 'new', show)).toMatchObject([{ kind: 'removed', box: box(210, 184, 0), caret: true, label: null }]);
+      expect(referenceBox(removed, page())).toEqual(box(210, 184, 0));
+    });
+
+    it('does not take in what stands before a sentence on its first line', () => {
+      const inLine = { ...added, newSpans: [span(box(200, 200, 180)), span(box(80, 216, 300))] };
+      expect(markersFor([inLine], page(), 'new', show).map((marker) => marker.box)).toEqual([box(200, 200, 180), box(80, 216, 300)]);
+    });
+
+    it('says at each place what was there', () => {
+      const room = [100, 200, 80].map((x) => ({ box: box(x, 100), free: [] }));
+      const marks = markersFor([{ ...several, room }], page(), 'new', show);
+      expect(marks.map(({ box: at, label, room: free }) => [at.x, label, free])).toEqual([
+        [100, '25mm', room[0]],
+        [200, null, undefined],
+        [80, '2か所', room[2]],
+      ]);
+      expect(markersFor([several], page(), 'old', show).map(({ box: at, label }) => [at.x, label])).toEqual([[90, null], [100, null], [80, null]]);
+      // One change over two lines: at the first of them.
+      const long = item({ oldSpans: [span(box(100, 100))], newSpans: [span(box(300, 100, 80)), span(box(80, 116, 60))] });
+      expect(markersFor([long], page(), 'new', show).map((marker) => marker.label)).toEqual(['910', null]);
+    });
+
+    it('frames each number of a list by itself, with the one it was, though they stand right under one another', () => {
+      const at = [100, 114, 128].map((y) => span(box(50, y, 12)));
+      const numbers = item({
+        oldValue: '(4)–(6)',
+        newValue: '(3)–(5)',
+        count: 3,
+        renumbered: true,
+        parts: [4, 5, 6].map((n, k) => ({ oldValue: `(${n})`, newValue: `(${n - 1})`, span: k })),
+        oldSpans: at,
+        newSpans: at,
+      });
+      expect(markersFor([numbers], page(), 'new', show).map(({ box: { y }, label }) => [y, label])).toEqual([[100, '(4)'], [114, '(5)'], [128, '(6)']]);
+      expect(markersFor([numbers], page(), 'old', show).map(({ box: { y } }) => y)).toEqual([100, 114, 128]);
+      // Words that begin on a line right under others that changed: a place of their own too.
+      const words = item({
+        count: 2,
+        parts: [{ oldValue: 'a', newValue: 'b', span: 0 }, { oldValue: 'c', newValue: 'd', span: 2 }],
+        newSpans: [span(box(50, 100, 200)), span(box(50, 114, 200)), span(box(50, 128, 200))],
+      });
+      expect(markersFor([words], page(), 'new', show).map(({ box: { y, height }, label }) => [y, height, label])).toEqual([[100, 24, 'a'], [128, 10, 'c']]);
+    });
+
+    it('draws no line to a note that is only broken into lines otherwise', () => {
+      const moved = item({ kind: 'moved', newValue: '910', oldBox: box(50, 100, 300, 40), newBox: box(50, 100, 260, 60) });
+      const [apart] = markersFor([{ ...moved, newBox: box(50, 300, 260, 60) }], page(), 'new', { showMoved: true });
+      expect(apart!.link).not.toBeNull();
+      const [relaid] = markersFor([{ ...moved, newBox: box(50, 300, 260, 60), relaid: true }], page(), 'new', { showMoved: true });
+      expect(relaid).toMatchObject({ link: null, ghost: box(50, 100, 300, 40) });
+    });
+
+    it('has its places marked in the pictures of the bar', () => {
+      expect(cropMarks(several, page(), 'new').map((marker) => marker.box.x)).toEqual([100, 200, 80]);
+      expect(cropMarks(added, page(), 'old')).toMatchObject([{ caret: true }]);
+    });
+  });
+
+  // In the bar's picture it stands among what is around it: which of the words is it?
+  it('marks a label in the picture of it, where it is, and nothing where it is not', () => {
+    const label = item({ kind: 'added', oldValue: null, newValue: 'HDG', oldBox: null, newBox: box(100, 100) });
+    expect(cropMarks(label, page(), 'new')).toMatchObject([{ kind: 'added', box: box(100, 100) }]);
+    expect(cropMarks(label, page(), 'old')).toEqual([]);
+    expect(cropMarks(item({}), page(), 'old').map((marker) => marker.box)).toEqual([box(100, 100)]);
+    expect(cropMarks(item({}), page(), 'new').map((marker) => marker.box)).toEqual([box(100, 100, 40)]);
+    // What is not accounted for has the pixels coloured that differ.
+    expect(cropMarks(item({ target: 'region', kind: 'unexplained', oldValue: null, newValue: null }), page(), 'new')).toEqual([]);
   });
 
   it('only returns items of the given page', () => {

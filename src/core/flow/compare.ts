@@ -1,16 +1,17 @@
 import type { ExtractionDocument } from '../engine';
 import type { PipelineParams } from '../params';
 import type { ChangeItem, FlowFileReport, FlowReport } from '../report';
-import { compareTables, pairTables, readsAsTable, tableItems, wholeTables, type TableItem } from '../tables/compare';
+import { compareTables, pairTables, readsAsTable, tableItems, type TableItem } from '../tables/compare';
+import { wholeTables } from '../tables/whole';
 import { findTables, type Table } from '../tables/grid';
 import { resolveVisibility } from '../visibility';
-import { flowChanges, type FlowSide } from './changes';
+import { flowChanges } from './changes';
 import { matchTokens, type Clock } from './diff';
 import { furnitureChanges, splitFurniture, type FlowPage, type FurnitureClass } from './furniture';
 import { flowRuns, type Span } from './runs';
 import { buildStream } from './stream';
 import { tokenize } from './tokens';
-import { unitsOf } from './units';
+import { unitsOf, type FlowSide } from './units';
 
 // The comparison of two documents as flowing text:
 // extract → visibility → tables → furniture → stream → diff → moves →

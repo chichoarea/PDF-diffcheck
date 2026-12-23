@@ -14,6 +14,8 @@
   --removed: #d1362b;
   --moved: #84847e;
   --unexplained: #d97400;
+  /* A line of the list that is picked; the selected one is darker. */
+  --picked: #efefec;
   color-scheme: light;
 }
 
@@ -547,6 +549,39 @@ button:disabled {
   grid-template-columns: 1fr 300px;
 }
 
+/* What was just marked in one go, over the foot of the drawing: the bar goes
+   on to the next item, and is gone where nothing is left. */
+.said {
+  position: absolute;
+  z-index: 3;
+  left: 0;
+  right: 300px;
+  bottom: 12px;
+  width: fit-content;
+  margin: 0 auto;
+  padding: 6px 8px 6px 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  background: var(--surface);
+  border: 1px solid var(--muted);
+  border-radius: 6px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.14);
+}
+
+.said button {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 13px;
+  background: var(--paper);
+  border-color: var(--line);
+}
+
+.said button:hover {
+  border-color: var(--muted);
+}
+
 /* A thin line under the top bar while pages are still being compared. It
    lies over the content, so nothing moves when it goes away. */
 .progress {
@@ -697,6 +732,15 @@ button.count:disabled {
   color: var(--text);
   background: var(--paper);
   border-color: var(--line);
+}
+
+/* Messages that name a file: a name is often one long word. */
+.drop-prompt,
+.drop-record,
+.list-note,
+.list-suggest,
+.list-alert {
+  overflow-wrap: anywhere;
 }
 
 /* Flowing text: what the comparison did not look at. Always there, never loud. */
@@ -981,25 +1025,48 @@ button.count:disabled {
 }
 
 /* While the list is narrowed: how much it shows, and the way back to all of it. */
-/* A short count and the button share a line; a longer sentence (a search
-   that found nothing) has the line to itself, and the button goes under it. */
+/* The buttons are under it always: beside it, they went to a line of their
+   own once the count was as long as 「1260 件を表示（すべて確認済み）」, and
+   the list under them moved. */
 .list-shown {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 2px 8px;
+  align-items: center;
+  gap: 4px 8px;
   margin: 6px 0 0;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
+.list-shown p {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
 .list-shown button {
   flex: none;
-  margin-left: auto;
+  height: 22px;
   padding: 0 2px;
   font-size: 12px;
+}
+
+.list-shown button:last-child {
+  margin-left: auto;
   text-decoration: underline;
+}
+
+/* Picks several items of the list in one go: in words, with how many. */
+.list-shown .pick-several,
+.page-group-title .pick-several {
+  padding: 0 8px;
+  color: var(--text);
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+
+.list-shown .pick-several:hover,
+.page-group-title .pick-several:hover {
+  border-color: var(--muted);
 }
 
 /* Only the lines in sight are in the document (see ChangeList): each has the
@@ -1008,10 +1075,12 @@ button.count:disabled {
    to a few items, or the bar under the drawing just closed) would otherwise
    bring the head back down, and the filters with it, under the mouse that
    pressed them. Set from the pane's own height as it is now: a height
-   measured a moment before was too short once the bar had closed. */
+   measured a moment before was too short once the bar had closed. And no
+   longer than it either, with the room left under the last line: a list that
+   fits would scroll by that much, its first line under the pinned heading. */
 .list-rows {
   position: relative;
-  min-height: calc(100% - var(--list-sticky, 0px));
+  min-height: calc(100% - var(--list-sticky, 0px) - 24px);
   margin-bottom: 24px;
 }
 
@@ -1024,6 +1093,90 @@ button.count:disabled {
 
 div.list-row {
   padding: 0 6px;
+}
+
+/* With where on its sheet the item is, on a line under it. */
+.list-row[data-placed] {
+  height: 46px;
+}
+
+/* A stretch of lines is picked with Shift: that is not to mark their text.
+   And their boxes stay under the pinned heading. */
+.list-rows {
+  isolation: isolate;
+  user-select: none;
+}
+
+/* The box that picks an item takes the place of its square: under the
+   pointer, and on every line while any is picked. So there is never an empty
+   square beside an empty box, and no line moves. */
+.tick {
+  position: absolute;
+  z-index: 1;
+  left: 6px;
+  top: 0;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+}
+
+.tick:hover:not(:disabled) {
+  background: none;
+}
+
+.tick::before {
+  content: '';
+  position: absolute;
+  left: 9px;
+  top: 8px;
+  width: 14px;
+  height: 14px;
+  background: var(--paper);
+  border: 1px solid var(--muted);
+  border-radius: 3px;
+}
+
+.tick:hover::before {
+  border-color: var(--text);
+}
+
+.tick[aria-checked='true']::before {
+  background: var(--text);
+  border-color: var(--text);
+}
+
+.list-row[data-placed] .tick {
+  height: 46px;
+}
+
+.tick[aria-checked='true']::after {
+  content: '';
+  position: absolute;
+  left: 14px;
+  top: 10px;
+  width: 4px;
+  height: 7px;
+  border: solid var(--surface);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+
+.list-row:hover .tick,
+.tick:focus-visible,
+.list[data-picking] .tick {
+  opacity: 1;
+}
+
+.list-row:hover .swatch,
+.tick:focus-visible + .item .swatch,
+.list[data-picking] .list-row .swatch {
+  visibility: hidden;
+}
+
+.list-row[data-picked] .item {
+  background: var(--picked);
 }
 
 /* The heading of the group at the top stays in sight, over its own line. */
@@ -1051,18 +1204,40 @@ div.list-row {
 
 .page-group-name {
   min-width: 0;
+  margin-right: auto;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* How many of the group are left: at the right, louder while some are. */
-.page-group-open {
+/* In place of the counts, under the pointer. */
+.page-group-title .pick-several {
+  position: absolute;
+  right: 12px;
+  top: 5px;
+  height: 22px;
+  font-size: 12px;
+  line-height: 1;
+  opacity: 0;
+}
+
+.page-group-title:hover .pick-several,
+.page-group-title .pick-several:focus-visible {
+  opacity: 1;
+}
+
+.page-group-title:hover .pick-several ~ .page-group-count,
+.page-group-title .pick-several:focus-visible ~ .page-group-count {
+  visibility: hidden;
+}
+
+/* How many of the group need something done, and how many are left: at the
+   right, louder than its name. That it is reviewed is not. */
+.page-group-count {
   flex: none;
-  margin-left: auto;
   font-variant-numeric: tabular-nums;
 }
 
-.page-group-open[data-open='true'] {
+.page-group-count[data-open='true'] {
   color: var(--text);
 }
 
@@ -1077,7 +1252,9 @@ div.list-row {
   white-space: nowrap;
 }
 
-/* One line each; the whole text is in the tooltip and in the detail bar. */
+/* One line each, cut to the room it has (see listLine); the whole text is in
+   the tooltip and in the detail bar. Were it wider than was reckoned, it would
+   be cut here, and what is right of it stays in the line whatever its text. */
 .item-text {
   min-width: 0;
   overflow: hidden;
@@ -1088,14 +1265,48 @@ div.list-row {
 .item-tail {
   flex: none;
   margin-left: -8px;
+  /* The space it may begin with, too (“ (2 places)”). */
+  white-space: pre;
 }
 
-/* The verdict and the note as marks (✓ ✕ ⊘ ✎): a word would take the room
-   of the text. 要対応 stays in sight, as what is still to be dealt with. */
+/* The line of the item stays where a line alone has it, and under it, in
+   smaller and quieter letters, where on its sheet it is. */
+.list-row[data-placed] .item {
+  position: relative;
+  height: 46px;
+  padding-bottom: 16px;
+}
+
+.item-under {
+  position: absolute;
+  left: 30px;
+  /* A figure and two bays by two, with what is near, just fit. */
+  right: 2px;
+  bottom: 5px;
+  display: flex;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--muted);
+}
+
+/* Where it is; and of a cell the names its line has no room for. */
+.item-place,
+.item-names {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The verdict and the note as marks (✓ ! ⊘ ✎): a word would take the room
+   of the text. They stand one under the other, whatever the width of each.
+   要対応 stays in sight, as what is still to be dealt with. */
 .item-status {
   flex: none;
+  min-width: 13px;
   margin-left: auto;
   font-size: 13px;
+  text-align: center;
   color: var(--muted);
   white-space: nowrap;
 }
@@ -1149,7 +1360,8 @@ div.list-row {
   white-space: nowrap;
 }
 
-.item[aria-current='true'] {
+.item[aria-current='true'],
+.list-row[data-picked] .item[aria-current='true'] {
   background: var(--desk);
   border-color: var(--muted);
 }
@@ -1188,7 +1400,7 @@ div.list-row {
 .detail {
   position: relative;
   flex: none;
-  height: 188px;
+  height: 200px;
   display: grid;
   /* The review stands under the list: the same width. */
   grid-template-columns: 1fr 300px;
@@ -1211,17 +1423,32 @@ div.list-row {
   display: contents;
 }
 
-.detail[data-folded='true'] .review-item {
+.detail[data-folded='true'] .review-what {
   grid-column: 1;
-  height: auto;
-  min-height: 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 16px;
   /* Room at the right for the button that opens the bar again: as wide as
      the longest of its words, 「Show the crops and the note」 (189 px). */
   padding: 0 212px 0 14px;
+}
+
+.detail[data-folded='true'] .review-item {
+  flex: 0 1 auto;
+  min-width: 0;
+  height: auto;
+  min-height: 0;
   align-items: center;
 }
 
-.detail[data-folded='true'] .review-text .item-text {
+.detail[data-folded='true'] .review-offer {
+  flex: none;
+}
+
+/* Cut to the room there is (see DetailBar); this is for what is not measured yet. */
+.detail[data-folded='true'] .review-text .item-text,
+.detail[data-folded='true'] .review-text .item-tail {
   display: inline;
   white-space: nowrap;
 }
@@ -1329,11 +1556,37 @@ div.list-row {
 }
 
 .review {
+  position: relative;
   min-width: 0;
-  padding: 12px 14px;
+  padding: 10px 14px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
+}
+
+/* Under the item: what it can be marked together with. Room for it always,
+   so that the buttons below stay where they are from item to item. */
+.review-offer {
+  height: 24px;
+  margin: 4px 0 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.review-offer button {
+  height: 24px;
+  padding: 0 10px;
+  font-size: 12px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+
+.review-offer button:hover {
+  border-color: var(--muted);
 }
 
 /* Three lines' room, whatever the item says: the buttons under it stay
@@ -1480,8 +1733,34 @@ button.review-whole[aria-expanded='true'] {
   margin-top: 2px;
 }
 
+.review-words {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
 .review-text {
   min-width: 0;
+  max-width: 100%;
+}
+
+/* Where on its sheet the item is, as in the list, in the lines what changed
+   leaves it (see DetailBar). */
+.review-place {
+  max-width: 100%;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--muted);
+}
+
+.detail[data-folded='true'] .review-place {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* The item's number, as the list has it. */
@@ -1492,14 +1771,18 @@ button.review-whole[aria-expanded='true'] {
   font-variant-numeric: tabular-nums;
 }
 
-/* Folds the bar down to one line, and opens it again: in the top right
-   corner of the pictures, as their labels are in the left; folded, at the
-   end of the item's line. */
-.detail-fold {
+/* Folds the bar down to one line, and opens it again, and goes back to the
+   summary: in the top right corner of the pictures, as their labels are in
+   the left; folded, at the end of the item's line. */
+.detail-tools {
   position: absolute;
   z-index: 2;
   top: 0;
   right: 300px;
+  display: flex;
+}
+
+.detail-tools button {
   height: 22px;
   padding: 0 8px 1px;
   font-size: 12px;
@@ -1507,37 +1790,261 @@ button.review-whole[aria-expanded='true'] {
   background: var(--surface);
   border: solid var(--line);
   border-width: 0 0 1px 1px;
+  border-radius: 0;
+}
+
+.detail-tools button:first-child {
   border-radius: 0 0 0 4px;
 }
 
-.detail-fold:hover {
+.detail-tools button:hover {
   color: var(--text);
 }
 
-.detail[data-folded='true'] .detail-fold {
+.detail[data-folded='true'] .detail-tools {
   top: 11px;
   right: 312px;
+}
+
+.detail[data-folded='true'] .detail-tools button {
   border-width: 1px;
   border-radius: 4px;
 }
 
-.review-text .item-tail {
-  margin-left: 0;
+/* There is no review at the right of the summary: it has all of the width. */
+.is-summary .detail-tools {
+  right: 0;
 }
 
-/* A long value: two lines of it, and what was done to it on a line of its own. */
-.review-text[data-long='true'] .item-text {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
+.detail.is-summary[data-folded='true'] .detail-tools {
+  right: 14px;
+}
+
+.detail-summary kbd,
+.picked-clear kbd,
+.said kbd {
+  margin-left: 6px;
+  padding: 0 3px;
+  font: inherit;
+  font-size: 11px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  opacity: 0.6;
+}
+
+/* Nothing selected yet: how to, where the pictures will be. */
+.detail-empty {
+  margin: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  background: var(--desk);
+  border-right: 1px solid var(--line);
+}
+
+.is-empty .review-item {
+  color: var(--muted);
+}
+
+.review-note:disabled {
+  opacity: 0.5;
+}
+
+/* What several items come to: each change once, with how many say it. */
+.changes {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.is-summary .changes {
+  grid-column: 1 / -1;
+}
+
+.is-picked .changes {
+  border-right: 1px solid var(--line);
+}
+
+.changes-title {
+  flex: none;
+  margin: 0;
+  /* Beside the button in the corner. */
+  padding: 7px 200px 5px 16px;
+  font-size: 13px;
+}
+
+.changes-title strong {
+  font-weight: 600;
+}
+
+.changes-hint {
+  margin-left: 14px;
+  color: var(--muted);
+}
+
+/* Read line by line, the most frequent first: in as few columns as they fit
+   in without scrolling, and beyond that in as many as there is room for. */
+.changes-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0 8px 8px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(max(380px, 100% / var(--columns) - 8px), 1fr));
+  grid-auto-rows: minmax(26px, auto);
+  align-content: start;
+  gap: 0 8px;
+  list-style: none;
+}
+
+.changes-list li {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  border-radius: 4px;
+}
+
+.changes-list li[data-here] {
+  background: var(--desk);
+}
+
+.change {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.change-count {
+  flex: none;
+  min-width: var(--count-width);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Cut to its line as a line of the list is (see changeLine): what was done
+   stays whole here as well, were it wider than was reckoned. */
+.change-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+
+.change-text > span {
+  flex: none;
+  white-space: pre;
+}
+
+.change-text > :first-child {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Few changes are said in full, over as many lines as they take. */
+.changes-list[data-few] .change {
+  height: auto;
+  min-height: 26px;
+  padding: 3px 8px;
+  align-items: baseline;
   white-space: normal;
 }
 
-/* …or three, where nothing follows it: the changes of a sentence one after the other. */
-.review-text[data-long='true'][data-tail='false'] .item-text {
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
+.changes-list[data-few] .change-text {
+  display: block;
+}
+
+.changes-list[data-few] .change-text > span {
+  white-space: pre-wrap;
+}
+
+.change-drop {
+  flex: none;
+  height: 20px;
+  margin-right: 4px;
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--muted);
+  border-color: var(--line);
+}
+
+.change-drop:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--paper);
+  border-color: var(--muted);
+}
+
+.changes-more {
+  height: 24px;
+  margin: 1px 8px;
+  padding: 0 10px;
+  font-size: 12px;
+  background: var(--paper);
+  border-color: var(--line);
+}
+
+.changes-more:hover:not(:disabled) {
+  background: var(--paper);
+  border-color: var(--muted);
+}
+
+/* Folded: the changes one after the other, as far as they go. */
+.changes-line {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.changes-line strong {
+  margin-right: 14px;
+  font-weight: 600;
+}
+
+.is-summary .changes-line {
+  grid-column: 1 / -1;
+  padding: 0 212px 0 16px;
+}
+
+.is-picked .review-item {
+  align-items: flex-start;
+}
+
+.picked-count {
+  flex: none;
+  font-size: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.picked-clear {
+  flex: none;
+  margin-left: auto;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+  background: var(--paper);
+  border-color: var(--line);
+}
+
+.picked-clear:hover:not(:disabled) {
+  background: var(--paper);
+  border-color: var(--muted);
+}
+
+.review-text .item-tail {
+  margin-left: 0;
+  white-space: normal;
 }
 
 .review-status {
@@ -1561,6 +2068,10 @@ button.review-whole[aria-expanded='true'] {
   color: var(--muted);
 }
 
+.review-status button:disabled {
+  color: var(--line);
+}
+
 /* The key that does the same. */
 .review-status kbd {
   margin-left: 4px;
@@ -1577,7 +2088,16 @@ button.review-whole[aria-expanded='true'] {
   border-left: 1px solid var(--line);
 }
 
-.review-status button[aria-pressed='true'] {
+/* Under the pointer: darker, not filled. The next item comes up with the
+   pointer still on the button just pressed, and a filled one was read as its
+   verdict (seven of nine in a trial). */
+.review-status button:hover:not(:disabled) {
+  background: none;
+  color: var(--text);
+}
+
+.review-status button[aria-pressed='true'],
+.review-status button[aria-pressed='true']:hover {
   background: var(--text);
   color: var(--surface);
   font-weight: 600;
@@ -1603,6 +2123,75 @@ button.review-whole[aria-expanded='true'] {
   outline-offset: 1px;
 }
 
+/* Right after 要対応: what is to be done, asked in a box of its own over the
+   list, just above the bar; the cursor is in it. */
+.note-ask {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: calc(100% + 6px);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  background: var(--surface);
+  border: 1px solid var(--text);
+  border-radius: 6px;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 18%);
+}
+
+/* Folded, the review has no box of its own: the box keeps to the column of the list. */
+.detail[data-folded='true'] .note-ask {
+  left: auto;
+  width: 284px;
+}
+
+.note-ask-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.note-ask-input {
+  height: 32px;
+  padding: 0 10px;
+  font: inherit;
+  color: inherit;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+
+.note-ask-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+.note-ask-buttons button {
+  flex: 1 1 auto;
+  height: 30px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.note-ask-buttons button:first-child {
+  background: var(--text);
+  color: var(--surface);
+  font-weight: 600;
+}
+
+.note-ask-buttons kbd {
+  margin-left: 6px;
+  padding: 0 3px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 400;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  opacity: 0.7;
+}
+
 /* ---- The drawing ---- */
 
 .panes {
@@ -1617,6 +2206,8 @@ button.review-whole[aria-expanded='true'] {
 
 .pane {
   position: relative;
+  /* What is laid over the page to take its colours away takes them from nothing else. */
+  isolation: isolate;
   overflow: hidden;
   background: var(--desk);
   cursor: grab;
@@ -1750,10 +2341,24 @@ button.review-whole[aria-expanded='true'] {
   pointer-events: none;
 }
 
-/* 単体: everything that did not change steps back. */
+/* 単体: everything that did not change steps back… */
 .veil {
   fill: var(--paper);
   fill-opacity: 0.66;
+}
+
+/* …and is grey: colour on the page means a change. (An area that a drawing
+   fills with a colour stood out more than what changed.) */
+.veil-grey {
+  display: none;
+  mix-blend-mode: color;
+  fill: gray;
+}
+
+@supports (mix-blend-mode: color) {
+  .veil-grey:not([hidden]) {
+    display: block;
+  }
 }
 
 .marker,
@@ -1887,7 +2492,8 @@ button.review-whole[aria-expanded='true'] {
   display: none;
 }
 
-/* The value that was there before, struck through, on the frame's corner. */
+/* The value that was there before, struck through: on a sheet where there is
+   room by the new one (see labels.ts), in a document on the frame's corner. */
 .marker-label {
   position: absolute;
   left: 0;

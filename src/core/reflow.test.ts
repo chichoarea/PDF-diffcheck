@@ -35,6 +35,9 @@ describe('inReadingOrder', () => {
   });
 });
 
+/** How many letters some texts have, their spaces aside. */
+const lettersOf = (...texts: string[]) => texts.join('').replace(/\s+/gu, '').length;
+
 describe('reflowOf', () => {
   const text =
     'The contractor shall examine the drawings before the work begins and shall report every discrepancy to the engineer ' +
@@ -43,7 +46,8 @@ describe('reflowOf', () => {
 
   it('finds the lines of a text that was broken into lines differently in the new text', () => {
     // Not one line is the line it was, and every one of them stands in the new text.
-    expect(reflowOf(compared(lines(text, 40), lines(text, 33)), 8)).toEqual(new Map([[0, { lines: 9, same: 9 }]]));
+    const all = lettersOf(text);
+    expect(reflowOf(compared(lines(text, 40), lines(text, 33)), 8)).toEqual(new Map([[0, { letters: all, same: all }]]));
   });
 
   it('…but for the line that was itself changed', () => {
@@ -52,12 +56,13 @@ describe('reflowOf', () => {
     // The lines before the change are the lines they were: they are not among those that differ.
     const from = older.findIndex((line) => !now.includes(line));
     const items = compared(older.slice(from), lines(now, 40).slice(from));
-    expect(reflowOf(items, 8)).toEqual(new Map([[0, { lines: 9 - from, same: 9 - from - 1 }]]));
+    const letters = lettersOf(...older.slice(from));
+    expect(reflowOf(items, 8)).toEqual(new Map([[0, { letters, same: letters - lettersOf(older[from]!) }]]));
   });
 
   it('does not mind where the spaces are: a line that ends elsewhere joins its words differently', () => {
     const items = compared(['shall report every dis', 'crepancy to the engineer'], ['shall report every', 'discrepancy to the engineer']);
-    expect(reflowOf(items, 8).get(0)).toEqual({ lines: 2, same: 2 });
+    expect(reflowOf(items, 8).get(0)).toEqual({ letters: 40, same: 40 });
   });
 
   it('finds the lines that were pushed on to the next page there, and those pulled back on the one before', () => {
@@ -72,34 +77,41 @@ describe('reflowOf', () => {
     ];
     expect(reflowOf(items, 8)).toEqual(
       new Map([
-        [0, { lines: 1, same: 1 }],
-        [2, { lines: 1, same: 1 }],
-        [5, { lines: 1, same: 0 }],
+        [0, { letters: 26, same: 26 }],
+        [2, { letters: 27, same: 27 }],
+        [5, { letters: 30, same: 0 }],
       ]),
     );
+  });
+
+  it('finds as much of a paragraph that is gone as went over to the next page', () => {
+    const [stays, goes] = ['受注者は、施工に先立ち、図面を確認する。', 'なお、相違があるときは、速やかに監督職員に報告し、その指示を受ける。'];
+    const items = [removed(`${stays}${goes}`, 40, 0), added(goes, 0, 1), added('数量は、別表による。', 1, 1)];
+    expect(reflowOf(items, 8).get(0)).toEqual({ letters: lettersOf(stays, goes), same: lettersOf(goes) });
   });
 
   it('counts the same change on several pages on each of them, as it was before it was one item', () => {
     const edition = { ...changed('Revised in April 2022', 'Revised in April 2025', 0), repeats: [1, 2] };
     expect(reflowOf([edition], 8)).toEqual(
       new Map([
-        [0, { lines: 1, same: 0 }],
-        [1, { lines: 1, same: 0 }],
-        [2, { lines: 1, same: 0 }],
+        [0, { letters: 18, same: 0 }],
+        [1, { letters: 18, same: 0 }],
+        [2, { letters: 18, same: 0 }],
       ]),
     );
   });
 
   it('finds none where each text was changed where it stands: the prices of a form', () => {
     const items = Array.from({ length: 12 }, (_, n) => changed(`${n + 1},200 yen each`, `${n + 1},260 yen each`, n));
-    expect(reflowOf(items, 8).get(0)).toEqual({ lines: 12, same: 0 });
+    expect(reflowOf(items, 8).get(0)).toMatchObject({ same: 0 });
   });
 
-  it('leaves out texts too short to tell (they stand in any text by chance), and text that only moved', () => {
+  it('leaves out texts too short to tell (they stand in any text by chance), and text that only moved or looks different', () => {
     const items = [
       changed('1,200', '11,200', 0),
       changed('120', '1,120', 1),
       { ...changed('This line only moved down.', 'This line only moved down.', 2), kind: 'moved' } as ChangeItem,
+      changed('This line is only set smaller.', 'This line is only set smaller.', 3),
     ];
     expect(reflowOf(items, 8).size).toBe(0);
   });

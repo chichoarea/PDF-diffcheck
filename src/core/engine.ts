@@ -99,6 +99,17 @@ export interface RawText extends PaintContext {
   size: number;
   /** Painted with neither fill nor stroke (text rendering mode 3 or 7). */
   invisible: boolean;
+  /**
+   * How far along the text each UTF-16 unit of `str` begins, from 0 to 1, and
+   * where the last ends; undefined where the engine cannot tell.
+   */
+  edges?: readonly number[];
+  /**
+   * Of a text painted in several goes, each cut by a clip of its own (office
+   * software writes a line like that): how far along the text each of them
+   * reaches, from 0 to 1, and its clip. `clip` is that of the first.
+   */
+  clips?: { from: number; to: number; clip: number }[];
 }
 
 /**
@@ -145,6 +156,13 @@ export interface RawClip {
   evenOdd: boolean;
 }
 
+/** What a text says that is on the page as lines only, in page coordinates. */
+export interface NotedText {
+  str: string;
+  /** Around the text as it is drawn. */
+  bbox: Rect;
+}
+
 export interface PageContent {
   texts: RawText[];
   paths: RawPath[];
@@ -161,6 +179,12 @@ export interface PageContent {
    * picture: what is in them is not compared but as pixels.
    */
   images: Rect[];
+  /**
+   * What the file says of text that is drawn as lines, where it does. It only
+   * serves to name places by (see where/place.ts); what is compared of such
+   * text is its lines.
+   */
+  noted?: NotedText[];
 }
 
 /** When a file says it was made and last changed: as written in it, which is not always true. */

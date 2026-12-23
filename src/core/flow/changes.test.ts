@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_PARAMS } from '../params';
-import { flowChanges, type FlowSide } from './changes';
+import { flowChanges } from './changes';
 import { matchTokens } from './diff';
 import { isCjk, partOf } from './runs';
 import type { Stream } from './stream';
 import { tokenize } from './tokens';
-import { unitsOf } from './units';
+import { unitsOf, type FlowSide } from './units';
 
 const params = DEFAULT_PARAMS.flow;
 const never = { now: () => 0, deadline: Infinity };
@@ -63,8 +63,8 @@ describe('flowChanges', () => {
   });
 
   it('reports a word that was replaced: what it was, and what it is', () => {
-    expect(brief('Submit it within 30 days. Thanks.', 'Submit it within 60 days. Thanks.')).toEqual([
-      { kind: 'changed', oldValue: '30', newValue: '60', count: 1 },
+    expect(brief('Submit it within a week. Thanks.', 'Submit it within a month. Thanks.')).toEqual([
+      { kind: 'changed', oldValue: 'week', newValue: 'month', count: 1 },
     ]);
   });
 
@@ -72,6 +72,55 @@ describe('flowChanges', () => {
     expect(brief('契約締結の日から30日以内に提出する。', '契約締結の日から60日以内に提出する。')).toEqual([
       { kind: 'changed', oldValue: '30日以内', newValue: '60日以内', count: 1 },
     ]);
+  });
+
+  it('and not the first half of a word the dictionary does not know: 「浇筑」, 「钢筋」', () => {
+    expect(brief('在两侧混凝土浇筑60天后浇筑。', '在两侧混凝土浇筑45天后浇筑。')).toEqual([
+      { kind: 'changed', oldValue: '60天后', newValue: '45天后', count: 1 },
+    ]);
+    expect(brief('设置间距200附加钢筋,长度1000mm。', '设置间距150附加钢筋,长度1000mm。')).toEqual([
+      { kind: 'changed', oldValue: '200附加', newValue: '150附加', count: 1 },
+    ]);
+    // One that it knows is taken whole; and so is an ending of one character.
+    expect(brief('本工程为3级框架结构。', '本工程为2级框架结构。')).toEqual([{ kind: 'changed', oldValue: '3级框架', newValue: '2级框架', count: 1 }]);
+    expect(brief('始めに(3)構造体強度補正値を求める。', '始めに(4)構造体強度補正値を求める。')).toEqual([
+      { kind: 'changed', oldValue: '(3)構造体', newValue: '(4)構造体', count: 1 },
+    ]);
+  });
+
+  // 「6 → 7」 in a list says nothing: it was the air in the concrete.
+  it('shows the word a number counts, or the one it is the number of, in text with spaces too', () => {
+    expect(brief('Provide 6 percent entrained air. End.', 'Provide 7 percent entrained air. End.')).toEqual([
+      { kind: 'changed', oldValue: '6 percent', newValue: '7 percent', count: 1 },
+    ]);
+    expect(changes('ROOF DECK: 2 INCH DEEP, 20 GAGE, GALVANIZED.', 'ROOF DECK: 3 INCH DEEP, 18 GAGE, GALVANIZED.')[0]!.parts).toEqual([
+      { oldValue: '2 INCH', newValue: '3 INCH' },
+      { oldValue: '20 GAGE', newValue: '18 GAGE' },
+    ]);
+    expect(brief('SLAB 5 1/4 INCHES THICK.', 'SLAB 6 1/4 INCHES THICK.')).toMatchObject([{ oldValue: '5 1/4 INCHES', newValue: '6 1/4 INCHES' }]);
+    expect(brief('limited to 150 per cent of the fees.', 'limited to 100 per cent of the fees.')).toMatchObject([
+      { oldValue: '150 per cent', newValue: '100 per cent' },
+    ]);
+    expect(brief('As Table 8 shows, it is so.', 'As Table 7 shows, it is so.')).toMatchObject([{ oldValue: 'Table 8', newValue: 'Table 7' }]);
+    expect(brief('It is shown in Fig. 3 and there.', 'It is shown in Fig. 4 and there.')).toMatchObject([{ oldValue: 'Fig. 3', newValue: 'Fig. 4' }]);
+    expect(brief('Test it to JIS A 1115 first.', 'Test it to JIS A 5308 first.')).toMatchObject([{ oldValue: 'JIS A 1115', newValue: 'JIS A 5308' }]);
+    // What comes after says nothing of it.
+    expect(brief('It was in 2021 and later.', 'It was in 2024 and later.')).toMatchObject([{ oldValue: '2021', newValue: '2024' }]);
+    expect(brief('4.5 The Supplier shall pay.', '4.4 The Supplier shall pay.')).toMatchObject([{ oldValue: '4.5', newValue: '4.4' }]);
+  });
+
+  it('writes a size, or bars and their spacing, as the one thing they are', () => {
+    expect(brief('另加φ8@200附加钢筋,长度1600mm。', '另加φ10@150附加钢筋,长度1600mm。')).toEqual([
+      { kind: 'changed', oldValue: 'φ8@200', newValue: 'φ10@150', count: 1 },
+    ]);
+    expect(brief('梁はH-300×150×6.5×9とする。', '梁はH-300×150×8×9とする。')).toEqual([
+      { kind: 'changed', oldValue: 'H-300×150×6.5×9', newValue: 'H-300×150×8×9', count: 1 },
+    ]);
+    expect(brief('前年度にくらべ13.1%の減益となりました。', '前年度にくらべ19.1%の減益となりました。')).toEqual([
+      { kind: 'changed', oldValue: '13.1%の減益', newValue: '19.1%の減益', count: 1 },
+    ]);
+    // With a space or without: the same size.
+    expect(brief('板は100×50とする。', '板は100 × 50とする。')).toEqual([]);
   });
 
   it('shows the brackets around a number that changed', () => {
@@ -93,13 +142,13 @@ describe('flowChanges', () => {
     );
     expect(item!.parts).toEqual([
       { oldValue: 'buyer', newValue: 'seller' },
-      { oldValue: '30', newValue: '60' },
+      { oldValue: '30 days', newValue: '60 days' },
     ]);
     // Words that were only put in are shown with the word they stand before.
     const [gained] = changes('Submit the report in 30 days. End.', 'Submit the final report in 60 days. End.');
     expect(gained!.parts).toEqual([
       { oldValue: 'report', newValue: 'final report' },
-      { oldValue: '30', newValue: '60' },
+      { oldValue: '30 days', newValue: '60 days' },
     ]);
     // Text without spaces: each with a little of what follows.
     const [japanese] = changes(
@@ -136,8 +185,8 @@ describe('flowChanges', () => {
 
   it('makes two items of changes in two sentences', () => {
     expect(brief('Pay in 30 days. Ship in 5 days.', 'Pay in 60 days. Ship in 7 days.')).toEqual([
-      { kind: 'changed', oldValue: '30', newValue: '60', count: 1 },
-      { kind: 'changed', oldValue: '5', newValue: '7', count: 1 },
+      { kind: 'changed', oldValue: '30 days', newValue: '60 days', count: 1 },
+      { kind: 'changed', oldValue: '5 days', newValue: '7 days', count: 1 },
     ]);
   });
 
@@ -203,9 +252,39 @@ describe('flowChanges', () => {
       expect(item!.newValue).toMatch(/^ピグメントステイン/u);
     });
 
+    // The dictionary has 「ブ」 and 「リーディング」.
+    it('…also where that word comes before the change', () => {
+      expect(brief('試験は、ブリーディング率及び膨張率とする。', '試験は、ブリーディング率および膨張率とする。')).toEqual([
+        { kind: 'changed', oldValue: 'ブリーディング率及び', newValue: 'ブリーディング率および', count: 1 },
+      ]);
+    });
+
+    it('…and with how many, where what is counted stands before the change', () => {
+      expect(brief('判定は、3回の試験で行い、合否を決める。', '判定は、3回の試験により行い、合否を決める。')).toEqual([
+        { kind: 'changed', oldValue: '3回の試験で', newValue: '3回の試験により', count: 1 },
+      ]);
+    });
+
     it('…and with the word before a word of one character, which says nothing either', () => {
       expect(brief('一般事項\n¶アスファルト系塗膜防水とする。\n¶終わり', '一般事項\n¶アスファルト系防水とする。\n¶終わり')).toEqual([
         { kind: 'changed', oldValue: 'アスファルト系塗膜', newValue: 'アスファルト系', count: 1 },
+      ]);
+    });
+
+    // 「以下 → 以下、」 does not say than what.
+    it('…and with the number before the word for a limit it stands against, however long', () => {
+      expect(brief('段違いは、板厚の1/4以下かつ10mm以下とする。', '段違いは、板厚の1/4以下、かつ10mm以下とする。')).toEqual([
+        { kind: 'changed', oldValue: '1/4以下', newValue: '1/4以下、', count: 1 },
+      ]);
+      expect(brief('長さは、1,200以上かつ2,400以下とする。', '長さは、1,200以上、かつ2,400以下とする。')).toEqual([
+        { kind: 'changed', oldValue: '1,200以上', newValue: '1,200以上、', count: 1 },
+      ]);
+      expect(brief('重ねは、1節半以上かつ300mmとする。', '重ねは、1節半以上、かつ300mmとする。')).toEqual([
+        { kind: 'changed', oldValue: '1節半以上', newValue: '1節半以上、', count: 1 },
+      ]);
+      // Any other number may be that of the clause, or of a standard.
+      expect(brief('JIS A 5308附属書Aによる。', 'JIS A 5308附属書JAによる。')).toEqual([
+        { kind: 'changed', oldValue: '附属書A', newValue: '附属書JA', count: 1 },
       ]);
     });
 
@@ -255,6 +334,25 @@ describe('flowChanges', () => {
         { kind: 'added', oldValue: null, newValue: 'または', count: 1 },
       ]);
     });
+  });
+
+  // 「カラー亜鉛 → 塗装亜鉛」 and 「鉄板 → 系めっき鋼板」 were taken for two things, neither of which made sense.
+  it('writes a name of which only a word in the middle stayed as one that became another', () => {
+    expect(brief('外装は、カラー亜鉛鉄板とする。', '外装は、塗装亜鉛系めっき鋼板とする。')).toEqual([
+      { kind: 'changed', oldValue: 'カラー亜鉛鉄板', newValue: '塗装亜鉛系めっき鋼板', count: 1 },
+    ]);
+    expect(brief('本标准自202□年□□月□□日起实施。', '本标准自2026年2月9日起实施。')).toEqual([
+      { kind: 'changed', oldValue: '202□年□□月□□日起', newValue: '2026年2月9日起', count: 1 },
+    ]);
+  });
+
+  it('…but not two phrases, nor what is longer than a name', () => {
+    // From 「の」 on it is another thing.
+    expect(changes('季節商品等の自爆営業を止める。', '季節商品の買取を止める。')[0]!.parts).toEqual([
+      { oldValue: '季節商品等', newValue: '季節商品' },
+      { oldValue: '自爆営業を', newValue: '買取を' },
+    ]);
+    expect(changes('适用于土壤环境监测机构包括区域土壤环境和饮用水源地周边的监测。', '适用于区域的监测。')[0]!.count).toBe(2);
   });
 
   it('does not stop what follows a change in the middle of an ending', () => {
@@ -375,6 +473,93 @@ describe('flowChanges', () => {
       expect(kana.find((item) => item.renumbered)).toMatchObject({ oldValue: '(ウ)–(エ)', newValue: '(イ)–(ウ)', count: 2 });
       const dotted = changes(list(`1.${one}`, `2.${two}`, `3.${three}`, `4.${four}`), list(`1.${one}`, `2.${three}`, `3.${four}`));
       expect(dotted.find((item) => item.renumbered)).toMatchObject({ oldValue: '3.–4.', newValue: '2.–3.', count: 2 });
+      const circled = changes(list(`①${one}`, `②${two}`, `③${three}`, `④${four}`), list(`①${one}`, `②${three}`, `③${four}`));
+      expect(circled.find((item) => item.renumbered)).toMatchObject({ oldValue: '③–④', newValue: '②–③', count: 2 });
+    });
+
+    describe('the clauses of a contract: 「9.4」', () => {
+      const clauses = (...items: string[]) => ['Start here.', ...items].join('\n¶');
+      const before = clauses(`9.1 ${one}`, `9.2 ${two}`, `9.3 ${three}`, `9.4 ${four}`, `9.5 ${five}`);
+
+      it('are numbered anew in the same way, where one was taken out', () => {
+        const items = changes(before, clauses(`9.1 ${one}`, `9.2 ${three}`, `9.3 ${four}`, `9.4 ${five}`));
+        expect(items.map(({ kind, oldValue, newValue, renumbered, count }) => ({ kind, oldValue, newValue, renumbered, count }))).toEqual([
+          { kind: 'removed', oldValue: `9.2 ${two}`, newValue: null, renumbered: undefined, count: 1 },
+          { kind: 'changed', oldValue: '9.3–9.5', newValue: '9.2–9.4', renumbered: true, count: 3 },
+        ]);
+      });
+
+      it('…and where one was put in, with what else changed in them on its own', () => {
+        const old = clauses('4.3 The Supplier is liable for its staff.', '4.4 The Supplier gives the Customer a list of the staff every quarter.', '4.5 The Supplier leaves the site clean.');
+        const now = clauses(
+          '4.3 The Contractor is liable for its staff.',
+          '4.4 The Contractor checks each member of the staff before the first visit.',
+          '4.5 The Contractor gives the Customer a list of the staff every quarter.',
+          '4.6 The Contractor leaves the site clean.',
+        );
+        expect(changes(old, now).map(({ kind, oldValue, newValue }) => ({ kind, oldValue, newValue }))).toEqual([
+          { kind: 'changed', oldValue: 'Supplier', newValue: 'Contractor' },
+          { kind: 'added', oldValue: null, newValue: '4.4 The Contractor checks each member of the staff before the first visit.' },
+          { kind: 'changed', oldValue: '4.4–4.5', newValue: '4.5–4.6' },
+          { kind: 'changed', oldValue: 'Supplier', newValue: 'Contractor' },
+          { kind: 'changed', oldValue: 'Supplier', newValue: 'Contractor' },
+        ]);
+      });
+
+      it('…also those of a chapter that has another number now', () => {
+        const items = changes(
+          clauses(`5.1 ${one}`, `5.2 ${two}`, `6.1 ${three}`),
+          clauses('5.1 Foxtrot is new here.', `6.1 ${one}`, `6.2 ${two}`, `7.1 ${three}`),
+        );
+        expect(items.map(({ kind, oldValue, newValue }) => ({ kind, oldValue, newValue }))).toEqual([
+          { kind: 'added', oldValue: null, newValue: '5.1 Foxtrot is new here.' },
+          { kind: 'changed', oldValue: '5.1–6.1', newValue: '6.1–7.1' },
+        ]);
+      });
+
+      it('…but the range is not told over one that became another, or was taken out', () => {
+        // 5.2 is now 6.3 and there is no 5.3 any more: 「5.1–5.4 → 6.1–6.4」 would say otherwise.
+        const items = changes(
+          clauses(`5.1 ${one}`, `5.2 ${two}`, `5.3 ${three}`, `5.4 ${four}`),
+          clauses(`6.1 ${one}`, '6.2 Foxtrot is new here.', `6.3 ${two}`, `6.4 ${four}`),
+        );
+        expect(items.map(({ kind, oldValue, newValue }) => ({ kind, oldValue, newValue }))).toEqual([
+          { kind: 'changed', oldValue: '5.1', newValue: '6.1' },
+          { kind: 'added', oldValue: null, newValue: '6.2 Foxtrot is new here.' },
+          { kind: 'changed', oldValue: '5.2', newValue: '6.3' },
+          { kind: 'removed', oldValue: `5.3 ${three}`, newValue: null },
+          { kind: 'changed', oldValue: '5.4', newValue: '6.4' },
+        ]);
+      });
+
+      it('…and goes on over one where more than the number changed', () => {
+        const items = changes(
+          clauses(`5.1 ${one}`, '5.2 The Supplier leaves the site clean.', `5.3 ${three}`),
+          clauses(`6.1 ${one}`, '6.2 The Contractor leaves the site clean.', `6.3 ${three}`),
+        );
+        expect(items.map(({ kind, oldValue, newValue }) => ({ kind, oldValue, newValue }))).toEqual([
+          { kind: 'changed', oldValue: '5.1–5.3', newValue: '6.1–6.3' },
+          { kind: 'changed', oldValue: 'Supplier', newValue: 'Contractor' },
+        ]);
+      });
+
+      it('…but not those of two chapters that each lost one', () => {
+        const items = changes(
+          clauses(`1.1 ${one}`, `1.2 ${two}`, `1.3 ${three}`, `2.1 ${four}`, `2.2 ${five}`),
+          clauses(`1.1 ${two}`, `1.2 ${three}`, `2.1 ${five}`),
+        );
+        const numbered = items.filter((item) => item.renumbered);
+        expect(numbered.map(({ oldValue, newValue }) => [oldValue, newValue])).toEqual([['1.2–1.3', '1.1–1.2']]);
+        expect(items.find(({ oldValue }) => oldValue === '2.2')).toMatchObject({ kind: 'changed', newValue: '2.1' });
+      });
+
+      it('are told apart from amounts: a change of one of those is told by itself', () => {
+        const items = changes('It weighs\n¶2.5 kg in all.\n¶3.5 m long.', 'It weighs\n¶2.6 kg in all.\n¶3.6 m long.');
+        expect(items.map(({ oldValue, newValue, renumbered }) => ({ oldValue, newValue, renumbered }))).toEqual([
+          { oldValue: '2.5 kg', newValue: '2.6 kg', renumbered: undefined },
+          { oldValue: '3.5 m', newValue: '3.6 m', renumbered: undefined },
+        ]);
+      });
     });
 
     it('are not made of one number that changed, nor of numbers within the text', () => {
@@ -399,7 +584,7 @@ describe('flowChanges', () => {
       count: 3,
       parts: [
         { oldValue: 'buyer', newValue: 'seller' },
-        { oldValue: '30', newValue: '60' },
+        { oldValue: '30 days', newValue: '60 days' },
         { oldValue: 'invoice', newValue: 'statement' },
       ],
     });
@@ -418,6 +603,78 @@ describe('flowChanges', () => {
     expect(brief('It is here. It was there.', 'It is here. It will be here. It was there.')).toEqual([
       { kind: 'added', oldValue: null, newValue: 'It will be here.', count: 1 },
     ]);
+  });
+
+  describe('a whole sentence next to one that changed', () => {
+    const list = 'shall give the Customer a list of the staff every quarter.';
+    const check = 'The Contractor shall check each member of the staff before the first visit to a site.';
+
+    // By words alone, 「The」 is the first word of the sentence put in, and
+    // 「Supplier」 became 「Contractor shall check … site. The Contractor」.
+    it('is put in, though it begins the same way', () => {
+      expect(brief(`Start here. The Supplier ${list} End.`, `Start here. ${check} The Contractor ${list} End.`)).toEqual([
+        { kind: 'added', oldValue: null, newValue: check, count: 1 },
+        { kind: 'changed', oldValue: 'Supplier', newValue: 'Contractor', count: 1 },
+      ]);
+    });
+
+    it('…or is taken out', () => {
+      expect(brief(`Start here. ${check} The Contractor ${list} End.`, `Start here. The Supplier ${list} End.`)).toEqual([
+        { kind: 'removed', oldValue: check, newValue: null, count: 1 },
+        { kind: 'changed', oldValue: 'Contractor', newValue: 'Supplier', count: 1 },
+      ]);
+    });
+
+    it('…also after it, where the two end the same way', () => {
+      expect(
+        brief(
+          'Start here. The Supplier keeps a list of the staff on the site. End.',
+          'Start here. The Contractor keeps a list of the staff on the site. The Contractor checks every one of them before the first visit to the site. End.',
+        ),
+      ).toEqual([
+        { kind: 'changed', oldValue: 'Supplier', newValue: 'Contractor', count: 1 },
+        { kind: 'added', oldValue: null, newValue: 'The Contractor checks every one of them before the first visit to the site.', count: 1 },
+      ]);
+    });
+
+    it('is not of one piece with a change at the beginning of the next, nor at the end of the one before', () => {
+      expect(
+        brief(
+          'Start here. Suppliers shall give a list of the staff. End.',
+          'Start here. Nobody else may go in without a pass. Contractors shall give a list of the staff. End.',
+        ),
+      ).toEqual([
+        { kind: 'added', oldValue: null, newValue: 'Nobody else may go in without a pass.', count: 1 },
+        { kind: 'changed', oldValue: 'Suppliers', newValue: 'Contractors', count: 1 },
+      ]);
+      // Headings and cells have no full stop to keep them apart.
+      expect(brief('Pump type A\n¶Two pieces', 'Pump type B\n¶Spare parts on stock\n¶Three pieces')).toEqual([
+        { kind: 'changed', oldValue: 'A', newValue: 'B', count: 1 },
+        { kind: 'added', oldValue: null, newValue: 'Spare parts on stock', count: 1 },
+        { kind: 'changed', oldValue: 'Two', newValue: 'Three', count: 1 },
+      ]);
+    });
+
+    it('is told apart from a sentence that was made two of, which is one item', () => {
+      const items = changes(
+        'Start here. The seller packs the goods in wooden boxes and the buyer pays for the transport to the port. End.',
+        'Start here. The seller packs the goods in wooden boxes. The buyer pays for the transport to the port. End.',
+      );
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({ kind: 'changed', oldValue: 'and the', newValue: '. The' });
+    });
+
+    it('is found in Japanese as well', () => {
+      expect(
+        brief(
+          '¶受注者は、毎月、作業員の名簿を発注者に提出する。\n¶以上',
+          '¶請負者は、現場に入る前に、作業員の資格を確認する。\n¶請負者は、毎月、作業員の名簿を発注者に提出する。\n¶以上',
+        ),
+      ).toEqual([
+        { kind: 'added', oldValue: null, newValue: '請負者は、現場に入る前に、作業員の資格を確認する。', count: 1 },
+        { kind: 'changed', oldValue: '受注者は', newValue: '請負者は', count: 1 },
+      ]);
+    });
   });
 
   it('reports sentences put in one after another as one item', () => {
@@ -585,6 +842,13 @@ describe('flowChanges', () => {
       expect(kinds).not.toContain('moved');
     });
 
+    it('…also where much is the same, but only the dots of a list of contents', () => {
+      const line = (title: string, page: string) => `¶${title}${'.'.repeat(80)}${page}`;
+      const stays = [line('1 Scope of the rules', '1'), line('2 Words that are used here', '2')];
+      const items = brief(['Contents', ...stays, line('9 Results and what is asked of them', '11')].join('\n'), ['Contents', line('3 Gathering of data and maps', '2'), ...stays].join('\n'));
+      expect(items.map((item) => item.kind)).toEqual(['added', 'removed']);
+    });
+
     it('is taken out and put in if it changed and is only a few words', () => {
       const few = 'It moves away now.';
       const kinds = brief(`Start here. ${few} ${staying} End.`, `Start here. ${staying} It moved away now. End.`).map((item) => item.kind);
@@ -633,6 +897,19 @@ describe('flowChanges', () => {
         expect(items[0]!.newSpans.map((span) => span.page)).toEqual([1]);
       });
 
+      // The words it goes on with stand in it as well, and one or two of it in
+      // a line that was put in between.
+      it('…and what is left of the sentence stays where it is', () => {
+        const start = 'We read the question and the document in one go, first as they are, then with the';
+        const between = [figure, ...filler(6, 100)];
+        const older = [...filler(30), ...between, `¶${start}`, 'question first. The end is near.'].join('\n');
+        const newer = [...filler(30), `¶${start}`, ...between, '¶Stories (Trinh and Le, 2018)', '¶question first. The end is near.'].join('\n');
+        expect(brief(older, newer)).toEqual([
+          { kind: 'moved', oldValue: start, newValue: start, count: 1 },
+          { kind: 'added', oldValue: null, newValue: 'Stories (Trinh and Le, 2018)', count: 1 },
+        ]);
+      });
+
       it('is taken out and put in where it is pages away', () => {
         // Part of a sentence in the new file, three pages on from where it was.
         const older = [piece, figure, rest, ...filler(130), '¶The last line stays.'].join('\n');
@@ -661,7 +938,8 @@ describe('flowChanges', () => {
     it('marks the words that changed, on each side', () => {
       const text = 'Submit it within 30 days.';
       const [item] = changes(text, 'Submit it within 60 days.');
-      expect(item!.oldSpans).toEqual([{ page: 0, box: partOf(side(text).stream.runs[0]!, 17, 19) }]);
+      // As it is written in the list: 「30 days → 60 days」.
+      expect(item!.oldSpans).toEqual([{ page: 0, box: partOf(side(text).stream.runs[0]!, 17, 24) }]);
       expect(item!.newSpans).toEqual(item!.oldSpans);
     });
 

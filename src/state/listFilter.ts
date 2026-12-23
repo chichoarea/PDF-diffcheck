@@ -21,13 +21,16 @@ export interface ListFilter {
 
 export const NO_FILTER: ListFilter = { kind: null, target: null, status: null, query: '', numbers: false };
 
+/** From something to something, X2–X3, 5〜10, by whatever dash it is written; ー is one only between two of these, as a Japanese keyboard types it. */
+const DASH = /[‐‑‒–—―−~〜]|(?<=[0-9a-z])ー(?=[0-9a-z])/gu;
+
 /**
  * Text as a search compares it: full-width and half-width forms alike
- * (NFKC), capitals and small letters alike, and without white space, which
- * a PDF often puts between the letters of a word.
+ * (NFKC), capitals and small letters alike, every dash alike, and without
+ * white space, which a PDF often puts between the letters of a word.
  */
 export function searchKey(text: string): string {
-  return text.normalize('NFKC').toLowerCase().replace(/\s+/gu, '');
+  return text.normalize('NFKC').toLowerCase().replace(/\s+/gu, '').replace(DASH, '-');
 }
 
 /** Something is left out of the list. */
@@ -112,13 +115,23 @@ function tests(filter: ListFilter, search: Searchable) {
 
 /**
  * The items the filter lets through, in their order; the same array where
- * it lets everything through.
+ * it lets everything through. `staying`: those let through before and being
+ * marked now. They stay, whatever the mark or the note makes of them: a list
+ * of what is open would lose an item the moment it is found to need
+ * something done, with the box that asks what.
  */
-export function filterItems(items: readonly ChangeItem[], filter: ListFilter, search: Searchable): readonly ChangeItem[] {
+export function filterItems(
+  items: readonly ChangeItem[],
+  filter: ListFilter,
+  search: Searchable,
+  staying?: ReadonlySet<string> | null,
+): readonly ChangeItem[] {
   if (!isFiltered(filter)) return items;
   const test = tests(filter, search);
   return items.filter(
-    (item) => test.query(item) && test.kind(item) && test.target(item) && test.status(item) && test.numbers(item),
+    (item) =>
+      staying?.has(item.id) ||
+      (test.query(item) && test.kind(item) && test.target(item) && test.status(item) && test.numbers(item)),
   );
 }
 

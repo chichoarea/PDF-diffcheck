@@ -41,7 +41,7 @@ describe('tokenize', () => {
   // 「△13.1 → △19.1」 written as 「13.1 → 19.1」 reads as another number.
   it('keeps a sign with the number it stands for', () => {
     expect(words('fell -5.2% to (−3) and +4 or –0.5, x=-2')).toEqual([
-      'fell', '-5.2', '%', 'to', '(', '−3', ')', 'and', '+4', 'or', '–0.5', ',', 'x', '=', '-2',
+      'fell', '-5.2%', 'to', '(', '−3', ')', 'and', '+4', 'or', '–0.5', ',', 'x', '=', '-2',
     ]);
   });
 
@@ -53,6 +53,59 @@ describe('tokenize', () => {
 
   it('but not a sign between two numbers or words, nor one before a letter', () => {
     expect(words('1+1 C++11 ▼B 10-20')).toEqual(['1', '+', '1', 'C', '+', '+', '11', '▼', 'B', '10-20']);
+  });
+
+  it('takes a number in a circle for a word of its own', () => {
+    expect(tokenize(stream('①と⑦层'), 'zh').map((token) => [token.text, token.word])).toEqual([
+      ['①', true],
+      ['と', true],
+      ['⑦', true],
+      ['层', true],
+    ]);
+  });
+
+  // 「5 1/4 INCHES」 changed to 「6 1/4 INCHES」 is not 「5 → 6」.
+  it('takes a fraction for one number, and a whole number with one after it', () => {
+    expect(words('SLAB 5 1/4 INCHES ON 3/4" DECK')).toEqual(['SLAB', '5 1/4', 'INCHES', 'ON', '3/4', '"', 'DECK']);
+    expect(words(`5-1/4, 3'-6 1/2", -2 1/8 and 1/2in`)).toEqual(['5-1/4', ',', '3', "'", '-', '6 1/2', '"', ',', '-2 1/8', 'and', '1/2in']);
+    expect(words('S=1/100、管径の1/2以上')).toEqual(['S', '=', '1/100', '、', '管', '径', 'の', '1/2', '以上']);
+  });
+
+  it('but no two values with one unit, and no two numbers side by side', () => {
+    expect(words('100/200V 1.5/2')).toEqual(['100', '/', '200V', '1.5', '/', '2']);
+    expect(words('NO. 5 7/3 A-1/2')).toEqual(['NO', '.', '5', '7/3', 'A-1', '/', '2']);
+    // Two cells of a table: 「3」, and 「1/2」.
+    expect(words('3 1/2', { breaks: [2] })).toEqual(['3', '1/2']);
+  });
+
+  // 「φ8@200 → φ10@150」 was told as two changes, 「φ8 → φ10」 and 「200 → 150」; 「31.6% → 42.7%」 as 「31.6 → 42.7」.
+  it('takes a size, or bars and their spacing, for one word', () => {
+    expect(words('φ8@200附加 D13@125×4 D13 @100 4@80=320')).toEqual(['φ8@200', '附加', 'D13@125×4', 'D13', '@100', '4@80', '=', '320']);
+    expect(words('H-300×150×6.5×9 W900×H2000 80A×50A 250*500 250x500')).toEqual([
+      'H-300×150×6.5×9', 'W900×H2000', '80A×50A', '250*500', '250x500',
+    ]);
+    expect(words('100±5 35°C±5°C')).toEqual(['100±5', '35°C±5°C']);
+  });
+
+  it('and a number with the sign of what it is counted in', () => {
+    expect(words('31.6%の 5 % −3‰ 35°C 45° 3.5kN/m2, 0.5mg/kg 30km/h 5t/日')).toEqual([
+      '31.6%', 'の', '5%', '−3‰', '35°C', '45°', '3.5kN/m2', ',', '0.5mg/kg', '30km/h', '5t/日',
+    ]);
+    expect(words('§5.3, #4 №7')).toEqual(['§5.3', ',', '#4', '№7']);
+  });
+
+  it('and a date, and the time of day', () => {
+    expect(words('2026/11/28 10:30~17:00')).toEqual(['2026/11/28', '10:30', '~', '17:00']);
+    // The number of a note, or of a table, with what is said of it.
+    expect(words('注1:20 表2:30 Note 1:20')).toEqual(['注', '1', ':', '20', '表', '2', ':', '30', 'Note', '1', ':', '20']);
+  });
+
+  it('but nothing that only looks like it', () => {
+    expect(words('user@example.com 100 × 50 2×(a+b) ○× ×3 and/or')).toEqual([
+      'user', '@', 'example.com', '100', '×', '50', '2', '×', '(', 'a', '+', 'b', ')', '○', '×', '×', '3', 'and', '/', 'or',
+    ]);
+    // Two cells of a table.
+    expect(words('100×50', { breaks: [4] })).toEqual(['100', '×', '50']);
   });
 
   it('counts a signed number as a word', () => {
@@ -142,6 +195,10 @@ describe('unitsOf', () => {
   it('does not end one at a stop inside a number, an abbreviation or an initial', () => {
     expect(sentences('See Fig. 3 and e.g. Sec. 2.1 by J. Smith et al. for it.')).toHaveLength(1);
     expect(sentences('It costs 3.5 yen. about.')).toHaveLength(1);
+    // As they are written on drawings, in capitals; and some that only a number after them makes one.
+    expect(sentences('ALL REINF. SHALL BE GRADE 60. DIA. AS NOTED.')).toHaveLength(2);
+    expect(sentences('Tab. 5 shows it, not Ref. 12 of Dec. 3. Then more.')).toHaveLength(2);
+    expect(sentences('It is on the tab. The next one is not.')).toHaveLength(2);
   });
 
   it('ends one where the layout says something new begins', () => {

@@ -44,6 +44,9 @@ export function applyToRect(t: Similarity, r: Rect): Rect {
 
 export const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 
+/** How long it is from the first of the points to the last, by way of the others. */
+export const lengthAlong = (points: readonly Point[]) => points.reduce((sum, p, k) => (k === 0 ? 0 : sum + distance(points[k - 1]!, p)), 0);
+
 export const center = (r: Rect): Point => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
 
 export function intersectionArea(a: Rect, b: Rect): number {
@@ -59,6 +62,15 @@ export function containsPoint(r: Rect, p: Point, margin = 0): boolean {
     p.y >= r.y - margin &&
     p.y <= r.y + r.height + margin
   );
+}
+
+/** Whether a line (4 numbers) or a curve (8) lies in a box, or no more than `slack` outside it. */
+export function liesIn(box: Rect, pts: readonly number[], slack: number): boolean {
+  for (let n = 0; n < pts.length; n += 2) {
+    const [x, y] = [pts[n]!, pts[n + 1]!];
+    if (x < box.x - slack || x > box.x + box.width + slack || y < box.y - slack || y > box.y + box.height + slack) return false;
+  }
+  return true;
 }
 
 export function boundsOfPoints(points: readonly Point[]): Rect {

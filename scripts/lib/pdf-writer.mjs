@@ -103,16 +103,17 @@ export class Content {
    * degrees; `invisible` text is in the file but paints nothing. `mono` sets
    * ASCII in Courier (/F3), every character 0.6 of the size wide, for layouts
    * that have to know how wide a line is; the Japanese font is 1 size a
-   * character in any case.
+   * character in any case. `vertical` sets Japanese down the page (/F4,
+   * vertical writing): (x, y) is then the middle of its top.
    */
-  text(x, y, size, string, { angle = 0, invisible = false, mono = false } = {}) {
+  text(x, y, size, string, { angle = 0, invisible = false, mono = false, vertical = false } = {}) {
     const rad = (angle * Math.PI) / 180;
     const cos = Math.cos(rad);
     const sin = Math.sin(rad);
     const matrix = `${n(cos)} ${n(sin)} ${n(-sin)} ${n(cos)} ${n(x)} ${n(y)} Tm`;
-    const shown = isAscii(string)
+    const shown = isAscii(string) && !vertical
       ? `/${mono ? 'F3' : 'F1'} ${n(size)} Tf ${matrix} (${string.replace(/[\\()]/g, (c) => `\\${c}`)}) Tj`
-      : `/F2 ${n(size)} Tf ${matrix} ${utf16Hex(string)} Tj`;
+      : `/${vertical ? 'F4' : 'F2'} ${n(size)} Tf ${matrix} ${utf16Hex(string)} Tj`;
     // Rendering mode 3 paints nothing: the text is there but cannot be seen.
     return this.raw(invisible ? `BT 3 Tr ${shown} 0 Tr ET` : `BT ${shown} ET`);
   }
@@ -128,8 +129,9 @@ const fontObjects = (str) => [
   `<< /Type /Font /Subtype /CIDFontType0 /BaseFont /HeiseiKakuGo-W5 /CIDSystemInfo << /Registry ${str('Adobe')} /Ordering ${str('Japan1')} /Supplement 6 >> /FontDescriptor 6 0 R /DW 1000 >>`,
   '<< /Type /FontDescriptor /FontName /HeiseiKakuGo-W5 /Flags 4 /FontBBox [-92 -250 1010 922] /ItalicAngle 0 /Ascent 752 /Descent -271 /CapHeight 737 /StemV 114 >>',
   '<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>',
+  '<< /Type /Font /Subtype /Type0 /BaseFont /HeiseiKakuGo-W5 /Encoding /UniJIS-UTF16-V /DescendantFonts [5 0 R] >>',
 ];
-const FONT_COUNT = 5;
+const FONT_COUNT = 6;
 
 // ---- Password protection: the standard security handler, 40-bit RC4
 // (PDF 1.4, algorithms 3.1 to 3.4). Old and weak, which does not matter here:
@@ -189,7 +191,10 @@ function encryption(userPassword, ownerPassword) {
 
 /**
  * Serialises pages into a PDF file.
- * @param {{ width: number, height: number, content: Content | string, rotate?: number }[]} pages
+ * @param {{ width: number, height: number, content: Content | string, rotate?: number, notes?: { title: string, says: string, box: [number, number, number, number] }[] }[]} pages
+ *   `notes` are annotations that paint nothing: whose they are, what they say,
+ *   and the lower left and upper right corner of where. AutoCAD writes such
+ *   beside text that it draws as lines.
  * @param {{ layers?: { name: string, on: boolean }[], userPassword?: string, ownerPassword?: string, info?: Record<string, string> }} [options]
  *   `layers` declares optional-content groups for Content.layer(); a layer
  *   that is not `on` is hidden by default. A password encrypts the file: with
@@ -207,7 +212,7 @@ export function buildPdf(pages, { layers = [], userPassword, ownerPassword, info
   const str = (number) => (text) =>
     lock ? `<${hexOf(lock.apply(number, bytesOf(text)))}>` : `(${text})`;
   const objects = [];
-  const firstLayer = 3 + FONT_COUNT; // 1 catalog, 2 pages, 3-7 fonts
+  const firstLayer = 3 + FONT_COUNT; // 1 catalog, 2 pages, 3-8 fonts
   const firstPage = firstLayer + layers.length;
   const kids = pages.map((_, i) => `${firstPage + i * 2} 0 R`).join(' ');
   const layerRef = (_, i) => `${firstLayer + i} 0 R`;
@@ -230,9 +235,12 @@ export function buildPdf(pages, { layers = [], userPassword, ownerPassword, info
     const plain = page.content.toString();
     const stream = lock ? binary(lock.apply(firstPage + i * 2 + 1, bytesOf(plain))) : plain;
     const rotate = page.rotate ? ` /Rotate ${page.rotate}` : '';
+    const own = str(firstPage + i * 2);
+    const noted = page.notes?.map(({ title, says, box }) => `<< /Type /Annot /Subtype /Square /F 64 /Rect [${box.map(n).join(' ')}] /T ${own(title)} /Contents ${own(says)} >>`);
+    const annotations = noted ? ` /Annots [${noted.join(' ')}]` : '';
     objects.push(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${n(page.width)} ${n(page.height)}]${rotate} ` +
-        `/Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 7 0 R >>${properties} >> /Contents ${firstPage + i * 2 + 1} 0 R >>`,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${n(page.width)} ${n(page.height)}]${rotate}${annotations} ` +
+        `/Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 7 0 R /F4 8 0 R >>${properties} >> /Contents ${firstPage + i * 2 + 1} 0 R >>`,
     );
     objects.push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
   });

@@ -1,12 +1,13 @@
 import type { Rect } from './geometry';
-import { pagesOf, type ChangeItem } from './report';
+import { isRestyled, pagesOf, type ChangeItem } from './report';
 
 /**
- * Text that was broken into lines differently, or pushed on to the next
- * page, seen page by page: every line after the change is another line than
- * it was, and each is reported, though the text was changed in one place.
- * What tells it: the lines that are gone stand in the new text all the same,
- * across the ends of its lines or on the page next to it.
+ * Text that was pushed on to the next page, or broken into lines differently,
+ * seen page by page: what is on another page now is reported here as gone and
+ * there as new, though the text was changed in one place. (Lines that make a
+ * note are compared by what they say, see notes/: how those are broken does
+ * not matter within a page.) What tells it: what is gone stands in the new
+ * text all the same, on the page next to it or across the ends of its lines.
  */
 
 export interface Placed {
@@ -35,8 +36,8 @@ export function inReadingOrder<T extends Placed>(texts: readonly T[]): T[] {
 }
 
 export interface Reflow {
-  /** The texts of the old page that changed or are gone, those too short to tell left out. */
-  lines: number;
+  /** The letters of the texts of the old page that changed or are gone, those too short to tell left out. */
+  letters: number;
   /** How many of them stand in the new text all the same. */
   same: number;
 }
@@ -44,11 +45,28 @@ export interface Reflow {
 const SPACES = /\s+/gu;
 const bare = (text: string) => text.replace(SPACES, '');
 
+/** How many of the letters of a text are in one of the pieces of `length` letters that stand in `around`. */
+function lettersIn(around: string, text: readonly string[], length: number): number {
+  let count = 0;
+  let to = 0;
+  for (let from = 0; from + length <= text.length; from++) {
+    if (!around.includes(text.slice(from, from + length).join(''))) continue;
+    count += from + length - Math.max(from, to);
+    to = from + length;
+  }
+  return count;
+}
+
 /**
- * For each pair of pages (by its index) that has such texts: how many, and
- * how many of them stand in what is new on that page and the ones before and
- * after it, read on from line to line. `items`: those of a comparison page
- * by page. Text that only moved is where it was read: not counted.
+ * For each pair of pages (by its index) that has such texts: how many letters
+ * they have, and how many of these stand in what is new on that page and the
+ * ones before and after it, read on from line to line. `items`: those of a
+ * comparison page by page. Text that only moved, or looks different, is where
+ * it was read: not counted.
+ *
+ * A text that is gone is looked for piece by piece: of a paragraph, only the
+ * end may have gone over to the next page. One that changed has to stand there
+ * as a whole: most of a price that changed is in the price it is now.
  *
  * Spaces are not compared: where a line ends, there is one or there is none.
  * A text of fewer than `minLength` characters stands in any text by chance,
@@ -56,7 +74,7 @@ const bare = (text: string) => text.replace(SPACES, '');
  * them, as it was before it was one item.
  */
 export function reflowOf(items: readonly ChangeItem[], minLength: number): Map<number, Reflow> {
-  const gone = new Map<number, string[]>();
+  const gone = new Map<number, { letters: string[]; whole: boolean }[]>();
   const come = new Map<number, Placed[]>();
   const add = <T>(map: Map<number, T[]>, page: number, value: T) => {
     const list = map.get(page);
@@ -64,9 +82,10 @@ export function reflowOf(items: readonly ChangeItem[], minLength: number): Map<n
     else map.set(page, [value]);
   };
   for (const item of items) {
-    if (item.target !== 'text' || item.kind === 'moved') continue;
+    if (item.target !== 'text' || item.kind === 'moved' || isRestyled(item)) continue;
+    const letters = [...bare(item.oldValue ?? '')];
     for (const page of pagesOf(item)) {
-      if (item.oldValue !== null && [...bare(item.oldValue)].length >= minLength) add(gone, page, bare(item.oldValue));
+      if (letters.length >= minLength) add(gone, page, { letters, whole: item.newValue !== null });
       if (item.newValue !== null && item.newBox) add(come, page, { text: item.newValue, bbox: item.newBox });
     }
   }
@@ -82,12 +101,15 @@ export function reflowOf(items: readonly ChangeItem[], minLength: number): Map<n
     return text;
   };
   const result = new Map<number, Reflow>();
-  for (const [page, lines] of gone) {
+  for (const [page, texts] of gone) {
     // A line cut in two by the end of a page stands in the two pages read on.
     const around = textOf(page - 1) + textOf(page) + textOf(page + 1);
-    let same = 0;
-    for (const line of lines) if (around.includes(line)) same++;
-    result.set(page, { lines: lines.length, same });
+    const count = { letters: 0, same: 0 };
+    for (const { letters, whole } of texts) {
+      count.letters += letters.length;
+      count.same += around.includes(letters.join('')) ? letters.length : whole ? 0 : lettersIn(around, letters, minLength);
+    }
+    result.set(page, count);
   }
   return result;
 }

@@ -9,9 +9,9 @@ export interface PdfjsTextItem {
   str: string;
   /** Text space → PDF user space: [a, b, c, d, e, f]. */
   transform: number[];
-  /** Advance along the baseline, in user space units. */
+  /** How far the text runs, in user space units; of vertical writing, its font size. */
   width: number;
-  /** Font size, in user space units. */
+  /** Font size, in user space units; of vertical writing, how far it runs down. */
   height: number;
   fontName: string;
 }
@@ -24,8 +24,8 @@ export interface PdfjsTextStyle {
 
 type Matrix = readonly number[];
 
-/** Where a run is; how it was painted is found separately. */
-export type TextGeometry = Omit<RawText, keyof PaintContext | 'invisible'>;
+/** Where a run is, and how far it runs along its baseline; how it was painted is found separately. */
+export type TextGeometry = Omit<RawText, keyof PaintContext | 'invisible' | 'edges' | 'clips'> & { length: number };
 
 const apply = (m: Matrix, p: Point): Point => ({
   x: m[0]! * p.x + m[2]! * p.y + m[4]!,
@@ -65,23 +65,16 @@ export function toRawText(
     y: origin.y + along.y * s + up.y * t,
   });
   // Horizontal writing: the run extends along the baseline, between descent
-  // and ascent. Vertical writing: it runs downwards, centred on the origin.
-  const corners = style?.vertical
-    ? [
-        at(-item.height / 2, 0),
-        at(item.height / 2, 0),
-        at(-item.height / 2, -item.width),
-        at(item.height / 2, -item.width),
-      ]
-    : [
-        at(0, descent * item.height),
-        at(item.width, descent * item.height),
-        at(0, ascent * item.height),
-        at(item.width, ascent * item.height),
-      ];
+  // and ascent. Vertical writing: it runs downwards, centred on the origin,
+  // and is read that way: like text turned a quarter clockwise.
+  const vertical = style?.vertical === true;
+  const [size, length] = vertical ? [item.width, item.height] : [item.height, item.width];
+  const corners = vertical
+    ? [at(-size / 2, 0), at(size / 2, 0), at(-size / 2, -length), at(size / 2, -length)]
+    : [at(0, descent * size), at(length, descent * size), at(0, ascent * size), at(length, ascent * size)];
 
   const start = apply(viewport, origin);
-  const direction = applyVector(viewport, along);
+  const direction = applyVector(viewport, vertical ? { x: -up.x, y: -up.y } : along);
   const upOnPage = applyVector(viewport, up);
   return {
     str: item.str,
@@ -89,6 +82,7 @@ export function toRawText(
     y: start.y,
     bbox: boundsOfPoints(corners.map((p) => apply(viewport, p))),
     angle: (Math.atan2(direction.y, direction.x) * 180) / Math.PI,
-    size: item.height * Math.hypot(upOnPage.x, upOnPage.y),
+    size: size * Math.hypot(upOnPage.x, upOnPage.y),
+    length: length * Math.hypot(direction.x, direction.y),
   };
 }

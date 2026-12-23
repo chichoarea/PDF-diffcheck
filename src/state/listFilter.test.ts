@@ -64,6 +64,12 @@ describe('searchKey', () => {
     expect(searchKey('ｱｽﾌｧﾙﾄ')).toBe(searchKey('アスファルト'));
   });
 
+  it('takes every dash alike: the list writes 3–4轴, a keyboard has 3-4轴', () => {
+    for (const typed of ['3-4轴', '3−4轴', '3—4轴', '3~4轴', '３～４轴', '3〜4轴', '3ー4轴']) expect(searchKey(typed), typed).toBe(searchKey('3–4轴'));
+    // A long vowel is no dash.
+    expect(searchKey('サーバー室')).toBe('サーバー室');
+  });
+
   it('leaves out white space, which a PDF puts between the letters of a word', () => {
     expect(searchKey('防 水\tシート')).toBe('防水シート');
   });
@@ -134,6 +140,12 @@ describe('filterItems', () => {
 
   it('finds no item by number while there are no numbers yet, only the words', () => {
     expect(filterItems(items, only({ query: '#4' }), { keyOf: search.keyOf })).toEqual([]);
+  });
+
+  it('keeps in its place an item that was let through and is being marked, whatever it is by now', () => {
+    const open = only({ status: 'unreviewed' });
+    expect(ids(filterItems(items, open, search, new Set(['b'])))).toEqual(['u', 'b', 'c', 'd', 'm', 's']);
+    expect(filterItems(items, NO_FILTER, search, new Set(['b']))).toBe(items);
   });
 
   it('keeps what passes everything that is asked for', () => {

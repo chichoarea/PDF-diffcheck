@@ -9,8 +9,9 @@ import { summarize, type ChangeItem, type PageReport } from './report';
 interface FakePage {
   width: number;
   height: number;
-  texts: [text: string, x: number, y: number][];
-  /** Stroked lines: x0, y0, x1, y1. */
+  /** With how wide each letter is set, if not 6; and its colour, if not black. */
+  texts: [text: string, x: number, y: number, advance?: number, rgb?: [number, number, number]][];
+  /** Stroked lines: x0, y0, x1, y1, and how wide, if not 0.5. */
   lines?: number[][];
   /** Things only the picture shows (an image, a fill): x, y, width, height. */
   inks?: number[][];
@@ -21,11 +22,13 @@ const file = (name: string, pages: FakePage[], dates?: FileDates) => ({
   bytes: new TextEncoder().encode(JSON.stringify(dates ? { pages, dates } : pages)),
 });
 
-const raw = ([str, x, y]: FakePage['texts'][number]): RawText => ({
+const raw = ([str, x, y, advance = 6]: FakePage['texts'][number]): RawText => ({
   str,
   x,
   y,
-  bbox: { x, y: y - 8, width: str.length * 6, height: 10 },
+  bbox: { x, y: y - 8, width: str.length * advance, height: 10 },
+  // Every letter is as wide as the next.
+  edges: Array.from({ length: str.length + 1 }, (_, n) => n / str.length),
   angle: 0,
   size: 10,
   invisible: false,
@@ -34,9 +37,9 @@ const raw = ([str, x, y]: FakePage['texts'][number]): RawText => ({
   clip: -1,
 });
 
-const stroked = ([x0, y0, x1, y1]: number[]): RawPath => ({
+const stroked = ([x0, y0, x1, y1, width = 0.5]: number[]): RawPath => ({
   subpaths: [[[x0!, y0!, x1!, y1!]]],
-  stroke: { width: 0.5, color: '#000000', alpha: 1, dash: [], dashPhase: 0 },
+  stroke: { width, color: '#000000', alpha: 1, dash: [], dashPhase: 0 },
   fill: null,
   order: 0,
   layerOn: true,
@@ -62,21 +65,24 @@ function fakeEngine(log: string[] = []): ExtractionEngine {
           images: [],
         }),
         rasterize: async (region, width, height) => {
-          // Black boxes on white: texts as their bounds, lines one point thick.
+          // Black boxes on white: texts as their bounds, lines twice as thick as they are wide.
           const page = pages[region.pageIndex]!;
           const pixels = new Uint8ClampedArray(width * height * 4).fill(255);
-          const box = (x: number, y: number, w: number, h: number) => {
+          const box = (x: number, y: number, w: number, h: number, rgb = [0, 0, 0]) => {
             const x0 = Math.max(0, Math.round((x - region.x) * region.scale));
             const x1 = Math.min(width, Math.round((x + w - region.x) * region.scale));
             const y0 = Math.max(0, Math.round((y - region.y) * (region.scaleY ?? region.scale)));
             const y1 = Math.min(height, Math.round((y + h - region.y) * (region.scaleY ?? region.scale)));
             for (let yy = y0; yy < y1; yy++) {
-              for (let xx = x0; xx < x1; xx++) pixels.fill(0, (yy * width + xx) * 4, (yy * width + xx) * 4 + 3);
+              for (let xx = x0; xx < x1; xx++) pixels.set(rgb, (yy * width + xx) * 4);
             }
           };
-          for (const t of page.texts.map(raw)) box(t.bbox.x, t.bbox.y, t.bbox.width, t.bbox.height);
-          for (const [x0, y0, x1, y1] of page.lines ?? []) {
-            box(Math.min(x0!, x1!) - 0.5, Math.min(y0!, y1!) - 0.5, Math.abs(x1! - x0!) + 1, Math.abs(y1! - y0!) + 1);
+          page.texts.forEach((text) => {
+            const t = raw(text);
+            box(t.bbox.x, t.bbox.y, t.bbox.width, t.bbox.height, text[4]);
+          });
+          for (const [x0, y0, x1, y1, by = 0.5] of page.lines ?? []) {
+            box(Math.min(x0!, x1!) - by, Math.min(y0!, y1!) - by, Math.abs(x1! - x0!) + 2 * by, Math.abs(y1! - y0!) + 2 * by);
           }
           for (const [x, y, w, h] of page.inks ?? []) box(x!, y!, w!, h!);
           log.push('rasterize');
@@ -116,6 +122,29 @@ describe('runPipeline', () => {
     expect(report.flow).toBeUndefined();
   });
 
+  it('lists what changed as one reads the sheet: columns of notes one after the other', async () => {
+    // Two columns of three clauses, the second a little higher; a mark beside
+    // them, and one above.
+    const page = (figures: readonly number[], mark: string): FakePage => ({
+      ...A3,
+      texts: [
+        ...frame,
+        ['DETAIL ' + mark, 60, 40],
+        ['SECTION ' + mark, 60, 180],
+        ...figures.flatMap((figure, n): FakePage['texts'] => {
+          const [x, y] = n < 3 ? [400, 100 + n * 60] : [760, 94 + (n - 3) * 60];
+          return [
+            [`${n + 1}. The clear cover of the bars in part ${n + 1} is`, x, y],
+            [`no less than ${figure} mm, measured to the links.`, x + 16, y + 15],
+          ];
+        }),
+      ],
+    });
+    const report = await runPipeline(file('old.pdf', [page([20, 25, 30, 35, 40, 45], 'A')]), file('new.pdf', [page([21, 26, 31, 36, 41, 46], 'B')]), deps());
+    expect(report.items.map((i) => i.newValue)).toEqual(['DETAIL B', 'SECTION B', '21 mm', '26 mm', '31 mm', '36 mm', '41 mm', '46 mm']);
+    expect(report.items.map((i) => i.id)).toEqual(['p1-1', 'p1-2', 'p1-3', 'p1-4', 'p1-5', 'p1-6', 'p1-7', 'p1-8']);
+  });
+
   it('turns each kind of text difference into one item', async () => {
     const older = { ...A3, texts: [...frame, ['910', 400, 300], ['筋かい', 500, 400], ['NOTE', 60, 60]] };
     const newer = { ...A3, texts: [...frame, ['1820', 400, 300], ['新設', 700, 200], ['NOTE', 90, 40]] };
@@ -136,34 +165,188 @@ describe('runPipeline', () => {
     expect(report.items.map((i) => i.id)).toEqual(['p1-1', 'p1-2', 'p1-3', 'p1-4']);
   });
 
-  it('names a text that changed in a table of the sheet by its row and its column', async () => {
-    // A table of quantities ruled on the sheet: 種別 / 数量 / 単位 over two rows.
-    const xs = [600, 700, 800, 900];
-    const ys = [300, 320, 340, 360];
-    const lines = [...ys.map((y) => [xs[0]!, y, xs.at(-1)!, y]), ...xs.map((x) => [x, ys[0]!, x, ys.at(-1)!])];
-    const cells = (amount: string): FakePage['texts'] => [
-      ['種別', 605, 315],
-      ['数量', 705, 315],
-      ['単位', 805, 315],
-      ['71A1', 605, 335],
-      ['0.39', 705, 335],
-      ['m3', 805, 335],
-      ['71B1', 605, 355],
-      [amount, 705, 355],
-      ['m3', 805, 355],
+  it('tells a label with other spaces between its letters as one that is set otherwise', async () => {
+    const page = (label: string): FakePage => ({ ...A3, texts: [...frame, [label, 400, 300]] });
+    const report = await runPipeline(file('old.pdf', [page('100 - 200')]), file('new.pdf', [page('100-200')]), deps());
+    expect(report.items.map(({ kind, relaid, oldValue, newValue }) => ({ kind, relaid, oldValue, newValue }))).toEqual([
+      { kind: 'moved', relaid: true, oldValue: '100 - 200', newValue: '100-200' },
+    ]);
+  });
+
+  describe('with a table on the sheet', () => {
+    /** A table of quantities, columns 100 points wide and rows 20 high, its top left corner at (x, y). */
+    const table = (rows: string[][], x = 600, y = 300): { texts: FakePage['texts']; lines: number[][] } => {
+      const [right, bottom] = [x + 100 * rows[0]!.length, y + 20 * rows.length];
+      return {
+        texts: rows.flatMap((row, r) => row.map((text, c): FakePage['texts'][number] => [text, x + 5 + 100 * c, y + 15 + 20 * r])),
+        lines: [
+          ...Array.from({ length: rows.length + 1 }, (_, r) => [x, y + 20 * r, right, y + 20 * r]),
+          ...Array.from({ length: rows[0]!.length + 1 }, (_, c) => [x + 100 * c, y, x + 100 * c, bottom]),
+        ],
+      };
+    };
+    const sheet = (rows: string[][], more: FakePage['texts'] = [], at: [number, number] = [600, 300]): FakePage => {
+      const { texts, lines } = table(rows, ...at);
+      return { ...A3, texts: [...frame, ...texts, ...more], lines };
+    };
+    const compare = (older: FakePage[], newer: FakePage[]) => runPipeline(file('old.pdf', older), file('new.pdf', newer), deps());
+    const STEEL = [
+      ['種別', '数量', '単位'],
+      ['71A1', '0.39', 'm3'],
+      ['71B1', '0.36', 'm3'],
+      ['71C1', '1.20', 'm3'],
     ];
-    const older = { ...A3, texts: [...frame, ...cells('0.36'), ['910', 400, 300]], lines };
-    const newer = { ...A3, texts: [...frame, ...cells('0.4'), ['1820', 400, 300]], lines };
-    const report = await runPipeline(file('old.pdf', [older as FakePage]), file('new.pdf', [newer as FakePage]), deps());
-    const byValue = (value: string) => report.items.find((item) => item.newValue === value)!;
-    expect(byValue('0.4')).toMatchObject({
-      target: 'text',
-      kind: 'changed',
-      oldValue: '0.36',
-      table: { caption: null, part: 'cell', row: ['71B1'], column: ['数量'] },
+    const with_ = (row: number, column: number, value: string) => STEEL.map((cells, r) => cells.map((cell, c) => (r === row && c === column ? value : cell)));
+
+    it('names a cell that changed by its row and its column, and text outside by nothing', async () => {
+      const { items, pages } = await compare([sheet(STEEL, [['910', 400, 300]])], [sheet(with_(2, 1, '0.4'), [['1820', 400, 300]])]);
+      expect(items).toHaveLength(2);
+      const byValue = (value: string) => items.find((item) => item.newValue === value)!;
+      expect(byValue('0.4')).toMatchObject({
+        page: 0,
+        target: 'table',
+        kind: 'changed',
+        oldValue: '0.36',
+        table: { caption: null, part: 'cell', row: ['71B1'], column: ['数量'] },
+        oldBox: { x: 700, y: 340, width: 100, height: 20 },
+        newBox: { x: 700, y: 340, width: 100, height: 20 },
+        review: { status: 'unreviewed', note: '' },
+      });
+      expect(byValue('1820')).toMatchObject({ target: 'text', oldValue: '910' });
+      expect(byValue('1820').table).toBeUndefined();
+      // The text of the table is counted with that of the page.
+      expect(pages[0]!.textCount).toEqual({ old: 18, new: 18 });
     });
-    // Outside the table: no place in one.
-    expect(byValue('1820').table).toBeUndefined();
+
+    it('names what changed in a text that goes over several cells by the cell it is in', async () => {
+      // Two cells of a row in one text, the second value 100 points after the first.
+      const both = (amount: string): FakePage['texts'][number] => [`0.36${' '.repeat(16)}${amount}`, 705, 355, 5];
+      const rows = [['種別', '数量', '金額'], ['71A1', '0.39', '390'], ['71B1', '', ''], ['71C1', '1.20', '1,200']];
+      const { items } = await compare([sheet(rows, [both('360')])], [sheet(rows, [both('380')])]);
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({ target: 'table', kind: 'changed', oldValue: '360', newValue: '380', table: { row: ['71B1'], column: ['金額'] }, newBox: { x: 800, y: 340, width: 100, height: 20 } });
+    });
+
+    it('says one thing of a row put in at the top, not that every row after it became another', async () => {
+      const newer = [STEEL[0]!, ['70A1', '0.35', 'm3'], ...STEEL.slice(1)];
+      const { items } = await compare([sheet(STEEL)], [sheet(newer)]);
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({
+        id: 'p1-1',
+        target: 'table',
+        kind: 'added',
+        newValue: '70A1 | 0.35 | m3',
+        table: { part: 'row', row: ['70A1'] },
+        oldBox: null,
+        newBox: { x: 600, y: 320, width: 300, height: 20 },
+        // Where it would stand on the old sheet: under the header.
+        oldSpans: [{ page: 0, box: { x: 600, y: 320, width: 300, height: 0 } }],
+      });
+    });
+
+    it('says one thing of a table that moved, its rules with it', async () => {
+      // The drawing beside it, which stayed.
+      const labels = Array.from({ length: 20 }, (_, n): FakePage['texts'][number] => [`W-${n + 1}`, 60 + 100 * (n % 5), 100 + 100 * Math.floor(n / 5)]);
+      const { items } = await compare([sheet(STEEL, labels)], [sheet(STEEL, labels, [640, 420])]);
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({
+        target: 'table',
+        kind: 'moved',
+        table: { part: 'table' },
+        oldBox: { x: 600, y: 300, width: 300, height: 80 },
+        newBox: { x: 640, y: 420, width: 300, height: 80 },
+      });
+      expect(summarize(items)).toEqual({ changes: 0, unexplained: 0, moved: 1 });
+    });
+
+    it('says of a table that moved, or was put in or taken out, that its title was too, not once more of the title', async () => {
+      const labels = Array.from({ length: 20 }, (_, n): FakePage['texts'][number] => [`W-${n + 1}`, 60 + 100 * (n % 5), 100 + 100 * Math.floor(n / 5)]);
+      /** The table with its title, the unit of its figures beside that, and a note under it. */
+      const titled = (x: number, y: number, title = 'Steel schedule'): FakePage => {
+        const above: FakePage['texts'] = [[title, x, y - 10], ['(mm)', x + 200, y - 10], ['Note 1', x, y + 100]];
+        return sheet(STEEL, [...labels, ...above], [x, y]);
+      };
+      const without: FakePage = { ...A3, texts: [...frame, ...labels] };
+      const table = { x: 640, y: 420, width: 300, height: 80 };
+      const both = { x: 640, y: 402, width: 300, height: 98 };
+
+      const moved = (await compare([titled(600, 300)], [titled(640, 420)])).items;
+      expect(moved.map((item) => [item.target, item.kind, item.newValue?.split('\n')[0]])).toEqual([
+        ['table', 'moved', '種別 | 数量 | 単位'],
+        ['text', 'moved', 'Note 1'],
+      ]);
+      expect(moved[0]).toMatchObject({ table: { caption: 'Steel schedule (mm)' }, oldBox: { x: 600, y: 282, width: 300, height: 98 }, newBox: both });
+
+      const added = (await compare([without], [titled(640, 420)])).items;
+      expect(added.map((item) => [item.target, item.kind])).toEqual([['table', 'added'], ['text', 'added']]);
+      expect(added[0]).toMatchObject({ oldBox: null, newBox: both });
+      const removed = (await compare([titled(640, 420)], [without])).items;
+      expect(removed.map((item) => [item.target, item.kind])).toEqual([['table', 'removed'], ['text', 'removed']]);
+      expect(removed[0]).toMatchObject({ oldBox: both, newBox: null });
+
+      // A title that says something else now is a change of its own; one that stayed is none.
+      const renamed = (await compare([titled(640, 410)], [titled(640, 420, 'Steel list')])).items;
+      expect(renamed.map((item) => [item.target, item.kind])).toEqual([['table', 'moved'], ['text', 'changed'], ['text', 'moved']]);
+      expect(renamed[1]).toMatchObject({ oldValue: 'Steel schedule', newValue: 'Steel list' });
+      const stayed = (await compare([sheet(STEEL, [...labels, ['Steel schedule', 640, 400]], [640, 420])], [sheet(STEEL, [...labels, ['Steel schedule', 640, 400]], [640, 410])])).items;
+      expect(stayed).toHaveLength(1);
+      expect(stayed[0]).toMatchObject({ target: 'table', kind: 'moved', oldBox: table });
+    });
+
+    it('nor of one with a number before it, which is compared as the notes are', async () => {
+      const labels = Array.from({ length: 20 }, (_, n): FakePage['texts'][number] => [`W-${n + 1}`, 60 + 100 * (n % 5), 100 + 100 * Math.floor(n / 5)]);
+      const titled = (x: number, y: number, title = 'Bolts for hanging'): FakePage =>
+        sheet(STEEL, [...labels, ['(h)', x - 30, y - 10], [title, x, y - 10]], [x, y]);
+      const without: FakePage = { ...A3, texts: [...frame, ...labels] };
+      const moved = (await compare([titled(600, 300)], [titled(640, 420)])).items;
+      expect(moved.map((item) => [item.target, item.kind])).toEqual([['table', 'moved']]);
+      expect(moved[0]).toMatchObject({
+        table: { caption: '(h) Bolts for hanging' },
+        oldBox: { x: 570, y: 282, width: 330, height: 98 },
+        newBox: { x: 610, y: 402, width: 330, height: 98 },
+      });
+      const added = (await compare([without], [titled(640, 420)])).items;
+      expect(added.map((item) => [item.target, item.kind])).toEqual([['table', 'added']]);
+      expect(added[0]).toMatchObject({ newBox: { x: 610, y: 402, width: 330, height: 98 } });
+      const removed = (await compare([titled(640, 420)], [without])).items;
+      expect(removed.map((item) => [item.target, item.kind])).toEqual([['table', 'removed']]);
+      // What changed in it is told, though it moved along.
+      const renamed = (await compare([titled(600, 300)], [titled(640, 420, 'Bolts for pipes')])).items;
+      expect(renamed.map((item) => [item.target, item.kind, item.oldValue?.split('\n')[0]])).toEqual([
+        ['text', 'changed', 'hanging'],
+        ['table', 'moved', '種別 | 数量 | 単位'],
+      ]);
+    });
+
+    it('says one thing of a table taken out: neither its text nor its rules besides', async () => {
+      const { items } = await compare([sheet(STEEL)], [{ ...A3, texts: frame }]);
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({ target: 'table', kind: 'removed', table: { part: 'table' }, newBox: null, newValue: null });
+      expect(items[0]!.oldValue!.split('\n')).toHaveLength(4);
+    });
+
+    it('takes the same change to the table of three sheets as one', async () => {
+      const pages = (rows: string[][]) => ['A-101', 'A-102', 'A-103'].map((name) => sheet(rows, [[name, 60, 60], [`${name}の平面図です`, 60, 90]]));
+      const { items } = await compare(pages(STEEL), pages(with_(2, 1, '0.4')));
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({ page: 0, repeats: [1, 2], target: 'table', newValue: '0.4' });
+    });
+  });
+
+  it('says one thing of a figure that was corrected and underlined for it', async () => {
+    const page = (value: string, lines: number[][] = []): FakePage => ({ ...A3, texts: [...frame, [value, 400, 300], ['1,234', 500, 300]], lines });
+    const compare = async (older: FakePage, newer: FakePage) => {
+      const { items } = await runPipeline(file('old.pdf', [older]), file('new.pdf', [newer]), deps());
+      return items.map((item) => [item.target, item.kind, item.newValue]);
+    };
+    const line = [400, 302, 430, 302];
+    expect(await compare(page('6,516'), page('6,068', [line]))).toEqual([['text', 'changed', '6,068']]);
+    expect(await compare(page('6,516', [line]), page('6,068'))).toEqual([['text', 'changed', '6,068']]);
+    // Under the one that says what it said, it is all that changed.
+    expect(await compare(page('6,516'), page('6,068', [[500, 302, 530, 302]]))).toEqual([
+      ['text', 'changed', '6,068'],
+      ['stroke', 'added', null],
+    ]);
   });
 
   it('keeps each box in its own page coordinates when the sheet was shifted', async () => {
@@ -198,6 +381,35 @@ describe('runPipeline', () => {
     expect(report.pages[0]!.alignment).toEqual({ method: 'text-anchors', anchors: 6, inliers: 5 });
     // Neither as a change nor as an unexplained difference in the picture.
     expect(report.items).toEqual([]);
+  });
+
+  it('leaves alone the sheet around a table that lost a row, whose rows below went up', async () => {
+    const [top, pitch] = [100, 25];
+    const xs = [100, 180, 300, 420];
+    /** Doors by their sign, what they measure and where they are; under them another table, right below the first. */
+    const page = (signs: string[]): FakePage => {
+      const rows = [['記号', '寸法', '場所'], ...signs.map((sign) => [sign, `${800 + 10 * Number(sign.slice(1))}`, `室${sign.slice(1)}`])];
+      const ys = rows.map((_, n) => top + pitch * n);
+      const end = top + pitch * rows.length;
+      return {
+        ...A3,
+        texts: [
+          ...rows.flatMap((row, r) => row.map((value, c): FakePage['texts'][number] => [value, xs[c]! + 5, ys[r]! + 16])),
+          // The title block at the foot of the sheet, its rows as high as those of the table.
+          ...(['工事名称', '図面番号', 'A-101', '縮尺', '1:100'] as const).map((value, n): FakePage['texts'][number] => [value, 705 + 90 * n, n % 2 ? 766 : 791]),
+        ],
+        lines: [
+          ...[...ys, end].map((y) => [xs[0]!, y, xs.at(-1)!, y]),
+          ...xs.map((x) => [x, top, x, end]),
+          ...[750, 775, 800].map((y) => [700, y, 1150, y]),
+        ],
+      };
+    };
+    const signs = Array.from({ length: 12 }, (_, n) => `D${n + 1}`);
+    const report = await runPipeline(file('old.pdf', [page(signs)]), file('new.pdf', [page(signs.filter((sign) => sign !== 'D2'))]), deps());
+    // More text went up with the rows than stayed, yet the sheet lies where it lay.
+    expect(report.pages[0]!.transform).toEqual({ scale: 1, dx: 0, dy: 0 });
+    expect(report.items.map(({ target, kind, table }) => [target, kind, table?.part, table?.row])).toEqual([['table', 'removed', 'row', ['D2']]]);
   });
 
   it('matches lines when the drawing was resized a little differently in each direction', async () => {
@@ -322,6 +534,18 @@ describe('runPipeline', () => {
     expect(report.params.repeat).toEqual({ tolerance: 2, minPages: 3 });
   });
 
+  it('tells where on its sheet a change is, of one on several pages on the first of them, and of a whole page nothing', async () => {
+    const sheet = (edition: string, width: string): FakePage => ({ width: 900, height: 600, texts: [['STAIR', 400, 300], [width, 400, 320], [edition, 700, 60]], lines: [[100, 100, 800, 100]] });
+    const old = [sheet('R4', 'W=900'), sheet('R4', 'W=900'), sheet('R4', 'W=900')];
+    const now = [sheet('R7', 'W=950'), sheet('R7', 'W=900'), sheet('R7', 'W=900'), { width: 900, height: 600, texts: [['another sheet', 100, 100]] } as FakePage];
+    const { items } = await runPipeline(file('a.pdf', old), file('b.pdf', now), deps());
+    expect(items.map((item) => [item.newValue ?? item.target, item.repeats, item.where])).toEqual([
+      ['R7', [1, 2], { part: { x: 2, y: 0 } }],
+      ['W=950', undefined, { near: 'STAIR', part: { x: 1, y: 1 } }],
+      ['page', undefined, undefined],
+    ]);
+  });
+
   it('closes both documents, also when a page fails', async () => {
     const log: string[] = [];
     const page = { ...A3, texts: frame };
@@ -365,6 +589,83 @@ describe('runPipeline', () => {
     });
     expect(report.pages[0]!.strokeCount).toEqual({ old: 2, new: 5 });
     expect(summarize(report.items)).toEqual({ changes: 2, unexplained: 0, moved: 0 });
+  });
+
+  it('says of a page that its lines have other widths all over, and lists what else changed', async () => {
+    const walls = (width: number) => Array.from({ length: 40 }, (_, i) => [80, 100 + i * 10, 980, 100 + i * 10, width]);
+    const older = { ...A3, texts: frame, lines: walls(0.24) };
+    const newer = { ...A3, texts: frame, lines: [...walls(0.75), [1020, 100, 1020, 300, 0.75]] };
+    const report = await runPipeline(file('a', [older]), file('b', [newer]), deps());
+    expect(report.pages[0]!.pens).toEqual({ widths: true, dashes: false });
+    expect(report.items.map((i) => [i.target, i.kind, i.count])).toEqual([['stroke', 'added', 1]]);
+    // Not in the picture either: that the lines are thicker is accounted for.
+    expect(report.pages[0]!.residual!.differing).toBeGreaterThan(0);
+    expect(report.pages[0]!.residual!.unexplained).toBe(0);
+    const same = await runPipeline(file('a', [older]), file('b', [older]), deps());
+    expect(same.pages[0]!.pens).toEqual({ widths: false, dashes: false });
+  });
+
+  it('says nothing of the pens where the drawing is larger now and a table beside it, set anew, is not', async () => {
+    const sheet = (scale: number, [first, second]: [number, number]): FakePage => {
+      const xs = [700, 700 + first, 700 + first + second, 1100];
+      const rows = Array.from({ length: 21 }, (_, n) => 200 + 20 * n);
+      return {
+        ...A3,
+        texts: [
+          ...Array.from({ length: 48 }, (_, n): FakePage['texts'][number] => [`K${n}`, 60 + scale * 45 * (n % 8), 100 + scale * 40 * Math.floor(n / 8)]),
+          ...rows.slice(1).flatMap((y, n): FakePage['texts'] => [n === 0 ? ['記号', 710, y - 6] : [`D${n}`, 710, y - 6], [n === 0 ? '数量' : '4', xs[1]! + 10, y - 6], [n === 0 ? '単位' : '本', xs[2]! + 10, y - 6]]),
+        ],
+        // The lines of the drawing are as much wider as it is larger.
+        lines: [
+          ...Array.from({ length: 30 }, (_, n) => [60, 100 + scale * (8 * n + 5), 60 + scale * 320, 100 + scale * (8 * n + 5), 0.6 * scale]),
+          ...rows.map((y) => [700, y, 1100, y]),
+          ...xs.map((x) => [x, 200, x, 600]),
+        ],
+      };
+    };
+    const report = await runPipeline(file('a', [sheet(1, [100, 150])]), file('b', [sheet(1.5, [150, 120])]), deps());
+    expect(report.pages[0]!.registration.scaleX).toBeCloseTo(1.5);
+    expect(report.pages[0]!.pens).toEqual({ widths: false, dashes: false });
+    expect(report.items.filter(({ target }) => target === 'stroke')).toEqual([]);
+  });
+
+  it('lets go of what differs at a line rounded to another dot of the printer, and of nothing beside it', async () => {
+    // The sheet put a little further along, and printed anew: one of two lines side by side came out 0.12 points off.
+    const page = (dx: number, off: number, inks: number[][] = []): FakePage => ({
+      ...A3,
+      texts: frame.map(([s, x, y]) => [s, x + dx, y] as FakePage['texts'][number]),
+      lines: [[100, 400, 500, 400, 0.6], [100, 401.4 + off, 500, 401.4 + off, 0.6]].map(([x0, y0, x1, y1, w]) => [x0! + dx, y0!, x1! + dx, y1!, w!]),
+      inks,
+    });
+    const between = [220, 400.5, 60, 0.5];
+    const kinds = async (off: number, ...inks: number[][]) =>
+      (await runPipeline(file('a', [page(0, 0)]), file('b', [page(20, off, inks)]), deps())).items.map((i) => i.kind);
+    expect(await kinds(0.12)).toEqual([]);
+    expect(await kinds(0.12, between)).toEqual([]);
+    // As it was to the last digit: then nothing says why the picture is another one there.
+    expect(await kinds(0, between)).toEqual(['unexplained']);
+    expect(await kinds(0.12, [220, 403.5, 60, 0.5])).toEqual(['unexplained']);
+  });
+
+  it('lets go of a thin line that comes out otherwise on a sheet drawn larger, and of nothing beside it', async () => {
+    const sheet = (scale: number, inks: number[][] = []): FakePage => ({
+      ...A3,
+      // Not to be seen in the pictures.
+      texts: Array.from({ length: 48 }, (_, n) => [`K${n}`, 60 + scale * 45 * (n % 8), 100 + scale * 20 * Math.floor(n / 8), 6, [255, 255, 255]]),
+      // One pixel wide in both.
+      lines: [[60, 100 + scale * 133.5, 60 + scale * 320, 100 + scale * 133.5, 0.2 * scale]],
+      inks,
+    });
+    const regions = async (older: FakePage, newer: FakePage) => {
+      const report = await runPipeline(file('a', [older]), file('b', [newer]), deps());
+      return report.items.map(({ target }) => target);
+    };
+    // A pixel more on either side of it.
+    const wider = [[200, 299.5, 300, 1.5]];
+    expect(await regions(sheet(1), sheet(1.5, wider))).toEqual([]);
+    expect(await regions(sheet(1.5), sheet(1.5, wider))).toEqual(['region']);
+    // Something else that is a pixel away from it.
+    expect(await regions(sheet(1), sheet(1.5, [[200, 301, 300, 1]]))).toEqual(['region']);
   });
 
   it('compares strokes in the aligned frame and reports boxes in each page\'s own coordinates', async () => {
@@ -425,6 +726,26 @@ describe('runPipeline', () => {
     expect(report.items.map((i) => i.kind)).not.toContain('unexplained');
     expect(report.pages[0]!.residual!.differing).toBeGreaterThan(0);
     expect(report.pages[0]!.residual!.unexplained).toBe(0);
+  });
+
+  it('does not report text set a little otherwise as unexplained: the text is the same', async () => {
+    // The same label in the same place, its letters set 5 % wider (another font's widths).
+    const report = await runPipeline(
+      file('a.pdf', [{ ...A3, texts: [...frame, ['ABCDEFGHIJ', 500, 400]] }]),
+      file('b.pdf', [{ ...A3, texts: [...frame, ['ABCDEFGHIJ', 500, 400, 6.3]] }]),
+      deps(),
+    );
+    expect(report.items).toEqual([]);
+    expect(report.pages[0]!.residual!.differing).toBeGreaterThan(0);
+  });
+
+  it('still reports text set a little otherwise that turned red: only the picture shows the colour', async () => {
+    const report = await runPipeline(
+      file('a.pdf', [{ ...A3, texts: [...frame, ['ABCDEFGHIJ', 500, 400]] }]),
+      file('b.pdf', [{ ...A3, texts: [...frame, ['ABCDEFGHIJ', 500, 400, 6.3, [220, 0, 0]]] }]),
+      deps(),
+    );
+    expect(report.items.map((i) => i.kind)).toEqual(['unexplained']);
   });
 
   it('compares the pictures in the aligned frame', async () => {

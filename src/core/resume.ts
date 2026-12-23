@@ -64,7 +64,8 @@ function keyOf(item: Record<string, unknown>, pages: readonly unknown[], mode: C
     mode === 'flow' ? [firstPage(item.oldSpans), firstPage(item.newSpans)] : pairAt(pages, item.page);
   const repeats = mode === 'fixed' && Array.isArray(item.repeats) ? item.repeats.map((index) => pairAt(pages, index)) : [];
   return JSON.stringify([
-    item.target ?? null,
+    // Whether text is read as a cell of a table is the tool's to say, and another version of it may say otherwise.
+    (item.target === 'table' ? 'text' : item.target) ?? null,
     item.kind ?? null,
     item.oldValue ?? null,
     item.newValue ?? null,

@@ -4,7 +4,7 @@ import type { NormalizeParams } from './params';
 
 /** A run of text in canonical form: what align and diff work on. */
 export interface TextEntity {
-  /** NFKC, whitespace collapsed. */
+  /** As normalizeString has it: NFKC, whitespace collapsed. */
   text: string;
   /** Start of the baseline, page points, origin top-left. */
   x: number;
@@ -27,14 +27,30 @@ const SPREAD = new RegExp(`(?<=${CJK}) | (?=${CJK})`, 'gu');
 const SYMBOLIC = /[\uf021-\uf07e]/gu;
 
 /**
- * NFKC, whitespace collapsed. A space next to a Japanese character is
- * dropped: such text is not written with spaces between words, so there a
- * space only spreads a label out (and differently from edition to edition).
+ * The numbers in circles, each at its own place: from 0 to 50. NFKC would
+ * make plain figures of them, and those say another thing: 「⑦层」, the seventh
+ * layer of the ground, is not 「7层」, seven storeys.
+ */
+export const CIRCLED = '⓪①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳㉑㉒㉓㉔㉕㉖㉗㉘㉙㉚㉛㉜㉝㉞㉟㊱㊲㊳㊴㊵㊶㊷㊸㊹㊺㊻㊼㊽㊾㊿';
+const FOLDED = new RegExp(`[^${CIRCLED}]+`, 'gu');
+
+/** Between a number and a fraction written as one character, 「5½」: that is 5 1/2, not 51/2. */
+const BEFORE_FRACTION = /(?<=\p{Nd})(?=[\u00bc-\u00be\u2150-\u215f\u2189])/gu;
+/** What NFKC has in a fraction for the stroke. */
+const FRACTION_SLASH = /\u2044/gu;
+
+/**
+ * NFKC (but for the numbers in circles), whitespace collapsed. A space next
+ * to a Japanese character is dropped: such text is not written with spaces
+ * between words, so there a space only spreads a label out (and differently
+ * from edition to edition).
  */
 export function normalizeString(value: string): string {
   return value
     .replace(SYMBOLIC, (char) => String.fromCharCode(char.charCodeAt(0) - 0xf000))
-    .normalize('NFKC')
+    .replace(BEFORE_FRACTION, ' ')
+    .replace(FOLDED, (part) => part.normalize('NFKC'))
+    .replace(FRACTION_SLASH, '/')
     .replace(/\s+/gu, ' ')
     .trim()
     .replace(SPREAD, '');

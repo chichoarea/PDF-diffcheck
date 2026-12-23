@@ -1,8 +1,10 @@
 import type { FileDates } from './engine';
 import type { Rect, Similarity, Size } from './geometry';
+import { lettersOf } from './letters';
 import type { Registration } from './registration';
-import type { PipelineParams } from './params';
-import { reflowOf } from './reflow';
+import { DEFAULT_PARAMS, type PipelineParams, type TextDiffParams } from './params';
+import { reflowOf, type Reflow } from './reflow';
+import type { Room } from './room';
 
 // The Report JSON. It is the single source of truth: the list, the markers on
 // the drawing and every export read this and nothing else.
@@ -17,8 +19,9 @@ export type ChangeKind = 'added' | 'removed' | 'changed' | 'moved' | 'unexplaine
  * 'region': an area of the page, for an unexplained difference.
  * 'header', 'footer': text that stands on page after page, compared once for
  * the whole file (flowing text only).
- * 'table': cells of a table ruled into cells that both files have, compared
- * cell by cell (flowing text only; see ChangeItem.table).
+ * 'table': of a table ruled into cells: its cells, where both files have it
+ * and it is compared cell by cell; page by page also the table itself, put
+ * in, taken out or moved (see ChangeItem.table).
  */
 export type ChangeTarget = 'text' | 'stroke' | 'page' | 'region' | 'header' | 'footer' | 'table';
 
@@ -51,7 +54,7 @@ export interface TextAttrs {
   angle: number;
 }
 
-/** One of several changes within a sentence of flowing text, or of a row of a table. */
+/** One of several changes within a sentence of flowing text, or a row of a table. */
 export interface ChangePart {
   /** The words taken out; null where words were only put in. */
   oldValue: string | null;
@@ -60,6 +63,14 @@ export interface ChangePart {
   /** A row of a table: the names of the column of the cell, and as many as tell it apart (see TableWhere). */
   column?: string[];
   short?: string[];
+  /** A column of a table put in or taken out: the names of the row of the cell (its number, where it has none). */
+  row?: string[];
+  /**
+   * Page by page, a note that changed in several places, or that has another
+   * number: which of `newSpans` of the item this one begins in. None where
+   * nothing of it is on the new page: words that were only taken out.
+   */
+  span?: number;
 }
 
 /**
@@ -67,13 +78,19 @@ export interface ChangePart {
  * by their names, as the table has them, not by their place.
  */
 export interface TableWhere {
-  /** The title of the table: the line right above it (with a note of its unit); null where there is none. */
+  /**
+   * The title of the table: the line right above it, then the unit of its
+   * figures where that line does not have it (a note alone above the table,
+   * or in the cell of its header over its names); null where there is none.
+   */
   caption: string | null;
   /**
    * What changed: cells of a row ('cell'), of the header ('head'); a whole
-   * row or column put in or taken out ('row', 'column').
+   * row or column put in or taken out ('row', 'column'). Page by page also
+   * the whole table ('table'): put in or taken out, moved on its sheet, or
+   * many of its cells only set in another type.
    */
-  part: 'cell' | 'head' | 'row' | 'column';
+  part: 'cell' | 'head' | 'row' | 'column' | 'table';
   /**
    * The names of the row, from the group it is in to its own; empty for the
    * header or a column. Those of the new file, but for a row taken out.
@@ -87,6 +104,11 @@ export interface TableWhere {
    */
   rowShort?: string[];
   /**
+   * So many of the last of `row` (and of `rowShort`) are cells beside the
+   * name, which other rows have too (「本管」 of 200, 250 and 300).
+   */
+  beside?: number;
+  /**
    * The names of the column, from the top of the header down; empty for a
    * row, or for cells in several columns (each part has its own).
    */
@@ -99,6 +121,53 @@ export interface TableWhere {
   short?: string[];
   /** The number of the row, where a column numbers the rows (「序号」「No.」). */
   number?: string;
+  /**
+   * A whole table that says what it said ('table', moved): it did not go
+   * elsewhere as it was, but is laid out otherwise, wherever it stands now: a
+   * column wider, a row higher, text elsewhere in its cell.
+   */
+  relaid?: true;
+}
+
+/**
+ * Page by page: where on its sheet a change is, by what the sheet itself has
+ * names for (see where/place.ts): that of the new file, or of the old one for
+ * what only that has. It has all that can be told; the list writes the most
+ * telling of it.
+ */
+export interface Where {
+  /** In the title block; `near` is then the word there that says what it is (縮尺, DATE), and nothing else is said of it. */
+  block?: true;
+  /** Outside of the frame of the sheet, where plotting writes the file and the date. */
+  outside?: true;
+  /** It is the number of the page, and nothing else is said of it. */
+  pageNumber?: true;
+  /** The title of the figure it is in, where the sheet has several: 「1階平面図」, 「5 SECTION」. */
+  figure?: string;
+  /** It is that title itself, or what is written with it, its number or its scale. */
+  atTitle?: true;
+  /**
+   * The axes of the plan it is at: those across it, then those down it, each
+   * the one it is on (X2) or the two it is between, or goes from and to
+   * (X2, X3); with an empty one for what is beyond the last of them (X6, '').
+   * Of an elevation only one of the two; `part` is then how far up it is.
+   */
+  axes?: string[][];
+  /** The field of the frame of the sheet it is in (C4), or from which to which it goes. */
+  field?: string[];
+  /** In the notes: the heading it is under (CONCRETE, 「三、地面工程」), and the number of the clause it is in (5, 3.1). */
+  section?: string;
+  clause?: string;
+  /** The sheet has several notes with this heading: which of them it is, the rest tells, as it would of the heading. */
+  ofSeveral?: true;
+  /** What is written near it, in the same bays or the same field, and nowhere else there; or, without these, on the sheet or in that figure. */
+  near?: string;
+  /**
+   * In which third of the sheet it is, or of the figure where one is named:
+   * 0, 1 or 2 from the left (`x`) and from the top (`y`). Not there for what
+   * goes over most of it that way.
+   */
+  part: { x?: 0 | 1 | 2; y?: 0 | 1 | 2 };
 }
 
 export interface ChangeItem {
@@ -120,51 +189,72 @@ export interface ChangeItem {
   oldAttrs: TextAttrs | null;
   newAttrs: TextAttrs | null;
   /**
-   * How many objects the item stands for: 1, or the strokes of a group, or
-   * (flowing text) the separate changes within the one sentence.
+   * How many objects the item stands for: 1, or the strokes of a group, the
+   * cells of a table, or (flowing text, and the notes of a sheet) the separate
+   * changes within the one sentence.
    */
   count: number;
   /**
-   * Flowing text only: every place the item is at in each file, a box for
-   * each line (for a header or footer, for each page it stands on). The side
-   * that has nothing of it has one box of no width, where it would stand.
-   * `oldBox` and `newBox` are then the first of these, or null on the side
-   * that has nothing.
+   * Lines put in at the place of others (a symbol for another, a detail drawn
+   * anew, a mark a little further along): how many were taken out there.
+   * `count` is how many there are now.
+   */
+  oldCount?: number;
+  /**
+   * Flowing text, and page by page the cells of a table and the notes of a
+   * sheet: every place the item is at in each file, a box for each line (for a
+   * header or footer, for each page it stands on), or for each cell, row or
+   * column. The side that has nothing of it has one box of no width (a row: of
+   * no height), where it would stand. `oldBox` and `newBox` are null on that
+   * side; else, in flowing text, they are the first of these, and page by page
+   * a box round them all. A note that only moved has its boxes and no more.
    */
   oldSpans?: PageSpan[];
   newSpans?: PageSpan[];
   /**
-   * Flowing text only: the changes one by one, in the order of the text,
-   * where the item is more than one of them.
+   * Flowing text, and page by page the cells of a table and the notes of a
+   * sheet: the changes one by one, in the order of the text, where the item is
+   * more than one of them.
    * - A sentence that changed in several places (`count` > 1): each place.
    *   `oldValue` and `newValue` are those of the first, unless `sentence`.
    * - Text that moved and was changed a little on the way: what changed in it.
    * - A list that was numbered anew (`renumbered`): each number.
+   * - Several cells of a row of a table, or of its header: each cell. A row or
+   *   a column put in or taken out: each of its cells that has text.
    */
   parts?: ChangePart[];
   /**
-   * Flowing text only: the sentence changed in so many places that
-   * `oldValue` and `newValue` are the whole sentence, as it was and as it is.
+   * Flowing text, and the notes of a sheet: the sentence changed in so many
+   * places that `oldValue` and `newValue` are the whole sentence, as it was
+   * and as it is; or, in a note, it changed and stands elsewhere among them.
    */
   sentence?: true;
   /**
-   * Flowing text only: the items of a list were numbered anew, as happens
-   * when one of them is taken out. `oldValue` and `newValue` are the first
-   * and the last number, as 「(4)–(10)」; `count` says how many there are.
+   * Flowing text, and the notes of a sheet: the items of a list were numbered
+   * anew, as happens when one of them is taken out. `oldValue` and `newValue`
+   * are the first and the last number, as 「(4)–(10)」; `count` says how many
+   * there are.
    */
   renumbered?: true;
   /**
-   * Flowing text only: the sentence the change is in, as it reads in the file
-   * that has its words; cut short around the change where it is long. None
-   * where the change is a sentence of its own or the whole sentence, nor for
-   * text that moved, a list numbered anew, headers and footers.
+   * Flowing text, and the notes of a sheet: the sentence the change is in, as
+   * it reads in the file that has its words; cut short around the change where
+   * it is long. None where the change is a sentence of its own or the whole
+   * sentence, nor for text that moved, a list numbered anew, headers and footers.
    */
   context?: string;
   /**
-   * Where in a table the change is. Flowing text, a change to a table (target
-   * 'table'): the cells of one row are one item, like the changes of one
-   * sentence, each a part with its column. Page by page, text in a table of
-   * its sheet (target 'text'): one cell (see tables/place.ts).
+   * Page by page, a note that says what it said (`kind` 'moved') and is where
+   * it was, but is broken into lines or spaced otherwise. (One that stands
+   * elsewhere only moved, however it is broken now.)
+   */
+  relaid?: true;
+  /**
+   * Where in a table the change is. A change to a table both files have
+   * (target 'table'): the cells of one row are one item, like the changes of
+   * one sentence, each a part with its column. Page by page also text of a
+   * table that is compared by its place on the sheet, or that is only set in
+   * another type (target 'text'): one cell (see tables/place.ts).
    */
   table?: TableWhere;
   /**
@@ -175,6 +265,18 @@ export interface ChangeItem {
    * None where it is on one page only. See repeats.ts.
    */
   repeats?: number[];
+  /**
+   * Page by page, text or cells of a table that say something else now: where
+   * on the new page the old value can stand beside the new one without
+   * covering anything. One for each of `newSpans`; without those, one for
+   * `newBox`. See room.ts.
+   */
+  room?: Room[];
+  /**
+   * Page by page: where on its sheet it is. Not there for whole pages, and
+   * missing from a Report written before it was recorded.
+   */
+  where?: Where;
   review: { status: ReviewStatus; note: string };
 }
 
@@ -214,6 +316,18 @@ export interface PageReport {
    * Missing from a Report written before it was recorded.
    */
   imageShare?: { old: number; new: number };
+  /**
+   * What is drawn otherwise all over the page: the widths of its lines, or
+   * their dashes (see pens.ts). Lines that differ in nothing else are no items.
+   * Missing from a Report written before it was recorded, and from pages that
+   * only one file has.
+   */
+  pens?: { widths: boolean; dashes: boolean };
+  /**
+   * At how many places a line stops for a text in one version, and is drawn
+   * through behind it in the other. The line is the same: those are no items.
+   */
+  throughText?: number;
   /** Objects in the file that cannot be seen and were left out. */
   hidden: { old: HiddenCount; new: HiddenCount };
   /** The pixel comparison; null for a page only one file has. */
@@ -306,10 +420,62 @@ export interface Report {
 
 /**
  * Page by page: text that is the same as it was, drawn at another size or
- * angle (and so, mostly, in another place): 書式変更, not a change of its words.
+ * angle (and so, mostly, in another place): 書式変更, not a change of its
+ * words. Many cells of a table drawn so are one item, `count` of them.
+ * Other spaces between the letters are no other words (see lettersOf).
  */
-export const isRestyled = (item: ChangeItem): boolean =>
-  item.target === 'text' && item.kind === 'changed' && item.oldValue !== null && item.oldValue === item.newValue;
+export const isRestyled = (item: Pick<ChangeItem, 'target' | 'kind' | 'oldValue' | 'newValue'>): boolean =>
+  (item.target === 'text' || item.target === 'table') &&
+  item.kind === 'changed' &&
+  item.oldValue !== null &&
+  item.newValue !== null &&
+  lettersOf(item.oldValue) === lettersOf(item.newValue);
+
+/** An item whose values say it all: its parts are not listed one by one. */
+export const isWhole = (item: Pick<ChangeItem, 'kind' | 'sentence' | 'renumbered'>): boolean =>
+  item.sentence === true || item.renumbered === true || item.kind === 'moved';
+
+/** What of the look of a text changed (see isRestyled), as it is said to the reader. */
+export interface StyleChange {
+  /** Its size as it was and as it is, in points; null where that is the same. */
+  size: [old: number, now: number] | null;
+  /**
+   * How far it was turned, in degrees: clockwise as the page is seen, a
+   * negative number the other way round, 180 upside down; null where it
+   * was not.
+   */
+  turn: number | null;
+}
+
+/** Two sizes with one decimal, which is enough to read (11 for 11.04); with more where that does not tell them apart. */
+function rounded(a: number, b: number): [number, number] {
+  let pair: [number, number] = [a, b];
+  for (const unit of [10, 100, 1000]) {
+    pair = [Math.round(a * unit) / unit, Math.round(b * unit) / unit];
+    if (pair[0] !== pair[1]) break;
+  }
+  return pair;
+}
+
+/**
+ * What changed in text that reads the same as it did: nothing but its look,
+ * and by so little, often, that two pictures side by side do not show it (11
+ * to 10.6 points). What the comparison takes to be the same (`params`) is not
+ * said. Null for any other item.
+ */
+export function styleChange(
+  item: ChangeItem,
+  params: Pick<TextDiffParams, 'sizeTolerance' | 'angleTolerance'> = DEFAULT_PARAMS.text,
+): StyleChange | null {
+  const { oldAttrs: a, newAttrs: b } = item;
+  if (!isRestyled(item) || !a || !b) return null;
+  const size = Math.abs(a.size - b.size) > params.sizeTolerance * Math.max(a.size, b.size) ? rounded(a.size, b.size) : null;
+  // The shorter way round; half a turn is the same both ways.
+  let turned = (((b.angle - a.angle) % 360) + 360) % 360;
+  if (turned > 180) turned -= 360;
+  const turn = Math.abs(turned) > params.angleTolerance ? Math.round(turned * 10) / 10 : null;
+  return size || turn !== null ? { size, turn } : null;
+}
 
 /**
  * Flowing text: text that moved and was changed a little on the way (see
@@ -374,20 +540,19 @@ export function suggestedMode(
   const pages = report.pages.filter((page) => page.new !== null);
   if (pages.length === 0) return null;
   if (median(pages.map((page) => page.strokeCount.new)) > suggest.documentStrokes) return null;
-  // Pages of text, then. Compared page by page they are fine as long as each
-  // line stayed the line it was. Where the text was broken into lines
-  // differently or pushed on to the next page, the lines that are gone stand
-  // in the new text all the same. Many changes alone do not say it (the
-  // prices of a form, each changed where it stands), and neither does a page
-  // more or less: pages are paired.
-  const told = ({ lines, same }: { lines: number; same: number }) =>
-    same >= suggest.reflowLines && same >= lines * suggest.reflowShare;
+  // Pages of text, then. Compared page by page they are fine as long as the
+  // text of each page stayed on it. Where it was pushed on to the next page
+  // (or single lines were broken differently), what is gone stands in the new
+  // text all the same. Many changes alone do not say it (the prices of a
+  // form, each changed where it stands), and neither does a page more or
+  // less: pages are paired.
+  const told = ({ letters, same }: Reflow) => same >= suggest.reflowLetters && same >= letters * suggest.reflowShare;
   const reflow = reflowOf(report.items, suggest.reflowLength);
   // On one page, or a little on every page: a line more pushes one line over each page end.
-  const all = { lines: 0, same: 0 };
+  const all: Reflow = { letters: 0, same: 0 };
   for (const page of reflow.values()) {
     if (told(page)) return { mode: 'flow', why: 'reflow' };
-    all.lines += page.lines;
+    all.letters += page.letters;
     all.same += page.same;
   }
   return told(all) ? { mode: 'flow', why: 'reflow' } : null;
@@ -459,6 +624,40 @@ export function picturedPages(report: Pick<Report, 'mode' | 'params' | 'pages' |
     }
   }
   return found;
+}
+
+/**
+ * Page by page: the pages, by their number in the new file, whose lines are
+ * drawn with other widths or other dashes all over (see PageReport.pens), and
+ * which of the two. It is told once, for a note: it says how the sheet was put
+ * out, and nothing of any line of it. Null where there is none.
+ */
+export function repennedPages(
+  report: Pick<Report, 'mode' | 'pages'>,
+): { pages: SidePages; widths: boolean; dashes: boolean } | null {
+  if (report.mode !== 'fixed') return null;
+  const found = report.pages.filter(({ pens }) => pens?.widths || pens?.dashes);
+  if (found.length === 0) return null;
+  return {
+    pages: { old: [], new: found.flatMap((page) => page.new ?? []) },
+    widths: found.some(({ pens }) => pens!.widths),
+    dashes: found.some(({ pens }) => pens!.dashes),
+  };
+}
+
+/**
+ * Page by page: the pages, by their number in the new file, where lines stop
+ * for a text in one version only (see PageReport.throughText), and at how many
+ * places in all. For a note as well: it shows on the sheets and is not listed.
+ */
+export function throughTextPages(report: Pick<Report, 'mode' | 'pages'>): { pages: SidePages; places: number } | null {
+  if (report.mode !== 'fixed') return null;
+  const found = report.pages.filter(({ throughText }) => (throughText ?? 0) > 0);
+  if (found.length === 0) return null;
+  return {
+    pages: { old: [], new: found.flatMap((page) => page.new ?? []) },
+    places: found.reduce((sum, { throughText }) => sum + throughText!, 0),
+  };
 }
 
 /** Page by page: the pages of each file an item is on (0-based, in order), its own and those it repeats on. */

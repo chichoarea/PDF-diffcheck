@@ -125,6 +125,36 @@ describe('text visibility', () => {
     expect(out.texts.map((t) => t.str)).toEqual(['in']);
   });
 
+  it('keeps a text painted in parts, each within a clip of its own', () => {
+    // As Word writes a line: 「支持要領」 in one box, 「(一)」 in the next, 「参照。」 in a third.
+    const box = (x: number, width: number): RawClip => ({ parent: -1, subpaths: [rectPath(x, 40, width, 12)], evenOdd: false });
+    const clips = [box(20, 26), box(46, 14), box(60, 20), box(400, 60)];
+    const parts = [
+      { from: 0, to: 0.44, clip: 0 },
+      { from: 0.44, to: 0.67, clip: 1 },
+      { from: 0.67, to: 1, clip: 2 },
+    ];
+    const line = text('支持要領(一)参照', 20, 50, { clip: 0, clips: parts });
+    // The middle of the line is not in the clip of its first part.
+    expect(run({ texts: [{ ...line, clips: undefined }], clips }).texts).toHaveLength(0);
+    expect(run({ texts: [line], clips }).texts).toHaveLength(1);
+    // Cut away is what has no part within its clip.
+    expect(run({ texts: [{ ...line, clips: parts.map((part) => ({ ...part, clip: 3 })) }], clips }).texts).toHaveLength(0);
+    expect(run({ texts: [{ ...line, clips: parts.map((part, n) => (n === 2 ? part : { ...part, clip: 3 })) }], clips }).texts).toHaveLength(1);
+  });
+
+  it('finds the parts of a text that runs up the page or backwards', () => {
+    const clips: RawClip[] = [
+      { parent: -1, subpaths: [rectPath(90, 160, 12, 40)], evenOdd: false },
+      { parent: -1, subpaths: [rectPath(90, 100, 12, 60)], evenOdd: false },
+    ];
+    const up = text('支持要領(一)参照', 100, 200, { angle: -90, bbox: { x: 92, y: 140, width: 10, height: 60 } });
+    // It begins at the bottom.
+    expect(run({ texts: [{ ...up, clips: [{ from: 0, to: 0.5, clip: 0 }] }], clips }).texts).toHaveLength(1);
+    expect(run({ texts: [{ ...up, clips: [{ from: 0, to: 0.5, clip: 1 }] }], clips }).texts).toHaveLength(0);
+    expect(run({ texts: [{ ...up, angle: 90, clips: [{ from: 0, to: 0.5, clip: 1 }] }], clips }).texts).toHaveLength(1);
+  });
+
   it('applies every clip of a nested chain', () => {
     const clips: RawClip[] = [
       { parent: -1, subpaths: [rectPath(0, 0, 100, 100)], evenOdd: false },
