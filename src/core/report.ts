@@ -395,6 +395,16 @@ export interface FlowReport {
   tables?: { old: number; new: number; compared: number };
 }
 
+/**
+ * How the tool told the way of comparing from the look of the files (see
+ * kind.ts). `sure` is false where it could not tell and compared page by
+ * page, the way that leaves nothing uncompared.
+ */
+export interface Recognized {
+  mode: CompareMode;
+  sure: boolean;
+}
+
 export interface Report {
   format: typeof REPORT_FORMAT;
   formatVersion: typeof REPORT_VERSION;
@@ -402,6 +412,8 @@ export interface Report {
   createdAt: string;
   /** How the files were compared. */
   mode: CompareMode;
+  /** Where the tool chose that itself: what it took the files for. Not there where the user chose, or a record of an earlier review did. */
+  recognized?: Recognized;
   /**
    * What was compared. Where one of these is false, changes of that kind are
    * not in the report: no item does not mean no change. Flowing text compares

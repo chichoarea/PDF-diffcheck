@@ -154,7 +154,7 @@ export function BarTools(props: {
     <div className="detail-tools">
       {children}
       <button type="button" className="detail-fold" aria-expanded={!folded} title={hint} onClick={onFold}>
-        <span aria-hidden>{folded ? '▴ ' : '▾ '}</span>
+        <span className="fold-mark" data-open={folded ? 'up' : true} aria-hidden />
         {folded ? words.unfold : words.fold}
       </button>
     </div>

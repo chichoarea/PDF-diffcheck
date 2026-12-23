@@ -42,18 +42,15 @@ export function App() {
   const [state, dispatch] = useReducer(slotsReducer, undefined, initialSlots<Doc>);
   const [dragging, setDragging] = useState(false);
   /**
-   * The last files dropped that were not taken, and why: before a way to
-   * compare was picked, or more of them than there are free slots. The page
-   * says why, each time anew (`times`).
+   * The last files dropped that were not taken: more of them than there are
+   * free slots. The page says so, each time anew (`times`).
    */
   const [refusal, setRefusal] = useState<Refusal | null>(null);
-  const refuse = useCallback(
-    (why: Refusal['why']) => setRefusal((last) => ({ why, times: (last?.times ?? 0) + 1 })),
-    [],
-  );
-  // How to compare: picked on the empty page before anything can be dropped,
-  // never guessed and never remembered.
-  const [mode, setMode] = useState<CompareMode | null>(null);
+  const refuse = useCallback(() => setRefusal((last) => ({ times: (last?.times ?? 0) + 1 })), []);
+  // How to compare: as the files look ('auto', see core/kind.ts) until the
+  // user says otherwise on the result page, or a record of an earlier review
+  // does. Never remembered: the next two files are looked at afresh.
+  const [mode, setMode] = useState<CompareMode | 'auto'>('auto');
   /**
    * A record of an earlier review, put in to go on with it: kept until the
    * comparison of the same two files is done (see ResultView). Or why a file
@@ -94,11 +91,9 @@ export function App() {
   const dropped = useRef(new Set<number>());
 
   const ready = bothReady(state);
-  const comparing = ready !== null && mode !== null;
-  /** Files can be dropped: a way to compare is picked and nothing is being compared. */
-  const open = mode !== null && !comparing;
-  const modeRef = useRef(mode);
-  modeRef.current = mode;
+  const comparing = ready !== null;
+  /** Files can be dropped: nothing is being compared. */
+  const open = !comparing;
   const comparingRef = useRef(comparing);
   comparingRef.current = comparing;
 
@@ -106,7 +101,7 @@ export function App() {
   const addFiles = useCallback((files: File[], ordered = false) => {
     const targets = planDrop(stateRef.current, files.length);
     if (targets === null) {
-      refuse('many');
+      refuse();
       return;
     }
     setRefusal(null);
@@ -139,7 +134,7 @@ export function App() {
 
   /**
    * Files dropped or chosen. PDFs go into the slots. A record of an earlier
-   * review is kept, and says how to compare; by the names of the files, it
+   * review is kept, and says how to compare (as then); by the names of the files, it
    * also says which one is the old one, for two PDFs put in with it or after
    * it. Once the files are compared, only a record is taken.
    */
@@ -152,7 +147,6 @@ export function App() {
         setResume({ kind: 'several' });
         return;
       }
-      let using = modeRef.current;
       const earlier = resumeRef.current;
       let record = earlier?.kind === 'record' ? earlier.record : null;
       const [file] = records;
@@ -161,11 +155,9 @@ export function App() {
         if (record === null) {
           setResume({ kind: 'notRecord', name: file.name });
         } else {
-          setResume({ kind: 'record', name: file.name, record, switched: !onResult && using !== record.mode });
-          if (!onResult) {
-            using = record.mode;
-            setMode(using);
-          }
+          // The files are compared as they were then, so that its marks find their changes.
+          setResume({ kind: 'record', name: file.name, record, switched: !onResult });
+          if (!onResult) setMode(record.mode);
         }
       } else if (!onResult) {
         // What was said of a file put in before is about that file.
@@ -173,10 +165,9 @@ export function App() {
       }
       if (onResult || pdfs.length === 0) return;
       const ordered = record && inRecordOrder(pdfs, record);
-      if (using === null) refuse('mode');
-      else addFiles(ordered ?? pdfs, ordered !== null);
+      addFiles(ordered ?? pdfs, ordered !== null);
     },
-    [addFiles, refuse],
+    [addFiles],
   );
 
   // The whole window is the drop target. Always cancel the default, or the
@@ -205,7 +196,6 @@ export function App() {
       setDragging(false);
       const files = [...(event.dataTransfer?.files ?? [])];
       if (open || files.some(isRecordFile)) void takeFiles(files);
-      else if (mode === null) refuse('mode');
     };
     window.addEventListener('dragenter', onDragEnter);
     window.addEventListener('dragleave', onDragLeave);
@@ -217,7 +207,7 @@ export function App() {
       window.removeEventListener('dragover', onDragOver);
       window.removeEventListener('drop', onDrop);
     };
-  }, [takeFiles, open, mode, refuse]);
+  }, [takeFiles, open]);
 
   const swap = useCallback(() => {
     dispatch({ type: 'swap' });
@@ -239,7 +229,7 @@ export function App() {
   const startOver = useCallback(() => {
     leaving.current = bothReady(stateRef.current)?.map((slot) => slot.doc) ?? [];
     dispatch({ type: 'clear' });
-    setMode(null);
+    setMode('auto');
     setRefusal(null);
     setResume(null);
     setKept(null);
@@ -255,19 +245,20 @@ export function App() {
   const pair = ready && `${ready[0].loadId}:${ready[1].loadId}`;
   return (
     <MessagesContext.Provider value={t}>
-      {ready && pair && mode ? (
+      {ready && pair ? (
         <ResultView
           key={`${pair}:${mode}`}
           older={ready[0]}
           newer={ready[1]}
           ordered={state.ordered}
           mode={mode}
-          onMode={(next, left) => {
-            setKept((last) => keep(last, pair, mode, left));
+          onMode={(next, left, from) => {
+            if (from) setKept((last) => keep(last, pair, from, left));
             pickMode(next);
           }}
-          back={keptOf(kept, pair, mode)}
-          other={keptOf(kept, pair, mode === 'flow' ? 'fixed' : 'flow')}
+          // Nothing was left yet of two files the tool is still to look at.
+          back={mode === 'auto' ? undefined : keptOf(kept, pair, mode)}
+          other={mode === 'auto' ? undefined : keptOf(kept, pair, mode === 'flow' ? 'fixed' : 'flow')}
           onSwap={swap}
           onNew={startOver}
           resume={resume}
@@ -277,10 +268,8 @@ export function App() {
         <DropPage
           slots={state.slots}
           dragging={dragging}
-          mode={mode}
           refusal={refusal}
           resume={resume}
-          onMode={pickMode}
           onFiles={takeFiles}
           onSwap={swap}
           onRemove={remove}

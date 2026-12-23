@@ -4,8 +4,15 @@
 // so that they can tell them apart, and the names often say it.
 
 /** Words for the older and the newer of two versions, as names have them. */
-const OLDER_WORDS = ['旧', 'old', 'before', 'previous', 'prev', 'draft', '改訂前', '修正前', '変更前', '前回', '前年', '修订前', '修改前'];
-const NEWER_WORDS = ['新', 'new', 'after', 'current', 'latest', 'final', '改訂後', '修正後', '変更後', '今回', '本年', '今年', '確定', '修订后', '修改后'];
+const OLDER_WORDS = ['旧', 'old', 'before', 'previous', 'prev', 'draft', '改訂前', '修正前', '変更前', '前回', '前年', '修订前', '修改前', '变更前', '初版', '初稿'];
+const NEWER_WORDS = ['新', 'new', 'after', 'current', 'latest', 'final', '改訂後', '修正後', '変更後', '今回', '本年', '今年', '確定', '修订后', '修改后', '变更后', '定稿'];
+/**
+ * Words for a change made to a version: the name that has one is the newer
+ * (A-04_初版 and A-04_変更1, 契約書 and 契約書_改定版). Not where 前 follows:
+ * 変更前 is the version before the change, and is among the words above.
+ */
+const CHANGE_WORDS = ['改訂', '改定', '修正', '訂正', '変更', '修订', '修改', '变更', '更正'];
+const CHANGED = new RegExp(`(${CHANGE_WORDS.join('|')})(?!前)`, 'u');
 
 /** The name has the word: a word in Latin letters whole, not inside another one (no "old" in "holder"). */
 function hasWord(name: string, word: string): boolean {
@@ -26,7 +33,8 @@ function lastNumber(text: string): number | null {
  * Whether the file named `a` is the newer of the two, by what tells the
  * names apart: a larger number (v10 against v9, 第3版 against 第2版, a later
  * date written in the name), a word only one of them has (新／旧, 今回／前回,
- * new／old, final／draft), or a later letter after a word for a revision
+ * new／old, final／draft, 初版 against anything else), a word for a change
+ * that only one of them has (変更, 改定, 修订), or a later letter after a word for a revision
  * (rev B against rev A). Null where the names do not say, or say both.
  */
 export function newerByName(a: string, b: string): boolean | null {
@@ -48,8 +56,9 @@ export function newerByName(a: string, b: string): boolean | null {
   // 改訂後 and 改訂前 only the last letter differs.
   const only = (one: string, other: string, words: readonly string[]) =>
     words.some((word) => hasWord(one, word) && !hasWord(other, word));
-  const xNewer = only(x, y, NEWER_WORDS) || only(y, x, OLDER_WORDS);
-  const yNewer = only(y, x, NEWER_WORDS) || only(x, y, OLDER_WORDS);
+  const changed = (one: string, other: string) => CHANGED.test(one) && !CHANGE_WORDS.some((word) => other.includes(word));
+  const xNewer = only(x, y, NEWER_WORDS) || only(y, x, OLDER_WORDS) || changed(x, y);
+  const yNewer = only(y, x, NEWER_WORDS) || only(x, y, OLDER_WORDS) || changed(y, x);
   if (xNewer !== yNewer) return xNewer;
   // A single letter, only after what names a revision: plan_A and plan_B
   // may be two parts as well as two versions.

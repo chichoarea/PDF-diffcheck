@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countParts, sameChange, tallyChanges } from './alike';
+import { countParts, eachItsOwn, sameChange, tallyChanges } from './alike';
 import type { ChangeItem } from './report';
 
 let made = 0;
@@ -114,6 +114,25 @@ describe('tallyChanges', () => {
         item({ kind: 'added', target: 'page', oldValue: null, newValue: null }),
       ]),
     ).toEqual([2, 2, 1, 1]);
+  });
+});
+
+describe('eachItsOwn', () => {
+  const lines = () => item({ kind: 'changed', target: 'stroke', oldValue: null, newValue: null });
+
+  it('is so for several lines counted together: a door turned and a wall moved are not one change', () => {
+    const [change] = tallyChanges([lines(), lines(), lines()]);
+    expect(eachItsOwn(change!)).toBe(true);
+  });
+
+  it('is so for pages and for what is left unexplained as well', () => {
+    const page = () => item({ kind: 'added', target: 'page', oldValue: null, newValue: null });
+    const region = () => item({ kind: 'unexplained', target: 'region', oldValue: null, newValue: null });
+    expect(tallyChanges([page(), page(), region(), region()]).map(eachItsOwn)).toEqual([true, true]);
+  });
+
+  it('is not so for a single one, nor for the same words changed in several places', () => {
+    expect(tallyChanges([lines(), item({}), item({})]).map(eachItsOwn)).toEqual([false, false]);
   });
 });
 

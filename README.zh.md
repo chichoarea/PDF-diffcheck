@@ -1,4 +1,4 @@
-<p align="center"><img src=".github/icon.png" width="144" alt=""></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/icon-dark.png"><img src=".github/icon.png" width="144" alt=""></picture></p>
 
 <h1 align="center">PDF-diffcheck</h1>
 
@@ -7,7 +7,7 @@
 <p align="center"><a href="https://chichoarea.github.io/PDF-diffcheck/"><img src=".github/open-zh.svg" height="40" alt="在线使用"></a></p>
 
 <p align="center">
-<a href="README.md">日本語</a>　<a href="README.en.md">English</a>　<a href="LICENSE"><img align="absmiddle" src="https://img.shields.io/badge/license-Apache--2.0-1a63d1" alt="Apache License 2.0"></a>
+<a href="README.md">日本語</a>　<a href="README.en.md">English</a>　<b>中文</b>　<a href="LICENSE"><img align="absmiddle" src="https://img.shields.io/badge/license-Apache--2.0-1a63d1" alt="Apache License 2.0"></a>
 </p>
 
 ![平面图的对比结果：切换到旧版查看门的改动，然后逐项标记](.github/readme-zh.gif)
@@ -42,8 +42,8 @@
 
 ## 使用方法
 
-1. 打开 [PDF-diffcheck](https://chichoarea.github.io/PDF-diffcheck/)，选择“图纸、幻灯片、表单”或“报告、合同、说明书”。
-2. 将新旧两版 PDF 一起拖入页面。如果顺序反了，点击 ⇄ 交换。
+1. 打开 [PDF-diffcheck](https://chichoarea.github.io/PDF-diffcheck/)，将新旧两版 PDF 一起拖入页面。如果顺序反了，点击 ⇄ 交换。
+2. 工具会自动判断是图纸还是文档，然后开始对比。判断不了时，会让你选择按哪一种对比。对比完成后，也可以用页面上方的“图纸”“文档”切换。
 3. 在右侧清单中逐项查看改动，按住空格键可显示旧版。
 4. 将每一项标记为“没问题”“需处理”或“误报”。清单可以导出为 CSV，用 Excel 打开。
 
@@ -57,7 +57,8 @@
 - 目前只在 Chrome 上测试过。
 - 每次只能对比两个 PDF。如果每张图纸是单独的文件，请先将新旧两版分别合并成一个 PDF。
 - 合同、报告只对比文字，不检测图片和格式的改动。
-- 不支持 OCR。扫描件没有可读取的文字，无论选哪一类，都按图片对比。
+- 自动判断可能出错。按文档对比时，清单上方会有说明；如果还要核对图形和线条，请切换到“图纸”。
+- 不支持 OCR。扫描件没有可读取的文字，按图片对比。
 - 在没有框线的表格中，同一处改动可能会被列为多项。
 - 不支持导出带标注的 PDF。
 

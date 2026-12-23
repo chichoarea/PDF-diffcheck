@@ -27,6 +27,22 @@ describe('newerByName', () => {
     expect(newer('plan_draft.pdf', 'plan_final.pdf')).toBe(false);
   });
 
+  it('reads a first issue against a change to it: 初版 and 変更1, a name and the same name revised', () => {
+    expect(newer('丘の上の家_A-04_初版.pdf', '丘の上の家_A-04_変更1.pdf')).toBe(false);
+    expect(newer('山坡住宅_A-04_变更1.pdf', '山坡住宅_A-04_初版.pdf')).toBe(true);
+    expect(newer('仕様書_初版.pdf', '仕様書_第2版.pdf')).toBe(false);
+    expect(newer('合同_初稿.pdf', '合同_定稿.pdf')).toBe(false);
+    expect(newer('契約書.pdf', '契約書_改定版.pdf')).toBe(false);
+    expect(newer('A-01_修正.pdf', 'A-01.pdf')).toBe(true);
+    expect(newer('规范（修订）.pdf', '规范.pdf')).toBe(true);
+    // …but not where the word is part of "before the change", which says the opposite
+    expect(newer('図面_変更前.pdf', '図面.pdf')).toBe(false);
+    expect(newer('図面_変更前.pdf', '図面_変更後.pdf')).toBe(false);
+    expect(newer('规范_修订前.pdf', '规范.pdf')).toBe(false);
+    // …and not where both names have it
+    expect(newer('変更契約書_東棟.pdf', '変更契約書_西棟.pdf')).toBeNull();
+  });
+
   it('reads a letter after a word for a revision', () => {
     expect(newer('plan rev A.pdf', 'plan rev B.pdf')).toBe(false);
     expect(newer('plan_RevC.pdf', 'plan_RevB.pdf')).toBe(true);

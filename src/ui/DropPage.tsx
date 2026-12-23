@@ -1,31 +1,26 @@
 import { useRef } from 'react';
-import type { CompareMode } from '../core/report';
 import { LANGUAGES, LANGUAGE_NAMES, LANGUAGE_TAGS, type Language } from '../i18n';
 import type { Resume } from '../state/resume';
 import { freeSlots, type Slot, type SlotIndex } from '../state/slots';
 import { GitHubMark } from './GitHubMark';
+import logo from './logo.png';
 import { useMessages } from './useMessages';
 
 /**
- * Files dropped that were not taken: before a way to compare was picked
- * (`mode`), or more of them than there are free slots (`many`). `times`
- * counts the drops, so that each one says so anew.
+ * Files dropped that were not taken: more of them than there are free
+ * slots. `times` counts the drops, so that each one says so anew.
  */
 export interface Refusal {
-  why: 'mode' | 'many';
   times: number;
 }
 
 interface Props {
   slots: readonly [Slot<{ pages: readonly unknown[] }>, Slot<{ pages: readonly unknown[] }>];
   dragging: boolean;
-  /** How to compare; nothing can be dropped before one is picked. */
-  mode: CompareMode | null;
   /** The last files dropped that were not taken, and why; null after files were taken. */
   refusal: Refusal | null;
   /** A record of an earlier review that was put in, or why a file put in as one was not taken. */
   resume: Resume | null;
-  onMode: (mode: CompareMode) => void;
   /** Files chosen in the system's window, taken as dropped ones are. */
   onFiles: (files: File[]) => void;
   onSwap: () => void;
@@ -59,18 +54,15 @@ function SlotCard(props: { side: 'old' | 'new'; slot: Props['slots'][number]; on
   );
 }
 
-const MODES: readonly CompareMode[] = ['fixed', 'flow'];
-
-export function DropPage({ slots, dragging, mode, refusal, resume, onMode, onFiles, onSwap, onRemove, language, onLanguage }: Props) {
+export function DropPage({ slots, dragging, refusal, resume, onFiles, onSwap, onRemove, language, onLanguage }: Props) {
   const t = useMessages();
   const picker = useRef<HTMLInputElement>(null);
   const untouched = slots.every((slot) => slot.status === 'empty');
   // Too many files: the sentence says how many to drop instead.
-  const many = mode !== null && refusal?.why === 'many';
-  const flashing = (mode === null && refusal !== null) || many;
-  const tooMany = many ? t.drop.tooMany(freeSlots({ slots })) : null;
+  const flashing = refusal !== null;
+  const tooMany = flashing ? t.drop.tooMany(freeSlots({ slots })) : null;
   return (
-    <main className="drop-page" data-dragging={dragging} data-open={mode !== null}>
+    <main className="drop-page" data-dragging={dragging}>
       <div className="language" role="group" aria-label={t.language.label}>
         {LANGUAGES.map((value) => (
           <button
@@ -84,23 +76,8 @@ export function DropPage({ slots, dragging, mode, refusal, resume, onMode, onFil
           </button>
         ))}
       </div>
-      <div className="modes" role="radiogroup" aria-label={t.mode.label}>
-        {MODES.map((value) => (
-          <button
-            key={value}
-            type="button"
-            role="radio"
-            className="mode-option"
-            aria-checked={mode === value}
-            onClick={() => onMode(value)}
-          >
-            <span className="mode-title">{t.mode.options[value].title}</span>
-            <span className="mode-hint">{t.mode.options[value].hint}</span>
-            {/* What comes of it: what is compared, and what is not. */}
-            <span className="mode-compares">{t.mode.options[value].compares}</span>
-          </button>
-        ))}
-      </div>
+      {/* The owner's drawing: somebody holding two sheets against each other. Said by the sentence under it, so no text of its own. */}
+      <img className="drop-logo" src={logo} alt="" width={96} height={96} />
       {untouched ? (
         // A new element for each refused drop, so that it flashes each time.
         <p
@@ -109,7 +86,7 @@ export function DropPage({ slots, dragging, mode, refusal, resume, onMode, onFil
           data-refused={flashing}
           role={flashing ? 'alert' : undefined}
         >
-          {mode === null ? t.mode.choose : (tooMany ?? t.drop.prompt)}
+          {tooMany ?? t.drop.prompt}
         </p>
       ) : (
         <>
@@ -131,11 +108,11 @@ export function DropPage({ slots, dragging, mode, refusal, resume, onMode, onFil
       {resume?.kind === 'record' && (
         <p className="drop-record" role="status">
           {t.resume.waiting(resume.name, resume.record.files.old.name, resume.record.files.new.name)}
-          {/* The way picked above was changed for it: said, or it would pass unseen. */}
-          {resume.switched && mode !== null && (
+          {/* The files will be compared as they were then, whatever they look like: said, or it would pass unseen. */}
+          {resume.switched && (
             <>
               <br />
-              {t.resume.switchedTo(t.mode.options[mode].short)}
+              {t.resume.switchedTo(t.mode.options[resume.record.mode].short)}
             </>
           )}
         </p>
@@ -149,7 +126,7 @@ export function DropPage({ slots, dragging, mode, refusal, resume, onMode, onFil
       <button
         type="button"
         className="pick-button"
-        disabled={mode === null || freeSlots({ slots }) === 0}
+        disabled={freeSlots({ slots }) === 0}
         onClick={() => picker.current?.click()}
       >
         {t.drop.pick}
@@ -167,6 +144,12 @@ export function DropPage({ slots, dragging, mode, refusal, resume, onMode, onFil
           if (files.length > 0) onFiles(files);
         }}
       />
+      {/* Nobody is asked what kind of file this is: who decides, what a document is not compared for, and that it can be changed. */}
+      <p className="drop-kinds">
+        {t.drop.kinds}
+        <br />
+        {t.drop.kindsNote}
+      </p>
       {/* A record from last time goes in the same way: said here, or few find it. */}
       {resume?.kind !== 'record' && <p className="drop-resume">{t.drop.resumeHint}</p>}
       <p className="drop-privacy">{t.drop.privacy}</p>

@@ -1,6 +1,6 @@
 import type { PagePair } from '../core/align';
 import type { FileDates, OpenFailure } from '../core/engine';
-import type { ChangeItem, CompareMode, PageReport, Report } from '../core/report';
+import type { ChangeItem, CompareMode, PageReport, Recognized, Report } from '../core/report';
 import type { Absorbed } from '../core/repeats';
 
 // Messages between the page and the pipeline worker.
@@ -15,8 +15,8 @@ export interface PipelineRequest {
   type: 'run';
   old: PipelineInput;
   new: PipelineInput;
-  /** How to compare the two. */
-  mode: CompareMode;
+  /** How to compare the two; 'auto': as the files look (see core/kind.ts). */
+  mode: CompareMode | 'auto';
   /** Where pdf.js's data files (cmaps, fonts, …) are served, same origin. */
   assetBase: string;
 }
@@ -24,6 +24,13 @@ export interface PipelineRequest {
 export type PipelineEvent =
   /** Both files are open: when each says it was made and last changed. */
   | { type: 'opened'; dates: { old: FileDates; new: FileDates } }
+  /** Mode 'auto': what the files were taken for, before they are compared so. */
+  | { type: 'kind'; recognized: Recognized }
+  /**
+   * Mode 'auto': the tool cannot tell how to compare the files, and waits.
+   * Nothing more comes: the answer is a new request, with the mode chosen.
+   */
+  | { type: 'ask' }
   /** Flowing text: so many pages of the two files together have been read. */
   | { type: 'reading'; done: number; total: number }
   /**

@@ -65,6 +65,15 @@ const report = (pages: PageReport[], items: ChangeItem[]): Report => ({
   warnings: [],
 });
 
+it('waits where the tool asks how to compare the files', () => {
+  const told = applyEvent(EMPTY_COMPARISON, { type: 'kind', recognized: { mode: 'fixed', sure: false } });
+  expect(told.asking).toBe(false);
+  const asking = applyEvent(told, { type: 'ask' });
+  expect(asking.asking).toBe(true);
+  expect(asking.recognized).toEqual({ mode: 'fixed', sure: false });
+  expect(asking.report).toBeNull();
+});
+
 describe('applyEvent', () => {
   it('keeps the dates the two files say they were made and changed, as soon as both are open', () => {
     const dates = {
@@ -74,6 +83,15 @@ describe('applyEvent', () => {
     const state = applyEvent(EMPTY_COMPARISON, { type: 'opened', dates });
     expect(state.dates).toEqual(dates);
     expect(state.report).toBeNull();
+  });
+
+  it('keeps what the tool took the files for, as soon as it says so', () => {
+    expect(EMPTY_COMPARISON.recognized).toBeNull();
+    const state = applyEvent(EMPTY_COMPARISON, { type: 'kind', recognized: { mode: 'flow', sure: true } });
+    expect(state.recognized).toEqual({ mode: 'flow', sure: true });
+    // …and still does once the Report is there
+    const done = applyEvent(state, { type: 'done', report: { ...report([], []), mode: 'flow', recognized: { mode: 'flow', sure: true } } });
+    expect(done.recognized).toEqual({ mode: 'flow', sure: true });
   });
 
   it('fills in page by page', () => {

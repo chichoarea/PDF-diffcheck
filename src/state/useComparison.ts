@@ -34,7 +34,7 @@ export interface ComparisonHandle {
  * from. Done (or failed), it is taken as it is; else the files are compared
  * again, and its marks come back on their items as they come in.
  */
-export function useComparison(older: File, newer: File, mode: CompareMode, left: Comparison | null = null): ComparisonHandle {
+export function useComparison(older: File, newer: File, mode: CompareMode | 'auto', left: Comparison | null = null): ComparisonHandle {
   // What was left when this began: not what is given later.
   const [from] = useState(left);
   const ended = from !== null && (from.report !== null || from.failed);
