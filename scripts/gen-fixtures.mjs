@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 import { A1, A3, Content, MM, buildPdf } from './lib/pdf-writer.mjs';
 import { housePair } from './lib/house-samples.mjs';
+import { readmeSamples } from './lib/readme-samples.mjs';
 import { notesPair, replottedPair, schedulePair } from './lib/sheet-samples.mjs';
 
 /** A floor-plan-like sheet: frame, grid lines with bubbles, walls, dimensions. */
@@ -194,6 +195,8 @@ const fixtures = {
   // The plan of a house, revised in thirteen ways.
   'house-old.pdf': buildPdf(housePair().old),
   'house-new.pdf': buildPdf(housePair().new),
+  // The plan and the contract in the pictures of the READMEs, for each language.
+  ...Object.fromEntries(['ja', 'en', 'zh'].flatMap((language) => Object.entries(readmeSamples(language)).map(([name, bytes]) => [`readme-${language}-${name}.pdf`, bytes]))),
   // Nothing but pictures: compared by pixels only.
   'scan-old.pdf': buildPdf([scanSheet(A3, { revised: false })]),
   'scan-new.pdf': buildPdf([scanSheet(A3, { revised: true })]),

@@ -75,6 +75,8 @@ export const ja = {
     /** Under the button to choose files: a record from last time goes in with the PDFs. */
     resumeHint: '前回の確認の記録（JSON）があれば、PDF と一緒に入れると続きから確認できます',
     privacy: 'ファイルはこのブラウザの外に送信されません',
+    /** The icon in the corner that leads to the source. */
+    repository: 'GitHub リポジトリ',
   },
   mode: {
     /** What the two options are, for a screen reader. */
@@ -85,7 +87,7 @@ export const ja = {
     options: {
       fixed: {
         title: '図面・スライド・帳票',
-        hint: 'ページのレイアウトが変わらないもの',
+        hint: 'ページごとにレイアウトが決まっているもの',
         compares: '文字・線・画像の違いを、ページごとに比べます',
         short: '図面',
       },

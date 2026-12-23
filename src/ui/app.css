@@ -80,7 +80,8 @@ button:hover:not(:disabled) {
   background: var(--desk);
 }
 
-button:focus-visible {
+button:focus-visible,
+.repository:focus-visible {
   outline: 2px solid var(--text);
   outline-offset: 1px;
 }
@@ -112,7 +113,7 @@ button:disabled {
   outline-color: var(--muted);
 }
 
-/* The language, in the corner: the only other thing on the empty page. */
+/* The language, in the corner. */
 .language {
   position: absolute;
   top: 12px;
@@ -130,6 +131,24 @@ button:disabled {
 .language button[aria-pressed='true'] {
   color: var(--text);
   font-weight: 600;
+}
+
+/* The source, in the corner below: its edge is in line with the last language. */
+.repository {
+  position: absolute;
+  right: 19px;
+  bottom: 13px;
+  padding: 6px;
+  border-radius: 4px;
+  color: var(--text);
+}
+
+.repository:hover {
+  background: var(--desk);
+}
+
+.repository svg {
+  display: block;
 }
 
 .drop-prompt {
@@ -484,6 +503,12 @@ button:disabled {
   border-radius: 0;
   color: var(--muted);
   white-space: nowrap;
+}
+
+/* Inside the button: the group cuts off what is outside of it, and one edge of the ring was left as a bar. */
+.view-switch button:focus-visible,
+.mode-switch button:focus-visible {
+  outline-offset: -2px;
 }
 
 .view-switch button:disabled {

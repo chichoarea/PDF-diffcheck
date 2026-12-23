@@ -2,6 +2,10 @@
   "name": "pdf-sabun",
   "private": true,
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/chichoarea/PDF-diffcheck"
+  },
   "version": "0.1.0",
   "type": "module",
   "scripts": {
