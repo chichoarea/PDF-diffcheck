@@ -37,13 +37,19 @@ export const en: Messages = {
     prompt: 'Drop the old and the new PDF here',
     tooMany: (free) => (free === 1 ? 'Choose just one more' : 'Choose just the two PDFs you are comparing'),
     pick: 'Choose files',
-    resumeHint: 'Have a review record (JSON) from last time? Put it in with the PDFs to go on where you stopped',
-    privacy: 'Your files are not sent anywhere outside this browser',
+    resumeHint: 'Have a review record (JSON) from last time? Put it in with the PDFs to go on where you stopped.',
+    kinds: 'Drawings and documents are told apart automatically. When the tool cannot tell, it asks you.',
+    kindsNote: 'Documents are compared by their wording only (not diagrams, pictures or formatting). You can switch between drawings and documents on the result page.',
+    privacy: 'Your files are not sent anywhere outside this browser.',
     repository: 'GitHub repository',
+  },
+  ask: {
+    question: 'The tool could not tell whether these are drawings or documents. How should they be compared?',
+    as: { fixed: 'As drawings, slides or forms', flow: 'As documents, reports or contracts' },
+    later: 'You can still switch afterwards with “Drawings | Documents” at the top',
   },
   mode: {
     label: 'What to compare',
-    choose: 'First, choose what you are comparing (above)',
     options: {
       fixed: {
         title: 'Drawings, slides, forms',
@@ -58,7 +64,7 @@ export const en: Messages = {
         short: 'Documents',
       },
     },
-    // The hint begins a line of its own on the empty page; in brackets it goes on the title's line.
+    // In brackets the hint goes on the title's line.
     described: (title, hint) => `${title} (${hint.charAt(0).toLowerCase()}${hint.slice(1)})`,
   },
   slot: {
@@ -160,6 +166,17 @@ export const en: Messages = {
       drawing: 'These pages look like drawings with many lines. Comparing as drawings finds changes to the lines too',
       textless: 'The text cannot be read on many pages. Comparing as drawings compares how the pages look',
     },
+    recognizedThen: '. ',
+    recognized: {
+      flow: {
+        found: 'These look like documents, so only the wording was compared. Diagrams, pictures and formatting were not compared',
+        switch: 'Switch to drawings, slides or forms',
+      },
+      fixed: {
+        found: 'Compared as drawings, slides or forms',
+        switch: 'Switch to documents',
+      },
+    },
     suggestAction: {
       flow: 'Compare as a document',
       fixed: 'Compare as drawings',
@@ -167,8 +184,8 @@ export const en: Messages = {
     swapped: (old, now) =>
       `By the dates written in the PDFs, the old one is the newer (old ${day(old)}, new ${day(now)}). They may be the wrong way round`,
     swapAction: 'Swap them and compare again',
-    ordered: (by, older, newer) =>
-      `By ${by === 'names' ? 'their names' : 'the dates written in the PDFs'}, “${older}” was taken as the old file and “${newer}” as the new one. If that is the wrong way round, swap them with ⇄ above`,
+    ordered: (by) =>
+      `Old and new were told by ${by === 'names' ? 'the file names' : 'the dates written in the PDFs'}. If that is the wrong way round, swap them with ⇄ above`,
     none: 'No changes',
     noneCompared: 'No changes in the text that could be compared',
     allPages: 'Show all page numbers',
@@ -331,12 +348,17 @@ export const en: Messages = {
         .join('; ')}`,
   },
   several: {
-    open: (count, kinds, shown) =>
+    open: (count, kinds, shown, apart) =>
       `${count} to review${shown ? ' in the list' : ''}` +
-      (kinds === 1 ? ', all the same kind of change' : `: ${kinds} different changes`),
+      (kinds > 1 ? `: ${kinds} different changes` : apart ? ', the same kind but each a different change' : ', all the same kind of change'),
     openHint: 'Pick a change to review all its items at once',
-    picked: (count, kinds) =>
-      kinds === 1 ? `All ${count} selected are the same kind of change` : `The ${count} selected: ${kinds} different changes`,
+    picked: (count, kinds, apart) =>
+      kinds > 1
+        ? `The ${count} selected: ${kinds} different changes`
+        : apart
+          ? `The ${count} selected are the same kind, but each is a different change`
+          : `All ${count} selected are the same kind of change`,
+    apart: '(each a different change)',
     count: (count) => `${count} ${count === 1 ? 'item' : 'items'}`,
     more: (kinds) => `Show ${kinds} more ${kinds === 1 ? 'change' : 'changes'}`,
     pickHint: (count) => `Select all ${count} with this change`,
@@ -387,8 +409,8 @@ export const en: Messages = {
         ? `${name} has no review marks or notes`
         : `Restored the review marks and notes of ${applied} ${applied === 1 ? 'change' : 'changes'} from ${name}`) +
       (missing > 0 ? `. ${missing} more could not be restored: their changes were not found` : ''),
-    switched: (picked, way) => `You picked “${picked}”; compared as “${way}”, as in the record`,
-    switchedTo: (way) => `Set to compare as “${way}”, as in the record`,
+    switched: (way) => `Compared as “${way}”, as in the record`,
+    switchedTo: (way) => `They will be compared as “${way}”, as in the record`,
     otherFiles: (name) => `${name} is the record of other files: no review marks or notes were restored`,
     reversed: (name) =>
       `${name} is the record of these two files the other way round. Swap them, and the review marks and notes come back`,

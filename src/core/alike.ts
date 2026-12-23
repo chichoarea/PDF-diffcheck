@@ -80,6 +80,15 @@ export function tallyChanges(items: readonly ChangeItem[]): ChangeTally[] {
 }
 
 /**
+ * Whether the items of a change are only counted together, each a change of
+ * its own: several lines, pages or unexplained places. To be said wherever
+ * they are offered to be gone through at once.
+ */
+export function eachItsOwn(change: ChangeTally): boolean {
+  return change.items.length > 1 && isWordless(change.items[0]!);
+}
+
+/**
  * Those of the items that say the same change as this one, it too. None
  * where there are no words to be the same by: two lines put in are two
  * changes, though they are counted together above.

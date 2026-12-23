@@ -1,6 +1,6 @@
 import type { PagePair } from '../core/align';
 import type { FileDates } from '../core/engine';
-import { isOnPage, pagesOf, type ChangeItem, type PageReport, type Report } from '../core/report';
+import { isOnPage, pagesOf, type ChangeItem, type PageReport, type Recognized, type Report } from '../core/report';
 import type { PipelineEvent } from '../worker/protocol';
 
 /**
@@ -11,6 +11,13 @@ import type { PipelineEvent } from '../worker/protocol';
 export interface Comparison {
   /** When each file says it was made and last changed; null until both are open. */
   dates: { old: FileDates; new: FileDates } | null;
+  /**
+   * Where the tool finds out itself how to compare the files: what it took
+   * them for; null until it has, and where it was told how.
+   */
+  recognized: Recognized | null;
+  /** The tool could not tell how to compare the files, and waits to be told. */
+  asking: boolean;
   /** Which page goes with which, in order; null until the pipeline has paired them. */
   pairs: readonly PagePair[] | null;
   /** Finished pages, in order. */
@@ -36,6 +43,8 @@ export interface Comparison {
 
 export const EMPTY_COMPARISON: Comparison = {
   dates: null,
+  recognized: null,
+  asking: false,
   pairs: null,
   pages: [],
   items: [],
@@ -52,6 +61,10 @@ export function applyEvent(state: Comparison, event: PipelineEvent): Comparison 
   switch (event.type) {
     case 'opened':
       return { ...state, dates: event.dates };
+    case 'kind':
+      return { ...state, recognized: event.recognized };
+    case 'ask':
+      return { ...state, asking: true };
     case 'reading':
       return { ...state, reading: { done: event.done, total: event.total } };
     case 'started':

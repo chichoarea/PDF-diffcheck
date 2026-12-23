@@ -6,6 +6,7 @@ import { compareFlow } from './flow/compare';
 import type { ExtractionDocument, ExtractionEngine, FileDates } from './engine';
 import { IDENTITY, unionRect, type Rect, type Similarity } from './geometry';
 import { sha256Hex } from './ingest';
+import { kindOfPage, pagesToLookAt, recognize, type FileLook } from './kind';
 import { normalizeTexts, type TextEntity } from './normalize';
 import { compareSheetNotes } from './notes/sheet';
 import { pageSignature, pairPagesByContent, type PageSignature } from './pagePairing';
@@ -33,10 +34,12 @@ import { placesOf, withWhere } from './where/place';
 import {
   REPORT_FORMAT,
   REPORT_VERSION,
+  suggestedMode,
   type ChangeItem,
   type CompareMode,
   type FileReport,
   type PageReport,
+  type Recognized,
   type Report,
 } from './report';
 
@@ -51,8 +54,11 @@ export interface PipelineDeps {
   tool: { name: string; version: string };
   now: () => Date;
   params?: PipelineParams;
-  /** How to compare; page against page if not given. */
-  mode?: CompareMode;
+  /**
+   * How to compare; page against page if not given. 'auto': as the files
+   * look (see kind.ts), and the report says what they were taken for.
+   */
+  mode?: CompareMode | 'auto';
 }
 
 export interface PipelineHooks {
@@ -60,6 +66,18 @@ export interface PipelineHooks {
   onRead?(done: number, total: number): void;
   /** Called once both files are open, before anything is read: when each says it was made and changed. */
   onOpen?(dates: { old: FileDates; new: FileDates }): void;
+  /**
+   * Mode 'auto': called once it is known what the files are taken for, before
+   * they are compared. Once more where flowing text turned out to be sheets
+   * full of lines between the pages that were looked at.
+   */
+  onKind?(recognized: Recognized): void;
+  /**
+   * Mode 'auto', where the tool cannot tell (`sure` is false): asked how to
+   * compare, and the files are compared as answered. Without it they are
+   * compared page by page, which leaves nothing out.
+   */
+  onUnsure?(recognized: Recognized): Promise<CompareMode>;
   /** Called once the pages have been paired, before any is compared. */
   onStart?(pairs: readonly PagePair[]): void;
   /**
@@ -474,21 +492,53 @@ function once<T>(read: () => T): () => T {
 /** The one in the middle; 0 of none. */
 const median = (values: readonly number[]) => [...values].sort((a, b) => a - b)[values.length >> 1] ?? 0;
 
+/** What the pairing needs of a page: what to recognise it by, and how much is on it. */
+interface Surveyed {
+  signature: PageSignature;
+  objects: number;
+}
+
+const surveyOf = (content: Parameters<typeof pageSignature>[0]): Surveyed => ({
+  signature: pageSignature(content),
+  objects: objectCount(content),
+});
+
 /**
  * Reads every page once, for what the pairing needs to recognise it by.
  * Nothing of the content is kept: a page is read again when it is compared.
+ * `known`: the pages that were read for it already (see lookAtFile).
  */
 async function surveyPages(
   doc: ExtractionDocument,
+  known: ReadonlyMap<number, Surveyed> = new Map(),
 ): Promise<{ signatures: PageSignature[]; objects: number }> {
   const signatures: PageSignature[] = [];
   let objects = 0;
   for (let i = 0; i < doc.pages.length; i++) {
-    const content = await doc.extract(i);
-    signatures.push(pageSignature(content));
-    objects += objectCount(content);
+    const page = known.get(i) ?? surveyOf(await doc.extract(i));
+    signatures.push(page.signature);
+    objects += page.objects;
   }
   return { signatures, objects };
+}
+
+/**
+ * What a file looks like, from some of its pages (see kind.ts), and what the
+ * pairing needs of those pages, so that none of them is read for it again.
+ */
+async function lookAtFile(
+  doc: ExtractionDocument,
+  params: PipelineParams,
+): Promise<{ look: FileLook; surveyed: Map<number, Surveyed> }> {
+  const look: FileLook = { prose: 0, laid: 0 };
+  const surveyed = new Map<number, Surveyed>();
+  for (const index of pagesToLookAt(doc.pages.length, params.kind.pages)) {
+    const content = await doc.extract(index);
+    surveyed.set(index, surveyOf(content));
+    const kind = kindOfPage(content, doc.pages[index]!, params);
+    if (kind !== 'thin') look[kind]++;
+  }
+  return { look, surveyed };
 }
 
 /**
@@ -540,13 +590,27 @@ export async function runPipeline(
     hooks.onOpen?.({ old: oldDoc.dates, new: newDoc.dates });
     const warnings: string[] = [];
 
-    if (deps.mode === 'flow') {
+    // How to compare: as told, or as the files look.
+    let mode: CompareMode = deps.mode === 'flow' ? 'flow' : 'fixed';
+    let recognized: Recognized | null = null;
+    let looked: { old: ReadonlyMap<number, Surveyed>; new: ReadonlyMap<number, Surveyed> } | null = null;
+    if (deps.mode === 'auto') {
+      const [oldLook, newLook] = await Promise.all([lookAtFile(oldDoc, params), lookAtFile(newDoc, params)]);
+      recognized = recognize([oldLook.look, newLook.look], params.kind);
+      looked = { old: oldLook.surveyed, new: newLook.surveyed };
+      ({ mode } = recognized);
+      hooks.onKind?.(recognized);
+      if (!recognized.sure && hooks.onUnsure) mode = await hooks.onUnsure(recognized);
+    }
+
+    if (mode === 'flow') {
       const flow = await compareFlow(oldDoc, newDoc, params, () => deps.now().getTime(), hooks.onRead);
       if (flow) {
-        return {
+        const report: Report = {
           ...head,
           createdAt: deps.now().toISOString(),
           mode: 'flow',
+          ...(recognized && { recognized }),
           compared: { text: true, strokes: false, pixels: false },
           files: { old: fileReport(oldInfo, oldDoc, false), new: fileReport(newInfo, newDoc, false) },
           pages: [],
@@ -554,16 +618,25 @@ export async function runPipeline(
           items: flow.items,
           warnings: flow.warnings,
         };
+        // Taken for flowing text by the pages that were looked at, and read through,
+        // most pages are full of lines or have no text: the two do not agree, so the
+        // tool does not know. Nobody chose flowing text here, and it leaves those out.
+        if (!recognized?.sure || suggestedMode(report)?.mode !== 'fixed') return report;
+        recognized = { mode: 'fixed', sure: false };
+        hooks.onKind?.(recognized);
+        if ((await hooks.onUnsure?.(recognized)) === 'flow') return { ...report, recognized };
+      } else {
+        warnings.push(
+          'one of the files holds no text, so the two cannot be compared as flowing text; ' +
+            'they were compared page by page instead',
+        );
       }
-      warnings.push(
-        'one of the files holds no text, so the two cannot be compared as flowing text; ' +
-          'they were compared page by page instead',
-      );
     }
+    const chosen = recognized ? { recognized } : {};
 
     // Which page is which: by what is on them, since a revised set of sheets
     // seldom keeps every sheet at its old page number.
-    const [oldSurvey, newSurvey] = await Promise.all([surveyPages(oldDoc), surveyPages(newDoc)]);
+    const [oldSurvey, newSurvey] = await Promise.all([surveyPages(oldDoc, looked?.old), surveyPages(newDoc, looked?.new)]);
     const pairs = pairPagesByContent(oldSurvey.signatures, newSurvey.signatures, params.pairing);
     hooks.onStart?.(pairs);
 
@@ -644,6 +717,7 @@ export async function runPipeline(
       ...head,
       createdAt: deps.now().toISOString(),
       mode: 'fixed',
+      ...chosen,
       compared: { text: true, strokes: true, pixels: true },
       files: {
         old: fileReport(oldInfo, oldDoc, objects.old === 0),

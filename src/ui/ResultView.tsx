@@ -72,10 +72,14 @@ interface Props {
   newer: ReadySlot<LoadedPdf>;
   /** The two were chosen together and put in this order by the tool, by what (see orderingSlotsReducer). */
   ordered?: OrderedBy;
-  /** How the two are to be compared. */
-  mode: CompareMode;
-  /** Compare the same two files the other way: with what is left of this way, to come back to. */
-  onMode: (mode: CompareMode, left: LeftView) => void;
+  /** How the two are to be compared; 'auto': as they look, which the tool finds out (see core/kind.ts). */
+  mode: CompareMode | 'auto';
+  /**
+   * Compare the same two files the other way: with what is left of this way
+   * (`from`), to come back to; null where it was not known yet which way
+   * this is.
+   */
+  onMode: (mode: CompareMode, left: LeftView, from: CompareMode | null) => void;
   /** What was left of this way of comparing the two files, to go on from. */
   back?: LeftView;
   /** What was left of the other way, where they were compared that way too: its marks are kept. */
@@ -145,14 +149,27 @@ function FileName({ name, parts: [head, tail] }: { name: string; parts: [string,
 export function ResultView({ older, newer, ordered, mode: asked, onMode, back, other, onSwap, onNew, resume, onResumed }: Props) {
   const t = useMessages();
   const { comparison, review, reviewAll, exported, restore } = useComparison(older.doc.file, newer.doc.file, asked, back?.comparison);
+  // What the tool took the files for, where it was left to find out.
+  const recognized = comparison.report?.recognized ?? comparison.recognized;
+  /** The tool cannot tell how to compare the files: its user is asked, and nothing is compared until then. */
+  const asking = comparison.asking && comparison.report === null;
+  /** It is known how the files are compared: said, or found out by now. */
+  const known = asked !== 'auto' || comparison.report !== null || (recognized !== null && recognized.sure && !asking);
   // How the files are really compared: a file without text is compared page
   // by page whatever was asked for, which shows as soon as pages are paired.
-  const compareMode: CompareMode = comparison.report?.mode ?? (comparison.pairs ? 'fixed' : asked);
+  // Until the tool has found out, the page is laid out as for page by page.
+  const compareMode: CompareMode =
+    comparison.report?.mode ?? recognized?.mode ?? (asked === 'auto' || comparison.pairs ? 'fixed' : asked);
   const flow = compareMode === 'flow';
   const [exportOpen, setExportOpen] = useState(false);
   // Flowing text is read side by side: no page of one file is a page of the other.
   const [view, setMode] = useState<ViewMode>(back?.view ?? (asked === 'flow' ? 'side' : 'single'));
   const mode: ViewMode = flow && view === 'overlay' ? 'side' : view;
+  // …and so are files the tool takes for flowing text, once it says so.
+  const foundFlow = asked === 'auto' && !back && comparison.recognized?.mode === 'flow';
+  useEffect(() => {
+    if (foundFlow) setMode('side');
+  }, [foundFlow]);
   const [flowPages, setFlowPages] = useState({ old: 0, new: 0 });
   const [flowFocusRequest, setFlowFocusRequest] = useState<FlowFocusRequest | null>(null);
   const [pageIndex, setPageIndex] = useState(back?.page ?? 0);
@@ -726,8 +743,9 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, back, o
   };
   // Comparing the other way drops nothing: this way is kept as it is, to come back to.
   const switchMode = (next: CompareMode) => {
-    if (next === asked) return;
-    onMode(next, { comparison, selectedId, page: pageIndex, filter, showMoved, view, verdicts, picked });
+    if (asked === 'auto' ? known && next === compareMode : next === asked) return;
+    const from = asked === 'auto' ? (known ? compareMode : null) : asked;
+    onMode(next, { comparison, selectedId, page: pageIndex, filter, showMoved, view, verdicts, picked }, from);
   };
   // Going back to the empty page drops every mark, like swapping.
   const startNew = () => {
@@ -885,7 +903,7 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, back, o
               <button
                 key={value}
                 type="button"
-                aria-pressed={compareMode === value}
+                aria-pressed={known && compareMode === value}
                 title={`${t.mode.described(t.mode.options[value].title, t.mode.options[value].hint)}\n${t.mode.options[value].compares}`}
                 onClick={() => switchMode(value)}
               >
@@ -997,7 +1015,7 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, back, o
         </div>
       </header>
       <div className="result-body">
-        {running && (
+        {running && !asking && (
           <div className="progress">
             <div className="progress-track">
               <div
@@ -1050,6 +1068,9 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, back, o
           mode={compareMode}
           // Asked for as flowing text, compared page by page: a file has no text.
           noText={noText}
+          // What the tool took the files for, where they are compared so.
+          recognized={recognized && recognized.sure && recognized.mode === compareMode ? recognized : null}
+          asking={asking}
           suggestion={suggestion}
           onSuggestion={switchMode}
           swapped={swapped}
@@ -1132,8 +1153,9 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, back, o
           }}
         />
       )}
-      {/* Always there, but where nothing changed and there is nothing to pick. */}
-      {!several && !selected && !summary && (running || comparison.items.length > 0) && (
+      {/* Always there, but where nothing changed and there is nothing to pick,
+          and while the tool asks how to compare: there is no list to pick from yet. */}
+      {!several && !selected && !summary && !asking && (running || comparison.items.length > 0) && (
         <EmptyBar folded={folded} onFold={() => setFolded((v) => !v)} />
       )}
       {!several && selected && (selectedPage || flow) && (

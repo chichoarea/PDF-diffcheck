@@ -7,6 +7,8 @@
   --line: #d6d6d2;
   --text: #1f1f1e;
   --muted: #6e6e69;
+  --disabled: #969690;
+  --unpressed: #4d4d49;
   --paper: #ffffff;
   /* Change markers: the only colours in the interface. Each also has its own
      line style, so none is told apart by colour alone. */
@@ -86,8 +88,9 @@ button:focus-visible,
   outline-offset: 1px;
 }
 
+/* Not to be pressed now, but still to be read: the lines' grey was too faint for that. */
 button:disabled {
-  color: var(--line);
+  color: var(--disabled);
   cursor: default;
 }
 
@@ -111,6 +114,15 @@ button:disabled {
 .drop-page[data-dragging='true'] {
   background: var(--desk);
   outline-color: var(--muted);
+}
+
+/* The drawing the tool goes by, over what the page says. Not to be dragged off as a file. */
+.drop-logo {
+  width: 96px;
+  height: 96px;
+  margin-bottom: -4px;
+  user-select: none;
+  -webkit-user-drag: none;
 }
 
 /* The language, in the corner. */
@@ -159,65 +171,16 @@ button:disabled {
   letter-spacing: 0.02em;
 }
 
-/* What to compare comes first: two options, neither picked for the reader.
-   Until one is, the page takes no files and says so where the prompt will be. */
-.modes {
-  display: flex;
-  gap: 12px;
-  margin-bottom: 24px;
-}
-
-.mode-option {
-  width: 340px;
-  padding: 16px 18px 18px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  text-align: left;
-  background: var(--surface);
-  border-color: var(--line);
-  border-radius: 6px;
-}
-
-.mode-option:hover:not(:disabled) {
-  background: var(--surface);
-  border-color: var(--muted);
-}
-
-.mode-option[aria-checked='true'] {
-  border-color: var(--text);
-  box-shadow: inset 0 0 0 1px var(--text);
-}
-
-.mode-title {
-  font-size: 18px;
-}
-
-.mode-hint {
+/* Nobody is asked what kind of file this is: that the tool tells, what a
+   document is not compared for, and that it can be changed. Read once. */
+.drop-kinds {
+  /* Wide enough for the longer of the two lines in Japanese: broken, its last three letters stood alone. */
+  max-width: 700px;
+  margin: 0;
   font-size: 13px;
+  line-height: 1.7;
+  text-align: center;
   color: var(--muted);
-}
-
-/* What comes of the choice: what is compared, and what is not. */
-.mode-compares {
-  margin-top: 4px;
-  font-size: 13px;
-}
-
-.drop-page[data-open='false'] .drop-prompt {
-  color: var(--muted);
-}
-
-/* Files held over a page that cannot take them yet: nothing on it looks as
-   if it would. The sentence that says what to do first stands out. */
-.drop-page[data-open='false'][data-dragging='true'] {
-  background: none;
-  outline-color: transparent;
-}
-
-.drop-page[data-open='false'][data-dragging='true'] .drop-prompt {
-  color: var(--text);
 }
 
 /* For those who do not drag: the system's own window for choosing files. */
@@ -274,11 +237,12 @@ button:disabled {
   color: var(--muted);
 }
 
-/* That a record from last time goes in with the PDFs: read before the line
-   about privacy, so a little darker. */
+/* That a record from last time goes in with the PDFs. As faint as the lines
+   around it: darker, it was the first thing read by those who have no record. */
 .drop-resume {
   margin: 0;
   font-size: 12px;
+  color: var(--muted);
 }
 
 .slots {
@@ -501,7 +465,9 @@ button:disabled {
   padding: 0 12px;
   border: 0;
   border-radius: 0;
-  color: var(--muted);
+  /* The one not pressed: darker than the notes of the page, so that it is not
+     taken for one that is off (which is fainter still, see below). */
+  color: var(--unpressed);
   white-space: nowrap;
 }
 
@@ -512,7 +478,7 @@ button:disabled {
 }
 
 .view-switch button:disabled {
-  color: var(--line);
+  color: var(--disabled);
 }
 
 .view-switch button + button,
@@ -707,9 +673,36 @@ button.count[aria-pressed='true'] {
   border-color: var(--muted);
 }
 
+/* The triangle of a fold, drawn: the small triangles of a font come out as dots at this size. */
+.fold-mark {
+  display: inline-block;
+  width: 0;
+  height: 0;
+  vertical-align: middle;
+  border: solid transparent;
+}
+
+.fold-mark:not([data-open='true'], [data-open='up']) {
+  border-width: 4px 0 4px 6px;
+  border-left-color: currentColor;
+}
+
+.fold-mark[data-open='true'] {
+  border-width: 6px 4px 0;
+  border-top-color: currentColor;
+}
+
+.fold-mark[data-open='up'] {
+  border-width: 0 4px 6px;
+  border-bottom-color: currentColor;
+}
+
 .count-fold {
-  margin-left: 4px;
-  font-size: 11px;
+  margin-left: 5px;
+}
+
+.detail-fold .fold-mark {
+  margin-right: 6px;
 }
 
 button.count:disabled {
@@ -901,6 +894,110 @@ button.count:disabled {
   font-size: 12px;
   background: var(--desk);
   border-bottom: 1px solid var(--line);
+}
+
+/* How the tool chose to compare, and the way to the other: there each time.
+   Quiet for page by page, which leaves nothing out; not to be read past for
+   flowing text, which leaves out lines, pictures and formatting. */
+.list-kind {
+  flex: none;
+  margin: 0;
+  padding: 8px 16px 10px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+
+.list-kind[data-kind='flow'] {
+  color: var(--text);
+  background: var(--desk);
+  border-left: 3px solid var(--text);
+}
+
+.list-kind[data-kind='fixed'] {
+  padding: 6px 16px;
+}
+
+/* The way to the other, in the line: read as a link, not as something to be done. */
+.list-kind .list-kind-switch {
+  display: inline;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  color: inherit;
+  text-decoration: underline;
+  background: none;
+  border: 0;
+}
+
+.list-kind .list-kind-switch:hover {
+  color: var(--text);
+}
+
+.list-kind button {
+  display: block;
+  margin-top: 6px;
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+  background: var(--surface);
+  border-color: var(--muted);
+}
+
+/* The tool could not tell how to compare the two files: asked here, where
+   the list will be, with the pages of the files in sight beside it. */
+.list[data-asking] {
+  overflow-y: auto;
+}
+
+.ask {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 20px 16px;
+}
+
+.ask-question {
+  margin: 0 0 2px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.ask-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  height: auto;
+  padding: 10px 12px;
+  text-align: left;
+  white-space: normal;
+  background: var(--paper);
+  border: 1px solid var(--muted);
+  border-radius: 6px;
+}
+
+.ask-option:hover {
+  border-color: var(--text);
+  background: var(--surface);
+}
+
+.ask-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ask-compares {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ask-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
 }
 
 /* The files may be the wrong way round: it comes first, and stands out. */
@@ -1975,6 +2072,12 @@ button.review-whole[aria-expanded='true'] {
   text-overflow: ellipsis;
 }
 
+/* Several lines or pages counted as one kind: that each is a change of its
+   own, before they are all given one verdict. */
+.change-text > .change-apart {
+  color: var(--muted);
+}
+
 /* Few changes are said in full, over as many lines as they take. */
 .changes-list[data-few] .change {
   height: auto;
@@ -2094,7 +2197,7 @@ button.review-whole[aria-expanded='true'] {
 }
 
 .review-status button:disabled {
-  color: var(--line);
+  color: var(--disabled);
 }
 
 /* The key that does the same. */

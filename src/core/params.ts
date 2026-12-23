@@ -402,6 +402,48 @@ export interface FlowParams {
 }
 
 /**
+ * Telling which way two files are to be compared from how their pages look
+ * (see kind.ts). Set on public documents of each kind: drawings, slides,
+ * forms, invoices, reports upright and lying, contracts, specifications,
+ * sheets of notes, scans.
+ */
+export interface KindParams {
+  /** At most this many pages of a file are looked at: its first, its last and those evenly between. */
+  pages: number;
+  /** Texts are one line where their feet are no further apart than this (in units of the text's size)… */
+  lineFoot: number;
+  /** …and one begins no further than this after the other ends (same units). */
+  lineGap: number;
+  /** A line is long from this many letters on: an ideograph, a kana or a syllable of Hangul is one letter, any other character half. */
+  longLine: number;
+  /** A page is prose if it has this many letters at least… */
+  proseLetters: number;
+  /** …this share of them in long lines… */
+  proseLong: number;
+  /** …and no more lines drawn than this: the rules of a table, not a drawing or a ruled form… */
+  proseStrokes: number;
+  /**
+   * …and pictures over no more than this share of it. A manual of screenshots and a slide of sentences
+   * over a map read as prose, and what changes in them is as often the picture; a scan under its
+   * recognized text is nothing but one.
+   */
+  prosePicture: number;
+  /** A page with fewer letters than a page of prose and no more lines drawn than this tells nothing (a cover, the signatures)… */
+  thinStrokes: number;
+  /** …unless pictures cover this share of it. */
+  picture: number;
+  /**
+   * The files are flowing text if this share of the pages looked at are prose, in each of them: four in five.
+   * With three in five, a notice followed by its slides and a newsletter set in boxes were taken for documents.
+   */
+  flowShare: number;
+  /** …and at least so many of them: a flyer or a form with its small print is a page or two of prose as well. */
+  flowPages: number;
+  /** They are surely laid out if no more than this share of the pages are prose, in each of them. In between it is not known, and they are compared page by page. */
+  fixedShare: number;
+}
+
+/**
  * What the notes beside the list say, and when: that the other way of
  * comparing may suit the files better, that pages were not compared, that the
  * files may have been dropped the wrong way round. Nothing is compared
@@ -640,6 +682,7 @@ export interface PipelineParams {
   flow: FlowParams;
   tables: TableParams;
   notes: NoteParams;
+  kind: KindParams;
   suggest: SuggestParams;
   repeat: RepeatParams;
   room: RoomParams;
@@ -822,6 +865,21 @@ export const DEFAULT_PARAMS: PipelineParams = {
     minNumbered: 2,
     common: 0.3,
     column: 7,
+  },
+  kind: {
+    pages: 20,
+    lineFoot: 0.4,
+    lineGap: 2.5,
+    longLine: 22,
+    proseLetters: 100,
+    proseLong: 0.2,
+    proseStrokes: 150,
+    prosePicture: 0.15,
+    thinStrokes: 20,
+    picture: 0.5,
+    flowShare: 0.8,
+    flowPages: 3,
+    fixedShare: 0.3,
   },
   suggest: {
     drawingStrokes: 100,

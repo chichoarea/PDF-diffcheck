@@ -61,6 +61,12 @@ self.onmessage = async ({ data }: MessageEvent<PipelineRequest>) => {
       },
       {
         onOpen: (dates) => send({ type: 'opened', dates }),
+        onKind: (recognized) => send({ type: 'kind', recognized }),
+        // The page asks its user, and starts over with the answer: this run ends here, waiting.
+        onUnsure: () => {
+          send({ type: 'ask' });
+          return new Promise<never>(() => undefined);
+        },
         onRead: (done, total) => send({ type: 'reading', done, total }),
         onStart: (pairs) => send({ type: 'started', pairs: [...pairs] }),
         onPage: (page, items, repeated, absorbed) => send({ type: 'page', page, items, repeated, absorbed }),

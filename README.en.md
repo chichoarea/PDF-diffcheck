@@ -1,4 +1,4 @@
-<p align="center"><img src=".github/icon.png" width="144" alt=""></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/icon-dark.png"><img src=".github/icon.png" width="144" alt=""></picture></p>
 
 <h1 align="center">PDF-diffcheck</h1>
 
@@ -7,7 +7,7 @@
 <p align="center"><a href="https://chichoarea.github.io/PDF-diffcheck/"><img src=".github/open-en.svg" height="40" alt="Open in your browser"></a></p>
 
 <p align="center">
-<a href="README.md">日本語</a>　<a href="README.zh.md">中文</a>　<a href="LICENSE"><img align="absmiddle" src="https://img.shields.io/badge/license-Apache--2.0-1a63d1" alt="Apache License 2.0"></a>
+<a href="README.md">日本語</a>　<b>English</b>　<a href="README.zh.md">中文</a>　<a href="LICENSE"><img align="absmiddle" src="https://img.shields.io/badge/license-Apache--2.0-1a63d1" alt="Apache License 2.0"></a>
 </p>
 
 ![Two revisions of a floor plan compared: a door is checked against the old version, and items are marked off](.github/readme-en.gif)
@@ -42,8 +42,8 @@ Page breaks don't matter here. If someone adds a sentence and everything after i
 
 ## How to use it
 
-1. Open [the page](https://chichoarea.github.io/PDF-diffcheck/) and pick "Drawings, slides, forms" or "Reports, contracts, manuals".
-2. Drop in both PDFs. If old and new are the wrong way round, press ⇄.
+1. Open [the page](https://chichoarea.github.io/PDF-diffcheck/) and drop in both PDFs. If old and new are the wrong way round, press ⇄.
+2. The tool works out whether they are drawings or documents and starts comparing. If it can't tell, it asks you. You can switch afterwards with "Drawings" and "Documents" at the top.
 3. Go through the list on the right. Hold the space bar to see the old version.
 4. Mark items OK or Needs action, and export the list as a CSV for Excel.
 
@@ -56,8 +56,9 @@ It can miss things. Try it first on two files where you already know what change
 - Desktop or laptop only, with the window at least 1280 pixels wide.
 - Only tested in Chrome so far.
 - Two files at a time. If every sheet is its own PDF, merge them first.
-- No OCR. Scans are compared as images, whichever kind you pick.
+- No OCR. Scans are compared as images.
 - In contracts and reports only the text is compared. If a chart was replaced, you won't see it.
+- The tool can get drawings and documents wrong. When it has compared your files as documents, it says so above the list. Switch to "Drawings" if lines and pictures matter.
 - Changes in tables without borders tend to show up as lots of small items.
 - It can't export a marked-up PDF.
 

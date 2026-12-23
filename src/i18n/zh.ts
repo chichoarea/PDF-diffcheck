@@ -38,12 +38,18 @@ export const zh: Messages = {
     tooMany: (free) => (free === 1 ? '只能再选一个' : '请只选要比较的两个 PDF'),
     pick: '选择文件',
     resumeHint: '如有上次导出的确认记录（JSON），和 PDF 一起拖入即可继续确认',
+    kinds: '图纸还是文档由工具自动判断，判断不了时会让你选',
+    kindsNote: '文档只比较文字（不比较图形、图像和格式）。按图纸还是按文档比，在结果页可以随时切换',
     privacy: '文件仅在浏览器本地处理，不会上传',
     repository: 'GitHub 仓库',
   },
+  ask: {
+    question: '没能自动判断是图纸还是文档。按哪一种比？',
+    as: { fixed: '按图纸、幻灯片、表单比', flow: '按文档、报告、合同比' },
+    later: '比完以后也可以在上方的「图纸｜文档」切换',
+  },
   mode: {
     label: '比较方式',
-    choose: '请先在上方选择文件类型',
     options: {
       fixed: {
         title: '图纸、幻灯片、表单',
@@ -154,14 +160,24 @@ export const zh: Messages = {
       drawing: '这些页面像是线条很多的图纸。按「图纸」比，线条的改动也会列出来',
       textless: '很多页读不出文字。按「图纸」比，会比较页面的样子',
     },
+    recognizedThen: '。',
+    recognized: {
+      flow: {
+        found: '判断为文档，只比较了文字，没有比较图形、图像和格式',
+        switch: '改按图纸、幻灯片、表单比',
+      },
+      fixed: {
+        found: '已按图纸、幻灯片、表单比较',
+        switch: '改按文档比',
+      },
+    },
     suggestAction: {
       flow: '改按「文档」比',
       fixed: '改按「图纸」比',
     },
     swapped: (old, now) => `按 PDF 里记录的日期，旧的这份反而更新（旧 ${day(old)}，新 ${day(now)}）。旧和新可能放反了`,
     swapAction: '交换后重新比较',
-    ordered: (by, older, newer) =>
-      `按${by === 'names' ? '文件名' : ' PDF 里记录的日期'}，把「${older}」作为旧版、「${newer}」作为新版。反了的话，可以用上面的 ⇄ 交换`,
+    ordered: (by) => `按${by === 'names' ? '文件名' : ' PDF 里记录的日期'}判断了新旧。反了的话，可以用上面的 ⇄ 交换`,
     none: '没有变更',
     noneCompared: '能比较的文字里没有变更',
     allPages: '显示全部页码',
@@ -314,10 +330,13 @@ export const zh: Messages = {
     repeated: (count, pages) => `${count} 页上有相同的变更：${sides(pages)}`,
   },
   several: {
-    open: (count, kinds, shown) =>
-      `${shown ? '清单里' : ''}未确认的 ${count} 项` + (kinds === 1 ? '都是同一种改动' : `里有 ${kinds} 种改动`),
+    open: (count, kinds, shown, apart) =>
+      `${shown ? '清单里' : ''}未确认的 ${count} 项` +
+      (kinds > 1 ? `里有 ${kinds} 种改动` : apart ? '是同一类，但每一项改的都不一样' : '都是同一种改动'),
     openHint: '点一种，可以把同样的改动一起确认',
-    picked: (count, kinds) => (kinds === 1 ? `选中的 ${count} 项都是同一种改动` : `选中的 ${count} 项里有 ${kinds} 种改动`),
+    picked: (count, kinds, apart) =>
+      kinds > 1 ? `选中的 ${count} 项里有 ${kinds} 种改动` : apart ? `选中的 ${count} 项是同一类，但每一项改的都不一样` : `选中的 ${count} 项都是同一种改动`,
+    apart: '（每一项改的都不一样）',
     count: (count) => `${count} 项`,
     more: (kinds) => `显示另外 ${kinds} 种`,
     pickHint: (count) => `一起选中这 ${count} 项`,
@@ -367,8 +386,8 @@ export const zh: Messages = {
         ? `${name} 里没有确认状态和备注`
         : `已从 ${name} 恢复 ${applied} 项的确认状态和备注`) +
       (missing > 0 ? `。另有 ${missing} 项找不到同样的改动，没有恢复` : ''),
-    switched: (picked, way) => `你选的是「${picked}」，按记录改用「${way}」比较`,
-    switchedTo: (way) => `已按记录把比较方式改为「${way}」`,
+    switched: (way) => `按记录用「${way}」比较`,
+    switchedTo: (way) => `将按记录用「${way}」比较`,
     otherFiles: (name) => `${name} 是其他文件的比较记录，没有恢复确认状态和备注`,
     reversed: (name) => `${name} 是把旧版和新版交换后比较的记录。交换后，确认状态和备注会恢复`,
     otherMode: (name, way) => `${name} 是按「${way}」比较的记录。改按「${way}」比较后，确认状态和备注会恢复`,

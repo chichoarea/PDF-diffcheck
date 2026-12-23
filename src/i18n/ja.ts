@@ -74,16 +74,25 @@ export const ja = {
     pick: 'ファイルを選ぶ',
     /** Under the button to choose files: a record from last time goes in with the PDFs. */
     resumeHint: '前回の確認の記録（JSON）があれば、PDF と一緒に入れると続きから確認できます',
+    /** Nobody is asked what kind of file this is: who decides… */
+    kinds: '図面か文書かは自動で判断します。判断できないときは、どちらで比べるかを選べます',
+    /** …what a document is not compared for, and that it can be changed. */
+    kindsNote: '文書は文章だけを比べます（図・画像と書式は比べません）。図面と文書は、結果の画面で切り替えられます',
     privacy: 'ファイルはこのブラウザの外に送信されません',
     /** The icon in the corner that leads to the source. */
     repository: 'GitHub リポジトリ',
   },
+  /** The tool could not tell how to compare the two files, and asks before it compares them. */
+  ask: {
+    question: '図面か文書か、自動では判断できませんでした。どちらとして比べますか',
+    as: { fixed: '図面・スライド・帳票として比べる', flow: '文書・報告書・契約書として比べる' },
+    /** Under the two: the choice is not final. */
+    later: '比べたあとでも、上の「図面｜文書」で切り替えられます',
+  },
   mode: {
     /** What the two options are, for a screen reader. */
     label: '比べ方',
-    /** Stands where the drop prompt will be, until one of the two is picked. */
-    choose: 'まず、比べるものを上から選んでください',
-    /** `title` and `hint` are the option on the empty page, `short` the switch in the top bar. */
+    /** `short` is the switch in the top bar; `title`, `hint` and `compares` say what it is, on hover. */
     options: {
       fixed: {
         title: '図面・スライド・帳票',
@@ -241,6 +250,25 @@ export const ja = {
       drawing: '線の多い図面のようです。「図面」で比べると、線の変更も検出します',
       textless: '多くのページで文字を読み取れません。「図面」で比べると、ページの見た目を比べます',
     } satisfies Record<SuggestReason, string>,
+    /**
+     * The tool chose how to compare (see core/kind.ts): what it took the files
+     * for, what that way does not compare, and the way to the other (`switch`).
+     * Where it could not tell, it asked (see `ask`).
+     */
+    /** Between `found` and what follows in the same line: the end of a sentence. */
+    recognizedThen: '。',
+    recognized: {
+      flow: {
+        found: '文書と判断して、文章だけを比べました。図・画像と書式の違いは検出しません',
+        /** The button under it: the way to the other. */
+        switch: '図面・スライド・帳票に切り替える',
+      },
+      fixed: {
+        found: '図面・スライド・帳票として比べました',
+        /** The way to the other, in the same line. */
+        switch: '文書に切り替える',
+      },
+    },
     suggestAction: {
       flow: '「文書」で比べ直す',
       fixed: '「図面」で比べ直す',
@@ -251,10 +279,11 @@ export const ja = {
     swapAction: '入れ替えて比べ直す',
     /**
      * Two files chosen together were put the other way round from the order
-     * they came in, by the dates they give or by their names: which is which now.
+     * they came in, by the dates they give or by their names. Which is which
+     * stands at the top, beside 旧 and 新: the names are not said again here.
      */
-    ordered: (by: 'dates' | 'names', older: string, newer: string): string =>
-      `${by === 'names' ? 'ファイル名' : 'PDFに記録された日付'}から、旧を「${older}」、新を「${newer}」にしました。逆なら上の ⇄ で入れ替えられます`,
+    ordered: (by: 'dates' | 'names'): string =>
+      `${by === 'names' ? 'ファイル名' : 'PDFに記録された日付'}から旧版と新版を判断しました。逆なら上の ⇄ で入れ替えられます`,
     none: '変更なし',
     /** Flowing text with pages that could not be compared: nothing changed in the rest. */
     noneCompared: '比べられた文章には変更がありません',
@@ -525,15 +554,24 @@ export const ja = {
    * those picked; and the ways to pick them.
    */
   several: {
-    /** Over the changes among the items still open; `shown`: of those a narrowed list has. */
-    open: (count: number, kinds: number, shown: boolean): string =>
+    /**
+     * Over the changes among the items still open; `shown`: of those a narrowed list has.
+     * `apart`: they are one kind only by count (lines, pages), each a change of its own.
+     */
+    open: (count: number, kinds: number, shown: boolean, apart: boolean): string =>
       `${shown ? '表示中の' : ''}未確認 ${count} 件` +
-      (kinds === 1 ? 'は、すべて同じ種類の変更です' : `の内訳：${kinds} 種類の変更`),
+      (kinds > 1 ? `の内訳：${kinds} 種類の変更` : apart ? 'は同じ種類ですが、内容は 1 件ずつ違います' : 'は、すべて同じ種類の変更です'),
     /** Beside it: what they are listed for. */
     openHint: '選ぶと、同じ変更をまとめて確認できます',
     /** Over the changes among the items picked. Not 「変更は 1 種類」: that was read as one that differs. */
-    picked: (count: number, kinds: number): string =>
-      kinds === 1 ? `選んだ ${count} 件は、すべて同じ種類の変更です` : `選んだ ${count} 件の内訳：${kinds} 種類の変更`,
+    picked: (count: number, kinds: number, apart: boolean): string =>
+      kinds > 1
+        ? `選んだ ${count} 件の内訳：${kinds} 種類の変更`
+        : apart
+          ? `選んだ ${count} 件は同じ種類ですが、内容は 1 件ずつ違います`
+          : `選んだ ${count} 件は、すべて同じ種類の変更です`,
+    /** After a change that is several lines, pages or unexplained places: they are counted together, not the same. */
+    apart: '（内容は 1 件ずつ違います）',
     /** At the end of each change: how many items say it. */
     count: (count: number) => `${count} 件`,
     /** After the last one, where there are too many to list at once: a button that lists them all. */
@@ -621,14 +659,10 @@ export const ja = {
         ? `${name} には、確認状態もメモもありませんでした`
         : `${name} から ${applied} 件の確認状態とメモを戻しました`) +
       (missing > 0 ? `。${missing} 件は、同じ変更が見つからないため戻していません` : ''),
-    /**
-     * …and the files were compared as in the record, not as was picked (short
-     * names of the options). What was picked is named: without it, the line
-     * was read past, and the way in use found later at the top.
-     */
-    switched: (picked: string, way: string) => `「${picked}」を選んでいましたが、記録に合わせて「${way}」で比べています`,
-    /** On the empty page, once it is read: the way picked was changed to the record's. */
-    switchedTo: (way: string) => `比べ方は記録に合わせて「${way}」にしました`,
+    /** …and the files were compared as in the record, not as they look (short name of the option). */
+    switched: (way: string) => `記録に合わせて「${way}」で比べています`,
+    /** On the empty page, once it is read: the files will be compared as in the record. */
+    switchedTo: (way: string) => `記録に合わせて「${way}」で比べます`,
     otherFiles: (name: string) => `${name} は別のファイルを比べた記録です。確認状態とメモは戻していません`,
     reversed: (name: string) => `${name} は旧と新を逆にして比べた記録です。入れ替えると、確認状態とメモが戻ります`,
     otherMode: (name: string, way: string) =>

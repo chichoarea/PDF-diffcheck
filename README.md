@@ -1,4 +1,4 @@
-<p align="center"><img src=".github/icon.png" width="144" alt=""></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/icon-dark.png"><img src=".github/icon.png" width="144" alt=""></picture></p>
 
 <h1 align="center">PDF-diffcheck</h1>
 
@@ -7,7 +7,7 @@
 <p align="center"><a href="https://chichoarea.github.io/PDF-diffcheck/"><img src=".github/open-ja.svg" height="40" alt="ブラウザで開く"></a></p>
 
 <p align="center">
-<a href="README.en.md">English</a>　<a href="README.zh.md">中文</a>　<a href="LICENSE"><img align="absmiddle" src="https://img.shields.io/badge/license-Apache--2.0-1a63d1" alt="Apache License 2.0"></a>
+<b>日本語</b>　<a href="README.en.md">English</a>　<a href="README.zh.md">中文</a>　<a href="LICENSE"><img align="absmiddle" src="https://img.shields.io/badge/license-Apache--2.0-1a63d1" alt="Apache License 2.0"></a>
 </p>
 
 ![平面図の比較結果。変更された扉を旧版と見比べ、確認した項目に印を付けている](.github/readme-ja.gif)
@@ -42,8 +42,8 @@
 
 ## 使い方
 
-1. [PDF-diffcheck](https://chichoarea.github.io/PDF-diffcheck/) を開き、「図面・スライド・帳票」または「文書・報告書・契約書」を選択します。
-2. 旧版と新版の PDF をまとめてドラッグ＆ドロップします。新旧が逆になった場合は、⇄ をクリックして入れ替えます。
+1. [PDF-diffcheck](https://chichoarea.github.io/PDF-diffcheck/) を開き、旧版と新版の PDF をまとめてドラッグ＆ドロップします。新旧が逆になった場合は、⇄ をクリックして入れ替えます。
+2. 図面か文書かは自動で判断され、そのまま比較が始まります。判断できない場合は、どちらとして比較するかを選択します。比較後も、画面上部の「図面」「文書」で切り替えられます。
 3. 右側の一覧から項目を選び、変更内容を確認します。Space キーを押している間は旧版が表示されます。
 4. 確認した項目に「問題なし」「要対応」「誤検出」のいずれかの印を付けます。一覧は CSV で出力して、Excel で開くことができます。
 
@@ -57,7 +57,8 @@
 - 動作確認は Chrome でのみ行っています。
 - 一度に比較できるのは 2 ファイルです。図面が 1 枚ずつ別の PDF になっている場合は、あらかじめ新旧それぞれ 1 つの PDF に結合してください。
 - 契約書や仕様書の比較は文字のみが対象です。図や写真、書式の変更は検出しません。
-- OCR には対応していません。スキャンした PDF は文字を読み取れないため、どちらの種類を選んでも画像として比較します。
+- 図面か文書かの自動判断は、誤ることがあります。文書として比較した場合は、一覧の上にその旨を表示します。図や線の変更も確認したいときは「図面」に切り替えてください。
+- OCR には対応していません。スキャンした PDF は文字を読み取れないため、画像として比較します。
 - 罫線のない表では、1 つの変更が複数の項目に分かれることがあります。
 - 変更箇所を書き込んだ PDF の出力には対応していません。
 

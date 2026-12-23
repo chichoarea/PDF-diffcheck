@@ -5,7 +5,7 @@ import type { SavedRecord } from '../core/resume';
  * A record of an earlier review put in: the data (JSON) exported then (see
  * readRecord). It is kept until the comparison of the same two files is
  * done, and put back then. Or why a file put in as one was not taken.
- * `switched`: the files are compared as the record says, not as was picked.
+ * `switched`: the files are compared as the record says, not as they look.
  */
 export type Resume =
   | { kind: 'record'; name: string; record: SavedRecord; switched: boolean }

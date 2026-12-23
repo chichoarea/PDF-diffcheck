@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { tallyChanges, type ChangeTally } from '../core/alike';
+import { eachItsOwn, tallyChanges, type ChangeTally } from '../core/alike';
 import type { ChangeItem, ReviewStatus } from '../core/report';
 import { noteOf, notesWith, type SharedNote } from '../state/picked';
 import { BarTools, NoteAsk, Verdicts } from './BarParts';
@@ -88,6 +88,8 @@ function Changes(props: {
                 <span className="change-text">
                   <span>{body}</span>
                   {tail !== '' && <span>{tail}</span>}
+                  {/* With one change only, the title over it says so already. */}
+                  {changes.length > 1 && eachItsOwn(listed[n]!) && <span className="change-apart">{t.several.apart}</span>}
                 </span>
               </button>
               {onDrop && changes.length > 1 && (
@@ -122,7 +124,7 @@ function ChangesLine({ title, changes }: { title: string; changes: readonly Chan
   const t = useMessages();
   const line = changes
     .slice(0, 12)
-    .map(({ items }) => `${t.several.count(items.length)} ${changeText(items, t)}`)
+    .map((change) => `${t.several.count(change.items.length)} ${changeText(change.items, t)}${eachItsOwn(change) ? t.several.apart : ''}`)
     .join(t.item.separator);
   return (
     <p className="changes-line" title={line}>
@@ -150,7 +152,7 @@ export function SummaryBar(props: {
 }) {
   const { count, changes, often, filtered, folded, onFold, onPick } = props;
   const t = useMessages();
-  const title = t.several.open(count, changes.length, filtered);
+  const title = t.several.open(count, changes.length, filtered, changes.length === 1 && eachItsOwn(changes[0]!));
   return (
     <section className="detail is-summary" data-folded={folded} aria-label={title}>
       {folded ? (
@@ -195,7 +197,7 @@ export function PickedBar(props: {
   const t = useMessages();
   const count = items.length;
   const changes = useMemo(() => tallyChanges(items), [items]);
-  const title = t.several.picked(count, changes.length);
+  const title = t.several.picked(count, changes.length, changes.length === 1 && eachItsOwn(changes[0]!));
   const given = items.every((item) => item.review.status === items[0]!.review.status) ? items[0]!.review.status : null;
 
   // One note for all: it starts from what they have when they are picked, and

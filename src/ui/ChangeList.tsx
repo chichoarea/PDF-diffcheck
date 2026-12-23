@@ -8,6 +8,7 @@ import {
   type ChangeKind,
   type CompareMode,
   type PageReport,
+  type Recognized,
   type SidePages,
   type Suggestion,
 } from '../core/report';
@@ -49,6 +50,10 @@ interface Props {
   mode: CompareMode;
   /** Flowing text was asked for, but a file has no text to compare. */
   noText: boolean;
+  /** The tool chose how to compare: what it took the files for (see core/kind.ts). Null where it was told how. */
+  recognized: Recognized | null;
+  /** The tool could not tell how to compare the files: nothing is compared yet, and this asks which way (answered through onSuggestion). */
+  asking: boolean;
   /** The other way of comparing, where the files look made for it, and why (see suggestedMode). */
   suggestion: Suggestion | null;
   onSuggestion: (mode: CompareMode) => void;
@@ -289,7 +294,7 @@ function ResumedNote(props: {
           {note.switched && (
             <>
               <br />
-              {t.resume.switched(t.mode.options[props.mode === 'flow' ? 'fixed' : 'flow'].short, t.mode.options[props.mode].short)}
+              {t.resume.switched(t.mode.options[props.mode].short)}
             </>
           )}
         </p>
@@ -626,6 +631,23 @@ export function ChangeList(props: Props) {
   // Every line has its box while one that is listed is ticked.
   const picking = useMemo(() => picked.ids.size > 0 && listed.some((item) => picked.ids.has(item.id)), [picked.ids, listed]);
 
+  if (props.asking) {
+    return (
+      <aside className="list" data-asking>
+        <div className="ask" role="group" aria-label={t.mode.label}>
+          <p className="ask-question">{t.ask.question}</p>
+          {(['fixed', 'flow'] as const).map((value) => (
+            <button key={value} type="button" className="ask-option" onClick={() => props.onSuggestion(value)}>
+              <span className="ask-title">{t.ask.as[value]}</span>
+              <span className="ask-compares">{t.mode.options[value].compares}</span>
+            </button>
+          ))}
+          <p className="ask-note">{t.ask.later}</p>
+        </div>
+      </aside>
+    );
+  }
+
   return (
     <aside className="list" data-mode={props.mode} data-picking={picking || undefined}>
       {/* The numbers and the notes go up and away with the list; what the
@@ -664,12 +686,10 @@ export function ChangeList(props: Props) {
                   onClick={onToggleMoved}
                 >
                   <span className="count-number">{count(summary.moved)}</span>
-                  {/* A fold, and it says so: ▸ while closed, ▾ while open. */}
+                  {/* A fold, and it says so: a triangle to the right while closed, down while open. */}
                   <span className="count-name">
                     {t.list.moved}
-                    <span className="count-fold" aria-hidden>
-                      {showMoved ? '▾' : '▸'}
-                    </span>
+                    <span className="fold-mark count-fold" data-open={showMoved} aria-hidden />
                   </span>
                 </button>
               </>
@@ -690,7 +710,7 @@ export function ChangeList(props: Props) {
           {/* The tool put the two files in this order, not the system: why, and the way back. */}
           {props.ordered && (
             <p className="list-note" role="status">
-              {t.list.ordered(props.ordered.by, props.ordered.older, props.ordered.newer)}
+              {t.list.ordered(props.ordered.by)}
             </p>
           )}
           {/* A record of an earlier review that was put in: right after what was done with it. */}
@@ -703,7 +723,34 @@ export function ChangeList(props: Props) {
               {t.list.otherKept(t.mode.options[props.otherKept.mode].short, props.otherKept.count, props.otherKept.unsaved)}
             </p>
           )}
-          {flow && <p className="list-note">{t.list.textOnly}</p>}
+          {/* Nobody chose how to compare: which way it is, what that way leaves out, and the way to the other.
+              Flowing text leaves lines and pictures out, so there it is not to be read past, and the button
+              is with it; page by page leaves nothing out, and is one quiet line. Where the other way is suggested below, with its reason and its button, the rest
+              is left to that line. */}
+          {props.recognized ? (
+            flow ? (
+              <p className="list-kind" data-kind="flow" role="status">
+                {t.list.recognized.flow.found}
+                <button type="button" onClick={() => props.onSuggestion('fixed')}>
+                  {t.list.recognized.flow.switch}
+                </button>
+              </p>
+            ) : (
+              <p className="list-kind" data-kind="fixed" role="status">
+                {t.list.recognized.fixed.found}
+                {!props.suggestion && (
+                  <>
+                    {t.list.recognizedThen}
+                    <button type="button" className="list-kind-switch" onClick={() => props.onSuggestion('flow')}>
+                      {t.list.recognized.fixed.switch}
+                    </button>
+                  </>
+                )}
+              </p>
+            )
+          ) : (
+            flow && <p className="list-note">{t.list.textOnly}</p>
+          )}
           {/* Flowing text: the pages that were not compared, before what to do about it. */}
           {props.textless && some(props.textless) && (
             <p className="list-alert">

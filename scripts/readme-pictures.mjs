@@ -26,8 +26,6 @@ const out = join(dirname(fileURLToPath(import.meta.url)), '..', '.github');
 const WORDS = {
   ja: {
     files: ['1階平面図_初版', '1階平面図_変更1', '契約書_案1', '契約書_案2'],
-    drawings: '図面・スライド',
-    documents: '文書・報告書',
     single: '単体',
     side: '並列',
     overlay: '重ね',
@@ -37,8 +35,6 @@ const WORDS = {
   },
   en: {
     files: ['A-104 rev A', 'A-104 rev B', 'Contract draft 1', 'Contract draft 2'],
-    drawings: 'Drawings, slides',
-    documents: 'Reports, contracts',
     single: 'Single',
     side: 'Side by side',
     overlay: 'Overlay',
@@ -48,8 +44,6 @@ const WORDS = {
   },
   zh: {
     files: ['一层平面图_A版', '一层平面图_B版', '合同_第一稿', '合同_第二稿'],
-    drawings: '图纸、幻灯片',
-    documents: '报告、合同',
     single: '单页',
     side: '并排',
     overlay: '叠加',
@@ -82,15 +76,20 @@ const press = async (page, target) => {
   await page.waitForTimeout(700);
 };
 
+/**
+ * The result page of two files. The tool finds out itself how to compare them, and asks where it cannot
+ * tell (two pages of a contract): `kind` is what to answer then, 'fixed' or 'flow'.
+ */
 async function compare(browser, lang, kind, files, { height = HEIGHT, scale = 2 } = {}) {
   // The pointer of the animation is laid over the page with styles of its own, which its policy would refuse.
   const context = await browser.newContext({ viewport: { width: WIDTH, height }, deviceScaleFactor: scale, bypassCSP: true });
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
   await page.goto(`${address}?lang=${lang}`);
-  await page.locator('main.drop-page button').filter({ hasText: kind }).first().click();
-  await page.waitForTimeout(200);
   await page.locator('input[type=file]').first().setInputFiles(files);
+  await page.waitForFunction(() => document.querySelector('.item-number, .ask-option') !== null);
+  const asked = page.locator('.ask-option');
+  if ((await asked.count()) > 0) await asked.nth(kind === 'flow' ? 1 : 0).click();
   await page.waitForFunction(() => document.querySelector('.item-number') !== null);
   await page.waitForTimeout(900);
   return page;
@@ -117,7 +116,7 @@ const cut = (x, y, width, height) => `crop=${width * 2}:${height * 2}:${x * 2}:$
 
 async function stills(browser, lang, work, [planOld, planNew, contractOld, contractNew]) {
   const words = WORDS[lang];
-  const plan = (options) => compare(browser, lang, words.drawings, [planOld, planNew], options);
+  const plan = (options) => compare(browser, lang, 'fixed', [planOld, planNew], options);
   const shot = (name) => join(work, `${name}.png`);
 
   const door = async () => {
@@ -156,7 +155,7 @@ async function stills(browser, lang, work, [planOld, planNew, contractOld, contr
     await save(shot('list'), `readme-${lang}-list.png`, 'null');
   };
   const contract = async () => {
-    const page = await compare(browser, lang, words.documents, [contractOld, contractNew]);
+    const page = await compare(browser, lang, 'flow', [contractOld, contractNew]);
     await press(page, button(page, words.single));
     await press(page, item(page, PAYMENT));
     await page.screenshot({ path: shot('document') });
@@ -184,7 +183,7 @@ function layFilm() {
  */
 async function film(browser, lang, work, [planOld, planNew]) {
   const words = WORDS[lang];
-  const page = await compare(browser, lang, words.drawings, [planOld, planNew], { scale: FILM_SCALE });
+  const page = await compare(browser, lang, 'fixed', [planOld, planNew], { scale: FILM_SCALE });
   await page.evaluate(layFilm);
 
   const frames = [];
