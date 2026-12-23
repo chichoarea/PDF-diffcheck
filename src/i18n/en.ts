@@ -1,5 +1,5 @@
-import { pageRuns, type SidePages } from '../core/report';
-import { stems, type Messages } from './ja';
+import { pageRuns, type SidePages, type StyleChange } from '../core/report';
+import { partOf, stems, type Messages } from './ja';
 
 const day = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 /** Pages of each file for a note: “old pages 2–34, new pages 3, 8, 15 and 4 more”; `all`: every one of them. */
@@ -11,6 +11,21 @@ const sides = (pages: SidePages, all = false) =>
       const named = runs.map(([first, last]) => (first === last ? `${first + 1}` : `${first + 1}–${last + 1}`)).join(', ');
       return `${side} page${pages[side].length > 1 ? 's' : ''} ${named}${more > 0 ? ` and ${more} more` : ''}`;
     })
+    .join(', ');
+const PARTS = [
+  ['upper left', 'top', 'upper right'],
+  ['left side', 'center', 'right side'],
+  ['lower left', 'bottom', 'lower right'],
+];
+const strokes = (count: number | null) =>
+  count === null ? 'Line segments' : `${count} ${count === 1 ? 'line segment' : 'line segments'}`;
+/** What changed in the look of a text, from what to what: “font size 11 → 10.6 pt, rotated 90° clockwise”. */
+const restyledTo = ({ size, turn }: StyleChange) =>
+  [
+    size && `font size ${size[0]}\u00a0→\u00a0${size[1]}\u00a0pt`,
+    turn !== null && `rotated ${Math.abs(turn)}°${Math.abs(turn) === 180 ? '' : turn > 0 ? ' clockwise' : ' counterclockwise'}`,
+  ]
+    .filter(Boolean)
     .join(', ');
 
 export const en: Messages = {
@@ -44,7 +59,6 @@ export const en: Messages = {
     },
     // The hint begins a line of its own on the empty page; in brackets it goes on the title's line.
     described: (title, hint) => `${title} (${hint.charAt(0).toLowerCase()}${hint.slice(1)})`,
-    switchDiscards: 'Review marks and notes not saved in a review record (JSON) will be lost. Compare the other way?',
   },
   slot: {
     old: 'Old',
@@ -175,6 +189,9 @@ export const en: Messages = {
           ? `Page ${old} (old)`
           : `Page ${now} (new)`,
     failed: 'The comparison failed',
+    otherKept: (way, count, unsaved) =>
+      `The review marks and notes you gave in “${way}” (${count}) are kept: switch back with “${way}” above` +
+      (unsaved ? '. They are not saved in a review record (JSON) yet' : ''),
     textOnly: 'Only the text was compared. Changes to diagrams and images, and to formatting (strikethrough, underline, color and so on), are not detected',
     noText: 'A PDF without text cannot be compared as a document, so they were compared as drawings',
     textless: (pages, all = false) =>
@@ -190,6 +207,14 @@ export const en: Messages = {
       ]
         .filter(Boolean)
         .join('. '),
+    repenned: (pages, widths, dashes, all = false) =>
+      `On ${sides(pages, all)}, the ${[widths && 'line widths', dashes && 'dash patterns'].filter(Boolean).join(' and ')} differ throughout, ` +
+      'most likely because of the plot (print) settings. Lines that differ only in this are not listed',
+    throughText: (pages, places, all = false) =>
+      `On ${sides(pages, all)}, lines stop beside a text in one version and run on across it in the other, in ${places} ${places === 1 ? 'place' : 'places'}. ` +
+      'The lines are the same, so this is not listed',
+    throughTextToo: (places) =>
+      `, nor ${places === 1 ? 'is 1 place' : `are ${places} places`} where a line stops beside a text in one version and runs on across it in the other`,
     timedOut: 'The two texts differ too much to be compared in the time allowed',
     wholeFile: 'Headers and footers',
     repeated: 'The same change on several pages',
@@ -197,16 +222,26 @@ export const en: Messages = {
   },
   item: {
     changed: (oldValue, newValue) => `${oldValue} → ${newValue}`,
-    restyled: (value) => `“${value}” restyled`,
+    // The font, not the text: “made smaller” was read as a smaller box, or as text cut down.
+    restyled: (value, how) => `“${value}” ${how}`,
+    restyledWay: (change) =>
+      change === null
+        ? 'restyled'
+        : [change.size && (change.size[1] < change.size[0] ? 'font smaller' : 'font larger'), change.turn !== null && 'rotated']
+            .filter(Boolean)
+            .join(', '),
+    restyledTo,
     added: (value) => `“${value}” added`,
     removed: (value) => `“${value}” removed`,
     moved: (value) => `“${value}” moved`,
-    movedSame: (value) => `“${value}” moved (same words)`,
+    relaid: (value) => `“${value}” layout changed`,
+    sameWords: ' (same words)',
     // Line segments, as 線分: "4 lines added" reads as lines of text on a form or a slide.
-    strokesAdded: (count) => `${count} ${count === 1 ? 'line segment' : 'line segments'} added`,
-    strokesRemoved: (count) => `${count} ${count === 1 ? 'line segment' : 'line segments'} removed`,
-    strokesChanged: (count) => `${count} ${count === 1 ? 'line segment' : 'line segments'} changed`,
-    strokesMoved: (count) => `${count} ${count === 1 ? 'line segment' : 'line segments'} moved`,
+    strokesAdded: (count) => `${strokes(count)} added`,
+    strokesRemoved: (count) => `${strokes(count)} removed`,
+    strokesChanged: (count) => `${strokes(count)} changed`,
+    strokesReplaced: (was, now) => `${was} → ${now} line segments changed`,
+    strokesMoved: (count) => `${strokes(count)} moved`,
     pageAdded: 'Page added',
     pageRemoved: 'Page removed',
     unexplained: 'Unexplained difference',
@@ -226,6 +261,28 @@ export const en: Messages = {
     rowRemoved: (values) => `Row removed: ${values}`,
     columnAdded: (name) => `Column added: ${name}`,
     columnRemoved: (name) => `Column removed: ${name}`,
+    tableAdded: (name) => `Table “${name}” added`,
+    tableRemoved: (name) => `Table “${name}” removed`,
+    tableMoved: (name) => `Table “${name}” moved`,
+    tableRelaid: (name) => `Table “${name}” layout changed`,
+    tableRestyled: (name, how) => `Table “${name}” ${how}`,
+    sameContents: ' (same contents)',
+    contentsApart: ' (what changed in it is listed separately)',
+  },
+  where: {
+    block: (head) => (head === null ? 'title block' : `title block, “${head}”`),
+    outside: (part) => ['outside the frame', partOf(part, PARTS)].filter(Boolean).join(', '),
+    pageNumber: 'page number',
+    inFigure: (figure, spot) => `${figure}, ${spot}`,
+    title: (figure) => `${figure} (title)`,
+    axes: (within, outside, { near, part }) =>
+      [within.length > 0 && `grid ${within.join(' / ')}`, outside.length > 0 && `outside grid ${outside.join(' / ')}`, near, part].filter(Boolean).join(', '),
+    field: (name, near) => [`zone ${name}`, near].filter(Boolean).join(', '),
+    near: (label) => `near “${label}”`,
+    clause: (section, number) => `${section}, item ${number}`,
+    old: (clause) => `${clause} (old)`,
+    part: (part) => partOf(part, PARTS),
+    partOfPage: (part) => (partOf(part, PARTS) ? `${partOf(part, PARTS)} of page` : ''),
   },
   review: {
     unreviewed: 'Unreviewed',
@@ -234,14 +291,20 @@ export const en: Messages = {
     dismissed: 'False alarm',
   },
   detail: {
+    empty: 'Pick a change in the list or on the page to review it here',
     note: 'Note',
     noteRejected: 'Note: what needs doing',
+    askTitle: (number) =>
+      `${number === undefined ? 'It' : `#${number}`} needs action. You can write what is to be done (or leave it)`,
+    askNext: 'Next',
+    askSkip: 'Next, no note',
+    askKeep: 'Next, keep old note',
     verdictHint: {
       approved: 'This change is fine',
       rejected: 'This change needs something done: a fix, a check, someone told. Say what in the note',
       dismissed: 'Nothing really changed here: the tool was wrong',
     },
-    verdictPressed: '. Press it again to make it unreviewed',
+    verdictPressed: '. Click it again to make it unreviewed (key: U)',
     fold: 'Hide the crops and the note',
     unfold: 'Show the crops and the note',
     foldHint: 'Fold the crops and the note box down to one line, to give the page and the list more room. Notes are kept',
@@ -251,9 +314,11 @@ export const en: Messages = {
     wholeSame: 'Old and new (same words)',
     wholePlaces: (count) => `Changes (${count})`,
     wholeCells: (count) => `Cells of the row (${count})`,
-    cell: (column, value) => `${column}: ${value}`,
+    wholeColumnCells: (count) => `Cells of the column (${count})`,
+    cell: (name, value) => `${name}: ${value}`,
     wholeContext: 'In the sentence',
     wholeTable: 'Where in the table',
+    tableTitle: 'Title of the table',
     tableName: (caption) => `Table: ${caption}`,
     tableRow: (row) => `Row: ${row}`,
     tableColumn: (column) => `Column: ${column}`,
@@ -263,6 +328,43 @@ export const en: Messages = {
       `The same change is on ${count} pages: ${[sides({ old: pages.old, new: [] }), sides({ old: [], new: pages.new })]
         .filter(Boolean)
         .join('; ')}`,
+  },
+  several: {
+    open: (count, kinds, shown) =>
+      `${count} to review${shown ? ' in the list' : ''}` +
+      (kinds === 1 ? ', all the same kind of change' : `: ${kinds} different changes`),
+    openHint: 'Pick a change to review all its items at once',
+    picked: (count, kinds) =>
+      kinds === 1 ? `All ${count} selected are the same kind of change` : `The ${count} selected: ${kinds} different changes`,
+    count: (count) => `${count} ${count === 1 ? 'item' : 'items'}`,
+    more: (kinds) => `Show ${kinds} more ${kinds === 1 ? 'change' : 'changes'}`,
+    pickHint: (count) => `Select all ${count} with this change`,
+    showHint: 'Show this item',
+    stepHint: 'Each click shows the next item with this change on the page',
+    drop: 'Leave out',
+    dropHint: 'Take this change out of the selection',
+    selected: (count) => `${count} selected`,
+    clear: 'Clear selection',
+    left: (count) => `${count} already reviewed ${count === 1 ? 'was' : 'were'} not selected`,
+    same: (count) => `Select all ${count} with this change`,
+    others: (count) => `${count} other${count === 1 ? '' : 's'} selected`,
+    back: 'Back to the selection',
+    summary: 'Back to the summary',
+    summaryHint: 'Back to what is left to review, summed up by change',
+    tick: 'Select, to mark several at once',
+    pick: (count, some) => (some ? `Select ${count} unreviewed` : `Select these ${count}`),
+    pickThese: (group) => `Select the items ${group === null ? 'shown' : `of “${group}”`} together, to mark them all at once`,
+    letGo: 'Unselect',
+    verdictHint: (count, status) => `Mark all ${count} “${status}”`,
+    note: (count, after) => (after ? 'Note (added after existing notes)' : `Note (for all ${count})`),
+    askTitle: (count, after) =>
+      `${count} need action. You can write what is to be done ` +
+      `(it goes on all ${count}${after ? ', after the notes they have' : ''}; or leave it)`,
+    said: (count, status) => `${count} marked “${status}”`,
+    undoHint: (status, count, keys) => `Undo “${status}” on ${count} items (${keys})`,
+    fold: 'Hide the summary',
+    unfold: 'Show the summary',
+    selection: { fold: 'Hide the selection and note', unfold: 'Show the selection and note' },
   },
   export: {
     button: 'Export',
@@ -274,7 +376,7 @@ export const en: Messages = {
         ? `All ${count}, as a list (CSV, for Excel; ${moved} of them moved only)`
         : `All ${count}, as a list (CSV, for Excel)`,
     fileName: (oldName, newName, way) => `diff_${way.toLowerCase()}_${stems(oldName, newName)}`,
-    shownSuffix: '_filtered',
+    shownSuffix: (narrowed) => (narrowed ? '_filtered' : '_without_moved_only'),
   },
   resume: {
     waiting: (name, old, now) =>
@@ -307,10 +409,13 @@ export const en: Messages = {
       moved: 'Moved only',
       unexplained: 'Unexplained',
     },
-    strokes: (count) => (count === 1 ? '1 line segment' : `${count} line segments`),
+    place: 'Location',
+    strokes,
     page: 'Page',
     movedText: 'Moved',
+    apart: (kind) => `${kind} (what changed in it is listed separately)`,
     restyled: 'Restyled',
+    restyledTo,
     movedChanged: 'Moved and changed',
     renumbered: 'Renumbered',
     inHeader: (kind) => `Header ${kind.toLowerCase()}`,
@@ -318,6 +423,8 @@ export const en: Messages = {
     inTable: (kind) => `Table ${kind.toLowerCase()}`,
     tableRow: (kind) => `Table row ${kind.toLowerCase()}`,
     tableColumn: (kind) => `Table column ${kind.toLowerCase()}`,
+    wholeTable: (kind) => `Whole table ${kind.toLowerCase()}`,
+    relaid: 'Layout changed',
     tableNames: ['Table', 'Row', 'Column'],
     tableHead: 'Heading',
     several: (kind, count) => `${kind} (${count} places)`,

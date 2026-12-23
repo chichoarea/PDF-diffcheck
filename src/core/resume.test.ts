@@ -143,6 +143,12 @@ describe('matchRecord', () => {
     expect(matchRecord(report([item({})], { pages }), record)).toMatchObject({ kind: 'applied', missing: 1 });
   });
 
+  it('finds a text again that was read as a cell of a table then, and is not now: what stands in a title block', () => {
+    const cell = item({ target: 'table', review: approved('ok'), table: { caption: null, part: 'cell', row: ['日付'], column: ['A邸'] } });
+    const { reviews, missing } = matchRecord(report([item({ where: { block: true, near: '日付', part: {} } })]), saved(report([cell]))) as { reviews: Map<string, unknown>; missing: number };
+    expect([reviews.get('p1-1'), missing]).toEqual([approved('ok'), 0]);
+  });
+
   it('leaves alone a change that was marked since', () => {
     const record = saved(report([item({ review: approved('前回') })]));
     const outcome = matchRecord(report([item({ review: { status: 'rejected', note: '今回' } })]), record);

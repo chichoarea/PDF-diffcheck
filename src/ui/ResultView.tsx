@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { pairPages } from '../core/align';
+import { countParts, sameChange, tallyChanges } from '../core/alike';
 import type { PdfDocument } from '../core/engine';
 import { IDENTITY } from '../core/geometry';
 import { reportToCsv } from '../core/exportCsv';
@@ -10,6 +11,8 @@ import {
   isOnPage,
   outlinedPages,
   picturedPages,
+  repennedPages,
+  throughTextPages,
   sidePagesOf,
   suggestedMode,
   textlessPages,
@@ -19,22 +22,43 @@ import {
   type ReviewStatus,
 } from '../core/report';
 import { matchRecord } from '../core/resume';
+import { markedCount, type Comparison } from '../state/comparison';
 import { NO_FILTER, filterItems, isFiltered, type ListFilter, type Searchable } from '../state/listFilter';
 import { listedItems, nextUnreviewed, stepFromPage, stepItem } from '../state/navigation';
+import {
+  NONE,
+  OVERVIEW,
+  allPicked,
+  pickAgain,
+  pickAll,
+  pickNoneOf,
+  pickOnly,
+  rangeTo,
+  setAside,
+  takeUp,
+  toggle,
+  toggleAll,
+  type Picked,
+} from '../state/picked';
 import type { Resume, ResumeNote } from '../state/resume';
 import type { OrderedBy, ReadySlot } from '../state/slots';
 import { useComparison } from '../state/useComparison';
 import { flowFocus, flowMarkers } from '../viewer/flowMarkers';
 import { markersFor, referenceBox, type Side } from '../viewer/markers';
+import { EmptyBar } from './BarParts';
 import { ChangeList } from './ChangeList';
 import { DetailBar } from './DetailBar';
 import { downloadText } from './download';
 import { tellApart } from './fileNames';
-import { itemParts, searchText, withNote } from './itemText';
+import { itemText, searchText, withNote } from './itemText';
+import { oldPart } from './listLine';
 import { Drawing, type FocusRequest, type PageMarks, type PagePair, type ViewMode } from './Drawing';
 import { FlowDrawing, type FlowFocusRequest, type FlowMarks } from './FlowDrawing';
+import { NOT_HELD, heldIn, type Held } from './keys';
 import { PageNumber } from './PageNumber';
+import { PickedBar, SummaryBar } from './SeveralBar';
 import { useMessages } from './useMessages';
+import { whereText } from './whereText';
 
 export interface LoadedPdf {
   file: File;
@@ -50,8 +74,12 @@ interface Props {
   ordered?: OrderedBy;
   /** How the two are to be compared. */
   mode: CompareMode;
-  /** Compare the same two files the other way. */
-  onMode: (mode: CompareMode) => void;
+  /** Compare the same two files the other way: with what is left of this way, to come back to. */
+  onMode: (mode: CompareMode, left: LeftView) => void;
+  /** What was left of this way of comparing the two files, to go on from. */
+  back?: LeftView;
+  /** What was left of the other way, where they were compared that way too: its marks are kept. */
+  other?: LeftView;
   onSwap: () => void;
   /** Back to the empty page. */
   onNew: () => void;
@@ -68,11 +96,36 @@ const isTyping = (target: EventTarget | null) =>
 /** The keys that take back the last verdict, as this computer writes them. */
 const UNDO_KEYS = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘Z' : 'Ctrl+Z';
 
-/** A verdict given, which can be taken back: on which item, from what, to what. */
+/** A verdict given, which can be taken back: on which items, what each had before, and the verdict. */
 interface Verdict {
-  id: string;
-  before: ReviewStatus;
+  before: readonly { id: string; status: ReviewStatus; note: string }[];
   status: ReviewStatus;
+  /** It was given to several in one go: where they were picked (see Picked), the item shown then, and what was written for all of them after it. */
+  picked: { at: string | null; shown: string | null; notes: ReadonlyMap<string, { note: string }> } | null;
+}
+
+/**
+ * What is left of the result page on going to the other way of comparing
+ * the same two files, to come back to: the comparison with its marks, and
+ * where the review was.
+ */
+export interface LeftView {
+  comparison: Comparison;
+  selectedId: string | null;
+  /** Page by page: the pair of pages on screen. */
+  page: number;
+  filter: ListFilter;
+  showMoved: boolean;
+  view: ViewMode;
+  verdicts: readonly Verdict[];
+  picked: Picked;
+}
+
+/** What the items still open come to, by what changed; null where each of them says a change of its own. */
+function summaryOf(items: readonly ChangeItem[]) {
+  const open = items.filter((item) => item.review.status === 'unreviewed');
+  const changes = tallyChanges(open);
+  return changes[0] && changes[0].items.length > 1 ? { count: open.length, changes } : null;
 }
 
 /**
@@ -89,30 +142,45 @@ function FileName({ name, parts: [head, tail] }: { name: string; parts: [string,
 }
 
 /** States 2 and 3: the drawing right away, the list filling in page by page. */
-export function ResultView({ older, newer, ordered, mode: asked, onMode, onSwap, onNew, resume, onResumed }: Props) {
+export function ResultView({ older, newer, ordered, mode: asked, onMode, back, other, onSwap, onNew, resume, onResumed }: Props) {
   const t = useMessages();
-  const { comparison, review, exported, restore } = useComparison(older.doc.file, newer.doc.file, asked);
+  const { comparison, review, reviewAll, exported, restore } = useComparison(older.doc.file, newer.doc.file, asked, back?.comparison);
   // How the files are really compared: a file without text is compared page
   // by page whatever was asked for, which shows as soon as pages are paired.
   const compareMode: CompareMode = comparison.report?.mode ?? (comparison.pairs ? 'fixed' : asked);
   const flow = compareMode === 'flow';
   const [exportOpen, setExportOpen] = useState(false);
   // Flowing text is read side by side: no page of one file is a page of the other.
-  const [picked, setMode] = useState<ViewMode>(asked === 'flow' ? 'side' : 'single');
-  const mode: ViewMode = flow && picked === 'overlay' ? 'side' : picked;
+  const [view, setMode] = useState<ViewMode>(back?.view ?? (asked === 'flow' ? 'side' : 'single'));
+  const mode: ViewMode = flow && view === 'overlay' ? 'side' : view;
   const [flowPages, setFlowPages] = useState({ old: 0, new: 0 });
   const [flowFocusRequest, setFlowFocusRequest] = useState<FlowFocusRequest | null>(null);
-  const [pageIndex, setPageIndex] = useState(0);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [showMoved, setShowMoved] = useState(false);
+  const [pageIndex, setPageIndex] = useState(back?.page ?? 0);
+  const [selectedId, setSelectedId] = useState<string | null>(back?.selectedId ?? null);
+  /**
+   * Back from the other way of comparing: the item that was selected, to be
+   * shown again once it is there. Where the files are compared again, that
+   * is when its page is; turning to another page meanwhile lets it be.
+   */
+  const cameBack = useRef(back?.selectedId ?? null);
+  const [showMoved, setShowMoved] = useState(back?.showMoved ?? false);
   /** What the reader narrowed the list to: one kind, words. */
-  const [filter, setFilter] = useState<ListFilter>(NO_FILTER);
+  const [filter, setFilter] = useState<ListFilter>(back?.filter ?? NO_FILTER);
+  /** The items picked to be marked in one go. */
+  const [picked, setPicked] = useState<Picked>(back?.picked ?? NONE);
+  /** What was just marked in one go: said over the drawing until the reader goes on. */
+  const [said, setSaid] = useState<{ count: number; status: ReviewStatus } | null>(null);
+  /**
+   * The items being marked, and what the list was narrowed to then: they stay
+   * in the list until the reader goes on, whatever the mark makes of them.
+   */
+  const [marking, setMarking] = useState<{ ids: ReadonlySet<string>; filter: ListFilter } | null>(null);
   const [focus, setFocus] = useState<FocusRequest | null>(null);
   const [showOld, setShowOld] = useState(false);
   /** Counts the presses of ページ全体: each one fits the page again. */
   const [fit, setFit] = useState(0);
   /** The verdicts given, last one last, to be taken back one by one. */
-  const [verdicts, setVerdicts] = useState<readonly Verdict[]>([]);
+  const [verdicts, setVerdicts] = useState<readonly Verdict[]>(back?.verdicts ?? []);
   /** The bar under the drawing is folded down to one line. */
   const [folded, setFolded] = useState(false);
 
@@ -168,13 +236,21 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, onSwap,
   // comparison is done, when the items no longer change but for their review.
   const done = comparison.report !== null;
   const numbers = useMemo(() => (done ? itemNumbers(comparison.items, compareMode) : null), [done]);
+  /** What many items say, for the lines that have no room for all that changed (see listLine). */
+  const often = useMemo(() => (done ? countParts(comparison.items) : undefined), [done]);
   const search = useMemo<Searchable>(
     () => ({ keyOf, numberOf: numbers ? (item) => numbers.get(item.id) : undefined }),
     [keyOf, numbers],
   );
   // The keys and the verdicts step through what is listed, and the pages
   // show it: a narrowed list narrows all three.
-  const listed = useMemo(() => filterItems(unfiltered, filter, search), [unfiltered, filter, search]);
+  const staying =
+    marking !== null &&
+    marking.filter === filter &&
+    ((selectedId !== null && marking.ids.has(selectedId)) || (picked.on && [...picked.ids].some((id) => marking.ids.has(id))))
+      ? marking.ids
+      : null;
+  const listed = useMemo(() => filterItems(unfiltered, filter, search, staying), [unfiltered, filter, search, staying]);
   const filtered = isFiltered(filter);
   const shownIds = useMemo(() => (filtered ? new Set(listed.map((item) => item.id)) : null), [filtered, listed]);
   const listedIds = useMemo(() => new Set(listed.map((item) => item.id)), [listed]);
@@ -184,6 +260,30 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, onSwap,
    * the list that has it.
    */
   const isListed = (id: string | null): id is string => id !== null && listedIds.has(id);
+  const selected = isListed(selectedId) ? comparison.items.find((item) => item.id === selectedId) : undefined;
+
+  // The items picked, as far as the list has them: hidden by a filter, they
+  // would be marked unseen. They are ticked still when it has them again.
+  const pickedItems = useMemo(
+    () => (picked.ids.size === 0 ? [] : listed.filter((item) => picked.ids.has(item.id))),
+    [listed, picked.ids],
+  );
+  /** Those picked besides the item shown. */
+  const others = selected && picked.ids.has(selected.id) ? pickedItems.length - 1 : pickedItems.length;
+  /** The bar and the keys act on all that are picked; else on the item shown. */
+  const several = others > 0 && (picked.on || !selected);
+  /** What stands out on the page beside the item shown. */
+  const standing = several ? picked.ids : NONE.ids;
+
+  // What the items still open come to, where some of them say the same
+  // change: under the drawing while nothing is selected. Once the comparison
+  // is done: until then every page would change it.
+  const summary = useMemo(() => (done ? summaryOf(listed) : null), [done, listed]);
+  /** The items still open that say the same change as the one shown, it too. */
+  const same = useMemo(
+    () => (selected && !several ? sameChange(selected, listed).filter((item) => item.review.status === 'unreviewed') : []),
+    [selected, several, listed],
+  );
 
   const pageItems = comparison.itemsByPage[pageIndex];
   const marks = useMemo<PageMarks | null>(() => {
@@ -191,7 +291,7 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, onSwap,
     const shown = shownIds ? pageItems.filter((item) => shownIds.has(item.id)) : pageItems;
     return {
       old: markersFor(shown, report, 'old', { showMoved }),
-      new: markersFor(shown, report, 'new', { showMoved }),
+      new: markersFor(shown, report, 'new', { showMoved, part: oldPart }),
     };
   }, [report, pageItems, showMoved, shownIds]);
 
@@ -239,6 +339,8 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, onSwap,
   const turnTo = (index: number) => {
     const next = Math.max(0, Math.min(pageCount - 1, index));
     if (next === pageIndex) return;
+    cameBack.current = null;
+    setSaid(null);
     setPageIndex(next);
     setListPage({ page: next });
     const item = selectedId === null ? undefined : comparison.items.find((other) => other.id === selectedId);
@@ -254,15 +356,14 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, onSwap,
    * Flowing text, from a marker on a page: that file stays where it is and
    * the other one goes to the item's place there.
    */
-  const pickOnPage = (id: string, side: Side) => {
-    setSelectedId(id);
-    const item = comparison.items.find((other) => other.id === id);
-    if (!item || mode !== 'side') return;
+  const showBeside = (item: ChangeItem, side: Side) => {
+    setSelectedId(item.id);
+    if (mode !== 'side') return;
     const other = side === 'old' ? 'new' : 'old';
     const at = flowFocus(item)[other];
     if (!at) return;
     setFlowPages((pages) => ({ ...pages, [other]: at.page }));
-    setFlowFocusRequest({ id, old: null, new: null, [other]: at.box });
+    setFlowFocusRequest({ id: item.id, old: null, new: null, [other]: at.box });
   };
 
   // 単体 of flowing text, Space: the old file is shown at the selected item.
@@ -275,61 +376,233 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, onSwap,
   }, [showOld]);
 
   /**
-   * Marks the selected item, by key or by the buttons under the drawing.
-   * 問題なし and 誤検出 then move on to the next open item. 要対応 stays, with
-   * the note to be written: what is to be done is mostly said next, and a
-   * note written after moving on was the next item's (Enter in the note then
-   * moves on). Unreviewed stays: it was given back to look again.
+   * Those picked have just been marked, and the bar still has them (要対応
+   * asks what is to be done). What the reader does next is not about them:
+   * another item picked then is the first of others. Unless it is one of them.
    */
-  const [noteNow, setNoteNow] = useState(0);
-  const mark = (status: ReviewStatus) => {
-    if (!isListed(selectedId)) return;
-    const before = comparison.items.find((item) => item.id === selectedId)?.review.status;
-    review(selectedId, { status });
-    if (before !== undefined && before !== status) {
-      setVerdicts((list) => [...list, { id: selectedId, before, status }]);
-    }
-    if (status === 'rejected') setNoteNow((n) => n + 1);
-    if (status !== 'approved' && status !== 'dismissed') return;
-    const next = nextUnreviewed(listed, selectedId);
-    if (next) goTo(next);
+  const justMarked =
+    several && marking !== null && pickedItems.every(({ id, review }) => marking.ids.has(id) && review.status !== 'unreviewed');
+  const pickedFor = (item?: ChangeItem) =>
+    justMarked && !(item && picked.ids.has(item.id)) ? pickNoneOf(picked, pickedItems) : picked;
+  /** Several items picked, or let go of, where one of them is on the page already or is gone to. */
+  const pick = (next: Picked, goTowards: readonly ChangeItem[] = []) => {
+    setSaid(null);
+    setPicked(next);
+    if (selectedId !== null && next.ids.has(selectedId)) return;
+    const first = goTowards.find((item) => next.ids.has(item.id));
+    if (first) goTo(first);
   };
-  /** Takes back the last verdict, and goes back to its item. */
+  /** One item more, which is shown then, or let go of. */
+  const pickOne = (item: ChangeItem, before: Picked, show: (item: ChangeItem) => void) => {
+    const next = toggle(before, item.id);
+    setSaid(null);
+    setPicked(next);
+    if (next.ids.has(item.id)) show(item);
+    // Let go of, it does not stand out on the page as one of the others does.
+    else if (item.id === selectedId && next.ids.size > 0) setSelectedId(null);
+  };
+  /** From the item picked last, or shown, to this one. */
+  const stretch = (to: ChangeItem) => {
+    const before = pickedFor(to);
+    setSaid(null);
+    setPicked(rangeTo(before.on ? before : setAside(before), listed, selected?.id ?? null, to.id));
+    goTo(to);
+  };
+  /**
+   * A line of the list or a marker on the page pressed: the item is shown.
+   * With ⌘ or Ctrl it is picked too, or let go of, with Shift all from the
+   * last one to it are. Without, those picked stay ticked, and the bar is
+   * about this item alone, unless it is one of them.
+   */
+  const press = (item: ChangeItem, held: Held, show: (item: ChangeItem) => void = goTo) => {
+    if (held.shift) {
+      stretch(item);
+    } else if (held.command) {
+      // The first one more: with the item shown, which looks picked already.
+      const alone = picked.ids.size === 0 && selected && selected.id !== item.id;
+      pickOne(item, alone ? toggle(NONE, selected.id) : pickedFor(item), show);
+    } else {
+      setSaid(null);
+      setPicked(picked.ids.has(item.id) ? takeUp(picked) : setAside(pickedFor(item)));
+      show(item);
+    }
+  };
+  /** The box of a line. */
+  const tick = (item: ChangeItem, held: Held) => {
+    if (held.shift) stretch(item);
+    else pickOne(item, pickedFor(item), goTo);
+  };
+  /** All of a group, or all that is listed: what is open of them. */
+  const pickSeveral = (items: readonly ChangeItem[]) =>
+    pick(toggleAll(allPicked(picked, items) ? picked : pickedFor(), items), items);
+  /** Lets go of those picked; back to where they were picked, where that was the summary. */
+  const clear = () => {
+    setSaid(null);
+    setPicked(NONE);
+    if (several && picked.at === OVERVIEW) setSelectedId(null);
+  };
+  /** On the page there is no line of items to pick a stretch of: Shift is as ⌘ there. */
+  const pressMarker = (id: string, event: PointerEvent, show: (item: ChangeItem) => void) => {
+    const item = comparison.items.find((other) => other.id === id);
+    const held = heldIn(event);
+    if (item) press(item, { shift: false, command: held.shift || held.command }, show);
+  };
+  const lineHandlers = useRef({ press, tick });
+  lineHandlers.current = { press, tick };
+  const onPress = useCallback((item: ChangeItem, held: Held) => lineHandlers.current.press(item, held), []);
+  const onTick = useCallback((item: ChangeItem, held: Held) => lineHandlers.current.tick(item, held), []);
+
+  /**
+   * On to the next item still open after `from`, with these dealt with: they
+   * are no longer picked. Those that are, are passed over, to be marked in
+   * one go; they come up once nothing else is open.
+   */
+  const goOn = (dealt: readonly ChangeItem[], from: string | null) => {
+    const left = setAside(pickNoneOf(picked, dealt));
+    const passed = new Set([...left.ids, ...dealt.map((item) => item.id)]);
+    const next = nextUnreviewed(listed, from, flow ? undefined : pageIndex, passed);
+    setPicked(left);
+    if (next) goTo(next);
+    else if (listed.some((item) => left.ids.has(item.id))) pick(takeUp(left), listed);
+    else setMarking(null);
+  };
+  /** Those picked are marked: on from where they were picked, or back to the summary of what is left. */
+  const leavePicked = () => {
+    const { at } = picked;
+    const marked = new Set(pickedItems.map((item) => item.id));
+    if (at === OVERVIEW && summaryOf(listed.filter((item) => !marked.has(item.id)))) {
+      setPicked(setAside(pickNoneOf(picked, pickedItems)));
+      setMarking(null);
+      setSelectedId(null);
+    } else goOn(pickedItems, isListed(at) ? at : pickedItems[0]!.id);
+  };
+  /** To the next item listed that is not reviewed yet: from the selection, or the top of the page on screen. */
+  const goNext = () => {
+    if (several && pickedItems.every((item) => item.review.status !== 'unreviewed')) leavePicked();
+    else goOn(selected && selected.review.status !== 'unreviewed' ? [selected] : [], selected?.id ?? null);
+  };
+
+  /** Counts up when what is to be done is to be asked for. */
+  const [askNote, setAskNote] = useState(0);
+  /**
+   * Marks the selected item, or all that are picked, by key or by the
+   * buttons under the drawing. 問題なし and 誤検出 then move on to the next
+   * open item. 要対応 first asks what is to be done, in a box of its own that
+   * says for what (see NoteAsk), and moves on from there: a note written after
+   * moving on was the next item's, and keys pressed into a note box that took
+   * the cursor unseen were written into the note. Unreviewed stays: it was
+   * given back to look again.
+   */
+  const mark = (status: ReviewStatus) => {
+    const items = several ? pickedItems : selected ? [selected] : [];
+    if (items.length === 0) return;
+    reviewAll(new Map(items.map(({ id }) => [id, { status }])));
+    if (items.some((item) => item.review.status !== status)) {
+      const before = items.map(({ id, review }) => ({ id, ...review }));
+      const asPicked = several ? { at: picked.at, shown: selectedId, notes: new Map() } : null;
+      setVerdicts((list) => [...list, { before, status, picked: asPicked }]);
+    }
+    setSaid(several ? { count: items.length, status } : null);
+    if (status === 'rejected') setAskNote((n) => n + 1);
+    if (status !== 'approved' && status !== 'dismissed') setMarking({ ids: new Set(items.map((item) => item.id)), filter });
+    else if (several) leavePicked();
+    else goOn(items, items[0]!.id);
+  };
+  /** A note written in the bar: the item stays, also where the list is narrowed to what the note says. */
+  const annotate = (id: string, patch: Partial<ChangeItem['review']>) => {
+    setMarking({ ids: new Set([id]), filter });
+    review(id, patch);
+  };
+  /** …for all that are picked. After their verdict, it is taken back with it. */
+  const annotateAll = (notes: ReadonlyMap<string, { note: string }>) => {
+    setMarking({ ids: new Set(notes.keys()), filter });
+    reviewAll(notes);
+    setVerdicts((list) => {
+      const last = list[list.length - 1];
+      const theirs = last?.picked && last.before.every(({ id }) => notes.has(id));
+      return theirs ? [...list.slice(0, -1), { ...last, picked: { ...last.picked!, notes } }] : list;
+    });
+  };
+  /**
+   * Takes back the last verdict, and goes back to its item. Given to several
+   * in one go: they are as they were and picked again, without the note
+   * written for all of them; one written for a single one since stays.
+   */
   const undo = () => {
     const last = verdicts[verdicts.length - 1];
     if (!last) return;
     setVerdicts((list) => list.slice(0, -1));
-    review(last.id, { status: last.before });
-    const item = comparison.items.find((other) => other.id === last.id);
+    setSaid(null);
+    if (last.picked) {
+      const { at, notes } = last.picked;
+      const now = new Map(comparison.items.map((item) => [item.id, item.review.note]));
+      reviewAll(
+        new Map(last.before.map(({ id, status, note }) => [id, notes.get(id)?.note === now.get(id) ? { status, note } : { status }])),
+      );
+      setPicked(pickAgain(last.before.map(({ id }) => id), at));
+    } else {
+      const { id, status } = last.before[0]!;
+      review(id, { status });
+      setPicked(setAside(picked));
+    }
+    const shown = last.picked?.shown ?? last.before[0]!.id;
+    const item = comparison.items.find((other) => other.id === shown);
     if (item) goTo(item);
-  };
-  /** To the next item listed that is not reviewed yet: from the selection, or the top of the page on screen. */
-  const goNext = () => {
-    const next = nextUnreviewed(listed, isListed(selectedId) ? selectedId : null, flow ? undefined : pageIndex);
-    if (next) goTo(next);
   };
   // What the button that takes back the last verdict says it does.
   const lastVerdict = verdicts[verdicts.length - 1];
-  const lastItem = lastVerdict && comparison.items.find((item) => item.id === lastVerdict.id);
-  const undoHint = lastItem
-    ? (() => {
-        const { body, tail } = itemParts(lastItem, t);
-        return t.list.undoHint(t.review[lastVerdict.status], body + tail, UNDO_KEYS);
-      })()
-    : null;
+  const lastItem = lastVerdict && comparison.items.find((item) => item.id === lastVerdict.before[0]!.id);
+  const undoHint =
+    lastVerdict && lastVerdict.before.length > 1
+      ? t.several.undoHint(t.review[lastVerdict.status], lastVerdict.before.length, UNDO_KEYS)
+      : lastItem
+        ? t.list.undoHint(t.review[lastVerdict.status], itemText(lastItem, t), UNDO_KEYS)
+        : null;
 
   // Keyboard. The handler reads the latest state through a ref, so the
   // listeners are attached once.
-  const keys = useRef({ listed, selectedId, goTo, mark, flow, pageIndex, turnTo, undo, goNext });
-  keys.current = { listed, selectedId, goTo, mark, flow, pageIndex, turnTo, undo, goNext };
+  /** The item `delta` lines on: of those picked, while the bar is about them, to look them over; with Shift, all up to it are picked. */
+  const step = (delta: 1 | -1, shift: boolean) => {
+    const among = several && !shift ? pickedItems : listed;
+    // Nothing selected in the list: page by page, from the page on screen.
+    const next = selected || several || flow ? stepItem(among, selectedId, delta) : stepFromPage(among, pageIndex, delta);
+    if (!next) return;
+    if (shift) {
+      stretch(next);
+      return;
+    }
+    setSaid(null);
+    goTo(next);
+  };
+  /** Escape: lets go of those picked, or else of the item shown, where there is a summary to go back to. */
+  const escape = (): boolean => {
+    if (pickedItems.length > 0) clear();
+    else if (selected && summary) backToSummary();
+    else return false;
+    return true;
+  };
+  const backToSummary = () => {
+    setSaid(null);
+    setSelectedId(null);
+  };
+  const keys = useRef({ step, mark, flow, pageIndex, turnTo, undo, goNext, escape, pickAll: () => {} });
+  keys.current = {
+    step,
+    mark,
+    flow,
+    pageIndex,
+    turnTo,
+    undo,
+    goNext: () => {
+      setSaid(null);
+      goNext();
+    },
+    escape,
+    pickAll: () => {
+      if (listed.length > 0) pick(pickAll(pickedFor(), listed), listed);
+    },
+  };
   useEffect(() => {
-    const step = (delta: 1 | -1) => {
-      const { listed, selectedId, goTo, flow, pageIndex } = keys.current;
-      // Nothing selected in the list: page by page, from the page on screen.
-      const from = selectedId !== null && listed.some((item) => item.id === selectedId);
-      const next = from || flow ? stepItem(listed, selectedId, delta) : stepFromPage(listed, pageIndex, delta);
-      if (next) goTo(next);
-    };
     const turn = (delta: 1 | -1) => {
       const { flow, pageIndex, turnTo } = keys.current;
       if (!flow) turnTo(pageIndex + delta);
@@ -347,17 +620,27 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, onSwap,
         event.preventDefault();
         return;
       }
+      // Ctrl+A, ⌘A: all that is listed, not the text of the page.
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'a') {
+        if (!event.repeat) keys.current.pickAll();
+        event.preventDefault();
+        return;
+      }
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       switch (event.key) {
         case 'ArrowDown':
         case 'j':
         case 'J':
-          step(1);
+          keys.current.step(1, event.shiftKey);
           break;
         case 'ArrowUp':
         case 'k':
         case 'K':
-          step(-1);
+          keys.current.step(-1, event.shiftKey);
+          break;
+        case 'Escape':
+          // Held down it is one: it closes one thing at a time.
+          if (event.repeat || !keys.current.escape()) return;
           break;
         case 'ArrowLeft':
           turn(-1);
@@ -424,30 +707,38 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, onSwap,
     ? (comparison.reading ?? { done: 0, total: older.doc.pages.length + newer.doc.pages.length })
     : { done: comparison.pages.length, total: pageCount };
 
-  // Marks that were not exported would be lost with the page: ask first.
+  // Marks that were not exported would be lost with the page, those given
+  // the other way of comparing the files too: ask first.
+  const unsaved = comparison.unsaved || other?.comparison.unsaved === true;
   useEffect(() => {
-    if (!comparison.unsaved) return;
+    if (!unsaved) return;
     const ask = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = '';
     };
     window.addEventListener('beforeunload', ask);
     return () => window.removeEventListener('beforeunload', ask);
-  }, [comparison.unsaved]);
+  }, [unsaved]);
 
   // Swapping compares afresh, which drops every mark: ask first, like above.
   const swap = () => {
-    if (!comparison.unsaved || window.confirm(t.slot.swapDiscards)) onSwap();
+    if (!unsaved || window.confirm(t.slot.swapDiscards)) onSwap();
   };
-  // So does comparing the other way.
+  // Comparing the other way drops nothing: this way is kept as it is, to come back to.
   const switchMode = (next: CompareMode) => {
     if (next === asked) return;
-    if (!comparison.unsaved || window.confirm(t.mode.switchDiscards)) onMode(next);
+    onMode(next, { comparison, selectedId, page: pageIndex, filter, showMoved, view, verdicts, picked });
   };
-  // So does going back to the empty page.
+  // Going back to the empty page drops every mark, like swapping.
   const startNew = () => {
-    if (!comparison.unsaved || window.confirm(t.newComparison.discards)) onNew();
+    if (!unsaved || window.confirm(t.newComparison.discards)) onNew();
   };
+  // Marks given the other way, kept: said above the list, which has none of them.
+  const otherMarked = other ? markedCount(other.comparison) : 0;
+  const otherKept =
+    other && otherMarked > 0
+      ? { mode: asked === 'flow' ? ('fixed' as const) : ('flow' as const), count: otherMarked, unsaved: other.comparison.unsaved }
+      : null;
 
   // 出力: both files are written here from the Report and from nothing else.
   const finished = comparison.report;
@@ -465,15 +756,23 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, onSwap,
       // Only the record can be read back: a CSV does not keep the marks for another day.
       exported();
     } else {
-      const csv = reportToCsv(finished, { ...t.csv, status: t.review }, shown ? (item) => listedIds.has(item.id) : undefined);
-      downloadText(`${name}${shown ? t.export.shownSuffix : ''}.csv`, 'text/csv;charset=utf-8', csv);
+      const labels = { ...t.csv, status: t.review, placeOf: (item: ChangeItem) => whereText(item, t) };
+      const csv = reportToCsv(finished, labels, shown ? (item) => listedIds.has(item.id) : undefined);
+      downloadText(`${name}${shown ? t.export.shownSuffix(filtered) : ''}.csv`, 'text/csv;charset=utf-8', csv);
     }
     setExportOpen(false);
   };
-  // The list leaves some out (narrowed, or 移動のみ folded): the CSV can be of all, or of those.
+  // The list leaves some out (narrowed, or 移動のみ folded): the CSV can be
+  // of all, or of those it has, if any: a list of nothing is no use.
   const partial = finished !== null && listed.length !== finished.items.length;
+  const someShown = partial && listed.length > 0;
   /** 移動のみ folded away: how many of all are those, which the list does not show at all. */
   const movedFolded = finished === null || flow || showMoved ? 0 : finished.items.filter((item) => item.kind === 'moved').length;
+  const exportAll = finished && (
+    <button type="button" role="menuitem" onClick={() => exportAs('csv')}>
+      {partial ? t.export.csvAll(finished.items.length, movedFolded) : t.export.csv}
+    </button>
+  );
   // A record of an earlier review is matched once the files are compared:
   // every item is there then. One of the same two files the other way round,
   // or compared the other way, is kept for when they are (see App).
@@ -523,6 +822,8 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, onSwap,
   const textless = useMemo(() => (finished ? textlessPages(finished) : null), [finished]);
   const outlined = useMemo(() => (finished ? outlinedPages(finished) : null), [finished]);
   const pictured = useMemo(() => (finished ? picturedPages(finished) : null), [finished]);
+  const repenned = useMemo(() => (finished ? repennedPages(finished) : null), [finished]);
+  const throughText = useMemo(() => (finished ? throughTextPages(finished) : null), [finished]);
   // The old file says it is the newer one: said as soon as both are open,
   // before anything is marked, with a way to swap them.
   const dates = finished ? finished.files : comparison.dates;
@@ -533,23 +834,33 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, onSwap,
   const exportRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!exportOpen) return;
-    // Closes on Escape and on a press anywhere outside the menu.
-    const close = (event: Event) => {
-      const away =
-        event instanceof KeyboardEvent
-          ? event.key === 'Escape'
-          : !exportRef.current?.contains(event.target as Node);
-      if (away) setExportOpen(false);
+    // Closes on Escape and on a press anywhere outside the menu. The key
+    // before the page has it: one Escape closes one thing.
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.stopPropagation();
+      setExportOpen(false);
     };
-    window.addEventListener('pointerdown', close);
-    window.addEventListener('keydown', close);
+    const onPointer = (event: Event) => {
+      if (!exportRef.current?.contains(event.target as Node)) setExportOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointer);
+    window.addEventListener('keydown', onKey, true);
     return () => {
-      window.removeEventListener('pointerdown', close);
-      window.removeEventListener('keydown', close);
+      window.removeEventListener('pointerdown', onPointer);
+      window.removeEventListener('keydown', onKey, true);
     };
   }, [exportOpen]);
 
-  const selected = isListed(selectedId) ? comparison.items.find((item) => item.id === selectedId) : undefined;
+  // Back from the other way of comparing: the item that was selected is shown again.
+  useEffect(() => {
+    const id = cameBack.current;
+    const item = id === null ? undefined : comparison.items.find((other) => other.id === id);
+    if (!item) return;
+    cameBack.current = null;
+    if (selectedId === id) goTo(item);
+  }, [comparison.items]);
+
   // The same change on several pages is shown where it is on the page on screen.
   const selectedPage = selected
     ? comparison.pages[isOnPage(selected, pageIndex) ? pageIndex : selected.page]
@@ -663,24 +974,20 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, onSwap,
               <div className="export-menu" role="menu">
                 {/* The one a person reads comes first. Where the list leaves some
                     out, what it shows comes first: that is what was narrowed to.
-                    The two differ from their first word, which is what is read. */}
-                {partial ? (
-                  <>
-                    <button type="button" role="menuitem" onClick={() => exportAs('csv', true)}>
-                      {t.export.csvShown(listed.length)}
-                    </button>
-                    <button type="button" role="menuitem" onClick={() => exportAs('csv')}>
-                      {t.export.csvAll(finished.items.length, movedFolded)}
-                    </button>
-                  </>
-                ) : (
-                  <button type="button" role="menuitem" onClick={() => exportAs('csv')}>
-                    {t.export.csv}
+                    The two differ from their first word, which is what is read.
+                    The record stays second: put third once the list was narrowed,
+                    it was missed and a list saved in its place (by two in a trial). */}
+                {someShown ? (
+                  <button type="button" role="menuitem" onClick={() => exportAs('csv', true)}>
+                    {t.export.csvShown(listed.length)}
                   </button>
+                ) : (
+                  exportAll
                 )}
                 <button type="button" role="menuitem" onClick={() => exportAs('json')}>
                   {t.export.json}
                 </button>
+                {someShown && exportAll}
               </div>
             )}
           </div>
@@ -710,9 +1017,10 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, onSwap,
             onPage={(side, at) => setFlowPages((pages) => ({ ...pages, [side]: at }))}
             marks={flowMarks}
             selectedId={selectedId}
+            picked={standing}
             focus={flowFocusRequest}
             showOld={showOld}
-            onPick={pickOnPage}
+            onPick={(id, side, event) => pressMarker(id, event, (item) => showBeside(item, side))}
           />
         ) : (
           <Drawing
@@ -722,11 +1030,21 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, onSwap,
             page={page}
             marks={marks}
             selectedId={selectedId}
+            picked={standing}
             focus={focus}
             fit={fit}
             showOld={showOld}
-            onPick={setSelectedId}
+            onPick={(id, event) => pressMarker(id, event, (item) => setSelectedId(item.id))}
           />
+        )}
+        {said && !several && (
+          <p className="said" role="status">
+            {t.several.said(said.count, t.review[said.status])}
+            <button type="button" onClick={undo}>
+              {t.list.undo}
+              <kbd>{UNDO_KEYS}</kbd>
+            </button>
+          </p>
         )}
         <ChangeList
           mode={compareMode}
@@ -738,30 +1056,40 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, onSwap,
           ordered={ordered ? { by: ordered, older: older.name, newer: newer.name } : null}
           onSwap={swap}
           resumed={resumed}
+          otherKept={otherKept}
           showPage={flow ? null : listPage}
           textless={textless}
           outlined={outlined}
           pictured={pictured}
+          repenned={repenned}
+          throughText={throughText}
           timedOut={comparison.timedOut}
           items={comparison.items}
           pages={comparison.pages}
           unfiltered={unfiltered}
           listed={listed}
           filter={filter}
-          onFilter={setFilter}
+          onFilter={(change) => {
+            setSaid(null);
+            setFilter(change);
+          }}
           search={search}
           numbers={numbers}
+          often={often}
           showMoved={showMoved}
           onToggleMoved={() => {
             // Folded away, there is no 移動のみ to narrow the list to.
             if (showMoved) setFilter((before) => (before.kind === 'moved' && !flow ? { ...before, kind: null } : before));
             setShowMoved((v) => !v);
           }}
-          onNext={goNext}
+          onNext={keys.current.goNext}
           undo={undoHint}
           onUndo={undo}
           selectedId={selectedId}
-          onSelect={goTo}
+          onPress={onPress}
+          picked={picked}
+          onTick={onTick}
+          onPickAll={pickSeveral}
           done={comparison.report !== null}
           failed={comparison.failed}
           running={running ? progress : null}
@@ -770,7 +1098,45 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, onSwap,
           onNew={startNew}
         />
       </div>
-      {selected && (selectedPage || flow) && (
+      {several && (
+        <PickedBar
+          items={pickedItems}
+          left={picked.left}
+          often={often}
+          selectedId={selectedId}
+          folded={folded}
+          onFold={() => setFolded((v) => !v)}
+          onShow={goTo}
+          onDrop={(items) => {
+            const left = pickNoneOf(picked, items);
+            pick(left, listed);
+          }}
+          onClear={clear}
+          onStatus={mark}
+          onNotes={annotateAll}
+          askNote={askNote}
+          onNext={goNext}
+        />
+      )}
+      {!several && !selected && summary && (
+        <SummaryBar
+          count={summary.count}
+          changes={summary.changes}
+          often={often}
+          filtered={filtered}
+          folded={folded}
+          onFold={() => setFolded((v) => !v)}
+          onPick={(items) => {
+            if (items.length > 1) pick(pickOnly(items, OVERVIEW), items);
+            else press(items[0]!, NOT_HELD);
+          }}
+        />
+      )}
+      {/* Always there, but where nothing changed and there is nothing to pick. */}
+      {!several && !selected && !summary && (running || comparison.items.length > 0) && (
+        <EmptyBar folded={folded} onFold={() => setFolded((v) => !v)} />
+      )}
+      {!several && selected && (selectedPage || flow) && (
         <DetailBar
           item={selected}
           number={numbers?.get(selected.id)}
@@ -780,10 +1146,25 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, onSwap,
           onPages={!flow && selected.repeats ? sidePagesOf(selected, comparison.pages) : null}
           older={older.doc.display}
           newer={newer.doc.display}
-          onReview={review}
+          onReview={annotate}
           onStatus={mark}
-          noteNow={noteNow}
+          askNote={askNote}
           onNext={goNext}
+          offer={
+            others > 0 ? (
+              <>
+                {t.several.others(others)}
+                <button type="button" onClick={() => pick(takeUp(picked), listed)}>
+                  {t.several.back}
+                </button>
+              </>
+            ) : same.length > 1 ? (
+              <button type="button" onClick={() => pick(pickOnly(same, selected.id), same)}>
+                {t.several.same(same.length)}
+              </button>
+            ) : null
+          }
+          onSummary={summary ? backToSummary : null}
         />
       )}
     </div>

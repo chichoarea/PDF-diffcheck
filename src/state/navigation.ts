@@ -1,5 +1,5 @@
 import { isRepeated, reviewOrder } from '../core/order';
-import type { ChangeItem } from '../core/report';
+import type { ChangeItem, ReviewStatus } from '../core/report';
 
 export { isRepeated };
 
@@ -54,6 +54,8 @@ export function nextUnreviewed(
   listed: readonly ChangeItem[],
   currentId: string | null,
   page?: number,
+  /** Items passed over, reviewed or not: those marked just now, or about to be. */
+  except?: ReadonlySet<string>,
 ): ChangeItem | null {
   let at = currentId === null ? -1 : listed.findIndex((item) => item.id === currentId);
   // On the first page, from the top of the list (see stepFromPage).
@@ -63,7 +65,7 @@ export function nextUnreviewed(
   }
   for (let n = 1; n <= listed.length; n++) {
     const item = listed[(at + n + listed.length) % listed.length]!;
-    if (item.id !== currentId && item.review.status === 'unreviewed') return item;
+    if (item.id !== currentId && item.review.status === 'unreviewed' && !except?.has(item.id)) return item;
   }
   return null;
 }
@@ -100,8 +102,10 @@ export interface ListRow {
   item: ChangeItem | null;
   /** Index of the heading row this row stands under (a heading: its own). */
   heading: number;
-  /** A heading: how many items of its group are not reviewed yet. */
+  /** A heading: how many items of its group are not reviewed yet… */
   open?: number;
+  /** …and how many need something done. */
+  needsAction?: number;
 }
 
 /** The groups as the rows the list shows, top to bottom. */
@@ -109,29 +113,96 @@ export function listRows(groups: readonly ListGroup[]): ListRow[] {
   const rows: ListRow[] = [];
   for (const group of groups) {
     const heading = rows.length;
-    const open = group.items.filter((item) => item.review.status === 'unreviewed').length;
-    rows.push({ page: group.page, item: null, heading, open });
+    const count = (status: ReviewStatus) => group.items.filter((item) => item.review.status === status).length;
+    rows.push({ page: group.page, item: null, heading, open: count('unreviewed'), needsAction: count('rejected') });
     for (const item of group.items) rows.push({ page: group.page, item, heading });
   }
   return rows;
 }
 
+/** Where the top of each row is, one under the other; and last, where they end. */
+export function rowTops(rows: readonly ListRow[], heightOf: (row: ListRow) => number): number[] {
+  const tops = [0];
+  for (const row of rows) tops.push(tops[tops.length - 1]! + heightOf(row));
+  return tops;
+}
+
+/** The pane the list is scrolled in, in pixels (see ChangeList). */
+export interface ListPane {
+  scrollTop: number;
+  /** How much of it shows. */
+  height: number;
+  /** What is over the lines and scrolls away with them (the numbers, the notes)… */
+  head: number;
+  /** …and what stays at the top of the pane, the lines going under it (the progress, the filters). */
+  sticky: number;
+}
+
+/**
+ * Where to scroll the pane for a row to be in sight; null where it is. Once
+ * the head is scrolled away, the heading `pinned` under the fixed part, so
+ * high, covers what is there: that does not count as in sight.
+ */
+export function scrollToRow(pane: ListPane, row: { top: number; height: number }, pinned: number): number | null {
+  const { scrollTop, height, head, sticky } = pane;
+  const top = head + sticky + row.top;
+  if (top < Math.max(head + sticky, scrollTop + sticky + pinned)) return top - pinned - sticky;
+  if (top + row.height > scrollTop + height) return top + row.height - height;
+  return null;
+}
+
+/**
+ * Where to scroll the pane once the filter has changed; null to leave it.
+ *
+ * A list that got shorter is read anew, from its top: with the selected item
+ * kept in sight instead, it stood further down, and what was over it looked
+ * as if it were not there (work goes from the top down, so the item selected
+ * is mostly the last of those asked for). In one that got `longer` the
+ * reader stays at the selected item, now among the others again; with none
+ * in the list, its top. The top of the lines, not of the pane: the filters
+ * just pressed stay where they are, and do not come down with the head. And
+ * with the head in sight nothing moves at all, for the same reason.
+ *
+ * `selected`: the row of the selected item, where the list has it. `pinned`:
+ * see scrollToRow.
+ */
+export function scrollForFilter(
+  pane: ListPane,
+  selected: { top: number; height: number } | undefined,
+  longer: boolean,
+  pinned: number,
+): number | null {
+  if (pane.scrollTop < pane.head) return null;
+  return longer && selected !== undefined ? scrollToRow(pane, selected, pinned) : pane.head;
+}
+
+/** Of the rows, the last whose top is not under a place; -1 where all are. `tops`: see rowTops. */
+export function rowAt(tops: readonly number[], place: number): number {
+  let [low, high] = [-1, tops.length - 2];
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (tops[middle]! <= place) low = middle;
+    else high = middle - 1;
+  }
+  return low;
+}
+
 /**
  * Which rows to draw: those in sight in a pane scrolled to `top` and `height`
  * high, and `extra` more on either side, so that scrolling does not outrun
- * the drawing. Rows are `rowHeight` high each. `to` is one past the last.
+ * the drawing. `tops`: see rowTops. `to` is one past the last.
  */
 export function visibleRows(
   pane: { top: number; height: number },
-  rowHeight: number,
-  count: number,
+  tops: readonly number[],
   extra: number,
 ): { from: number; to: number } {
-  const first = Math.floor(pane.top / rowHeight);
-  const last = Math.ceil((pane.top + pane.height) / rowHeight);
-  return {
-    from: Math.max(0, Math.min(count, first - extra)),
-    to: Math.max(0, Math.min(count, last + extra)),
-  };
+  const count = tops.length - 1;
+  const [end, foot] = [tops[count]!, pane.top + pane.height];
+  const first = pane.top >= end ? count : Math.max(0, rowAt(tops, pane.top));
+  let last = foot >= end ? count : rowAt(tops, foot) + 1;
+  // One that only begins where the pane ends is not in sight.
+  if (last > 0 && tops[last - 1]! >= foot) last--;
+  return { from: Math.max(0, first - extra), to: Math.min(count, last + extra) };
 }
 

@@ -36,10 +36,13 @@ interface Props {
   /** Null until the comparison is done. */
   marks: FlowMarks | null;
   selectedId: string | null;
+  /** The items picked, which stand out with the selected one (see Picked). */
+  picked: ReadonlySet<string>;
   focus: FlowFocusRequest | null;
   /** 単体 only: show the old file for as long as this is true. */
   showOld: boolean;
-  onPick: (id: string, side: Side) => void;
+  /** A marker pressed on a page of one of the files, with the click that did. */
+  onPick: (id: string, side: Side, event: PointerEvent) => void;
 }
 
 const NONE: readonly Marker[] = [];
@@ -53,12 +56,13 @@ function FilePane(props: {
   markers: readonly Marker[];
   dim: boolean;
   selectedId: string | null;
+  picked: ReadonlySet<string>;
   focus: FlowFocusRequest | null;
-  onPick: (id: string) => void;
+  onPick: (id: string, event: PointerEvent) => void;
   /** Said after the file's name: 単体, how to see the other one. */
   hint?: string;
 }) {
-  const { side, doc, page, onPage, markers, dim, selectedId, focus } = props;
+  const { side, doc, page, onPage, markers, dim, selectedId, picked, focus } = props;
   const t = useMessages();
   const hostRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<SyncViewer | null>(null);
@@ -82,7 +86,7 @@ function FilePane(props: {
   // finds the viewer and the page that the ones before it set up.
   useEffect(() => {
     const viewer = new SyncViewer([hostRef.current!], {
-      onPick: (id) => onPickRef.current(id),
+      onPick: (id, event) => onPickRef.current(id, event),
       fit: 'width',
       onTurn: (step) => onTurnRef.current(step),
     });
@@ -102,8 +106,8 @@ function FilePane(props: {
   }, [doc, shown, markers, dim]);
 
   useEffect(() => {
-    viewerRef.current!.setSelected(selectedId);
-  }, [doc, shown, selectedId]);
+    viewerRef.current!.setSelected(selectedId, picked);
+  }, [doc, shown, selectedId, picked]);
 
   const target = focus?.[side] ?? null;
   useEffect(() => {
@@ -171,8 +175,9 @@ export function FlowDrawing(props: Props) {
       markers={marks?.[side].get(pages[side]) ?? NONE}
       dim={view === 'single'}
       selectedId={selectedId}
+      picked={props.picked}
       focus={focus}
-      onPick={(id) => onPick(id, side)}
+      onPick={(id, event) => onPick(id, side, event)}
       hint={view === 'single' && side === 'new' ? t.view.holdSpace : undefined}
     />
   );

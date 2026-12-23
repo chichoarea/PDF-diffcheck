@@ -1,20 +1,16 @@
-import { diffArrays } from 'diff';
+import { center, containsPoint } from '../geometry';
 import type { FlowParams } from '../params';
 import type { ChangePart } from '../report';
+import { comesNext, ordinal, stepBetween, type Ordinal, type Step } from './numbers';
 import { widthOf, type Span } from './runs';
-import { gapAt, LABEL, pageAt, spansOf, type Stream } from './stream';
-import { sameToken, textOf, type Token } from './tokens';
+import { settle } from './settle';
+import { gapAt, LABEL, pageAt, spansOf } from './stream';
+import { pairsBetween, sameToken, textOf, type Token } from './tokens';
+import { bodyFrom, clauseAt, firstsOf, type FlowSide } from './units';
 
 // From "which word is which" to what a reader is told: one item for each
 // sentence that changed, one for text that was put in or taken out as a
 // whole, one for text that moved.
-
-export interface FlowSide {
-  stream: Stream;
-  tokens: Token[];
-  /** The sentence each token is in (see unitsOf). */
-  units: Int32Array;
-}
 
 export interface FlowChange {
   kind: 'added' | 'removed' | 'changed' | 'moved';
@@ -40,9 +36,11 @@ export interface FlowChange {
    * in, or only taken out.
    */
   parts?: ChangePart[];
+  /** For each change of a sentence that has several: which of `newSpans` it begins in; null where it put nothing in. */
+  partSpans?: (number | null)[];
   /** The values are the whole sentence: it changed in too many places to list them. */
   sentence?: true;
-  /** The items of a list, numbered anew. */
+  /** The items of a list, or the clauses of a contract, numbered anew. */
   renumbered?: true;
   /**
    * The sentence the change is in, as it reads in the file that has its
@@ -92,23 +90,43 @@ const FULL_STOPS = new Set(['.', '。', '!', '?', '！', '？']);
 const HIRAGANA_END = /[\u3041-\u3096]$/u;
 const HIRAGANA_START = /^[\u3041-\u3096]/u;
 const DIGIT = /\p{Nd}/u;
+const NUMBER = /^\P{L}?\p{Nd}/u;
+/** 「1/4以下」, 「以内」: how much, of the number before it. */
+const LIMIT = /^(?:以[上下内外降]|未満|未满|超え?|程度|前後|前后|左右)$/u;
+/** A number and nothing else: 「3,000」, 「5 1/4」. */
+const FIGURE = /^[±+−–△▲-]?\d[\d.,]*(?:[ -]\d+\/\d+|\/\d+)?$/u;
+/** What a number after it is the number of, in text with spaces: 「Table 7」, 「Fig. 3」, 「JIS A 5308」. */
+const NUMBERED = new RegExp(
+  '^(?:tables?|tab|figures?|figs?|sections?|secs?|chapters?|chap|articles?|art|annex(?:es)?|appendix|clauses?|paragraphs?|para|parts?|pages?|pp?|' +
+    'steps?|items?|notes?|types?|grades?|class|levels?|phases?|no|nos|numbers?|versions?|ver|rev|revision|equations?|eq|lines?|rows?|columns?|sheets?|' +
+    'zones?|areas?|rooms?|details?|schedules?|drawings?|dwg|exhibits?|volumes?|vol|' +
+    'jis|jas|jass|iso|iec|en|din|bs|nf|astm|aci|aisc|asce|aws|asme|ansi|ibc|ul|nfpa|gb|jgj|hj|jem|jec)' +
+    '\\.?(?: [A-Z])?$',
+  'iu',
+);
+/** 「φ8@200」, 「H-300×150×6.5×9」 (see tokens.ts). */
+const SIZE = /[@×✕*±]/u;
+/** What a number counts, where it is written with a space before it: a short unit… */
+const UNIT = /^(?:mm|cm|dm|m|km|ft|yd|mg|g|kg|t|lbs?|oz|ml|L|gal|gpm|cfm|psi|psf|ksf|ksi|pcf|plf|Pa|kPa|MPa|kN|N|W|kW|MW|V|kV|mA|Hz|kHz|dB|sec|min|hrs?|days?|yrs?|ha)$/u;
+/** …or a longer word, but none of those that go with any: 「2021 and」. */
+const NO_COUNT = new Set(
+  ('above after also among another anywhere because been before being below between both could during each either else even every following from ' +
+    'have here however into more most must neither only other over said same shall should since some such than that their them then there these ' +
+    'they this those through thus under unless until upon were what when where whereas whether which while whose will with within without would your').split(' '),
+);
+/** Two changes with no more than this between them, within one name, are one: 「カラー亜鉛鉄板 → 塗装亜鉛系めっき鋼板」. */
+const KEPT = 2;
+const NAME_START = /^(?![\u3041-\u3096])[\p{L}\p{N}]/u;
+/** 「2026年2月9」: with what is counted, however long. */
+const DIGIT_END = /\p{Nd}$/u;
+/** 「3回」: what comes after how many. */
+const COUNTER = /^[回本枚個个台人名件年月日時时分秒階阶層层段列行円元点度倍次辺边面箇]$/u;
+const SINGLE_HAN = /^\p{Script=Han}$/u;
+const HAN_END = /\p{Script=Han}$/u;
 const KATAKANA_END = /[\u30a1-\u30fa\u30fc]$/u;
 const KATAKANA_START = /^[\u30a1-\u30fa\u30fc]/u;
 const PARTICLE = /^[\u3041-\u3096]$/u;
 const KANA_ONLY = /^[\u3041-\u3096]+$/u;
-
-/** The order of the katakana that number the items of a list. */
-const KANA = 'アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワ';
-
-/** What a list is numbered with, and which place in that order this is. */
-function ordinal(text: string): { kind: string; value: number } | null {
-  if (/^\d{1,3}$/.test(text)) return { kind: '1', value: Number(text) };
-  if (text.length !== 1) return null;
-  if (KANA.includes(text)) return { kind: 'ア', value: KANA.indexOf(text) };
-  if (/^[a-z]$/.test(text)) return { kind: 'a', value: text.charCodeAt(0) };
-  if (/^[A-Z]$/.test(text)) return { kind: 'A', value: text.charCodeAt(0) };
-  return null;
-}
 
 const startsUnit = (units: Int32Array, at: number) => at === 0 || units[at] !== units[at - 1];
 const endsUnit = (units: Int32Array, at: number) => at === units.length || units[at] !== units[at - 1];
@@ -146,11 +164,7 @@ function slide(
         (startsUnit(units, from) ? 1 : 0) + (endsUnit(units, to) ? 1 : 0);
       // 「(2) [A。(3)] B」 is better read 「[(2) A。] (3) B」 with (3) now numbered (2):
       // one number of a list may differ on the way.
-      const renumbers = (a: Token, b: Token) => {
-        const was = ordinal(a.text);
-        const is = ordinal(b.text);
-        return was !== null && is !== null && was.kind === is.kind;
-      };
+      const renumbers = (a: Token, b: Token) => stepBetween(ordinal(a.text), ordinal(b.text)) !== null;
       let best = 0;
       let bestScore = score(s, e);
       for (let k = 1, numbers = 0; k <= MAX_SLIDE && s - k >= 0; k++) {
@@ -198,14 +212,12 @@ function slide(
 
 /** Where each sentence begins and ends, and whether any word of it stayed. */
 function sentences(side: FlowSide, match: Int32Array) {
-  const count = side.tokens.length === 0 ? 0 : side.units[side.tokens.length - 1]! + 1;
-  const first = new Int32Array(count + 1).fill(side.tokens.length);
-  const kept = new Uint8Array(count);
-  for (let i = side.tokens.length - 1; i >= 0; i--) {
-    first[side.units[i]!] = i;
-    if (match[i]! >= 0) kept[side.units[i]!] = 1;
-  }
-  return { count, first, kept };
+  const first = firstsOf(side);
+  const kept = new Uint8Array(first.length - 1);
+  match.forEach((partner, i) => {
+    if (partner >= 0) kept[side.units[i]!] = 1;
+  });
+  return { count: kept.length, first, kept };
 }
 
 /**
@@ -214,19 +226,7 @@ function sentences(side: FlowSide, match: Int32Array) {
  * number and is the same item still. A number and nothing else is its own text.
  */
 function bodies(side: FlowSide, units: { count: number; first: Int32Array }): Int32Array {
-  const body = new Int32Array(units.count);
-  for (let u = 0; u < units.count; u++) {
-    const from = units.first[u]!;
-    const to = units.first[u + 1]!;
-    let at = from;
-    if (to > from) {
-      const start = side.tokens[from]!.start;
-      const label = LABEL.exec(side.stream.text.slice(start, side.tokens[to - 1]!.end))?.[0];
-      if (label !== undefined) while (at < to && side.tokens[at]!.end <= start + label.length) at++;
-    }
-    body[u] = at < to ? at : from;
-  }
-  return body;
+  return new Int32Array(units.count).map((_, u) => bodyFrom(side, units.first[u]!, units.first[u + 1]!));
 }
 
 const keyOf = (tokens: readonly Token[], from: number, to: number) => {
@@ -235,18 +235,35 @@ const keyOf = (tokens: readonly Token[], from: number, to: number) => {
   return key;
 };
 
+/** What there is to tell of two texts, and which word is which after all. */
+export interface FlowOutcome {
+  changes: FlowChange[];
+  /** For every old word: the word of the new text it is, in its place or where it moved to; -1 where it is none. */
+  same: Int32Array;
+  /** The words of the sentences that moved, by the change that tells of it. */
+  moves: Map<FlowChange, { old: Range; new: Range }>;
+}
+
+/** The changes between two texts whose words were paired (see flowOutcome). */
+export const flowChanges = (
+  older: FlowSide,
+  newer: FlowSide,
+  matched: Int32Array,
+  params: Pick<FlowParams, 'diff' | 'moves' | 'sentences'>,
+): FlowChange[] => flowOutcome(older, newer, matched, params).changes;
+
 /**
  * The changes between two texts whose words were paired (`matched`, an old
  * word's partner in the new text, or -1). `again`: how many more times
  * sentences paired by chance may be let go of (see below).
  */
-export function flowChanges(
+export function flowOutcome(
   older: FlowSide,
   newer: FlowSide,
   matched: Int32Array,
-  params: Pick<FlowParams, 'moves' | 'sentences'>,
+  params: Pick<FlowParams, 'diff' | 'moves' | 'sentences'>,
   again = 4,
-): FlowChange[] {
+): FlowOutcome {
   const A = older.tokens;
   const B = newer.tokens;
   const match = Int32Array.from(matched);
@@ -256,8 +273,20 @@ export function flowChanges(
   });
   /** For a number of a list that is now another number: which one. Neither is matched. */
   const numberTo = new Int32Array(A.length).fill(-1);
-  slide(match, back, older, B.length, (i, j) => (numberTo[i] = j));
-  slide(back, match, newer, A.length, (j, i) => (numberTo[i] = j));
+  const numberFrom = new Int32Array(B.length).fill(-1);
+  const renumber = (i: number, j: number) => {
+    numberTo[i] = j;
+    numberFrom[j] = i;
+  };
+  slide(match, back, older, B.length, renumber);
+  slide(back, match, newer, A.length, (j, i) => renumber(i, j));
+  // A sentence that is one of the other text, and has a word or two in the
+  // one before that, which is new: it is the one, and the other is new as a whole.
+  settle(match, back, older, newer, params, (i) => (numberTo[i] = -1));
+  settle(back, match, newer, older, params, (j) => {
+    const i = numberFrom[j]!;
+    if (i >= 0 && numberTo[i] === j) numberTo[i] = -1;
+  });
 
   // ---- Whole sentences that are the same on both sides ----
   // Taken out in one place and put in at another: a move. Still in their
@@ -318,6 +347,14 @@ export function flowChanges(
     for (let i = from; i < to; i++) if (tokens[i]!.word) words++;
     return words;
   };
+  /** One of a row of dots, from a name to its page: two lines of a list of contents may have those in common, and no more. */
+  const isLeader = (tokens: readonly Token[], i: number) =>
+    !tokens[i]!.word && (tokens[i - 1]?.text === tokens[i]!.text || tokens[i + 1]?.text === tokens[i]!.text);
+  const saidIn = (tokens: readonly Token[], from: number, to: number) => {
+    let said = 0;
+    for (let i = from; i < to; i++) if (!isLeader(tokens, i)) said++;
+    return said;
+  };
   {
     const sentencesWith = new Map<string, number[]>();
     for (let v = 0; v < unitsB.count; v++) {
@@ -358,15 +395,9 @@ export function flowChanges(
       for (const [v] of candidates) {
         const vFrom = bodyB[v]!;
         const vTo = unitsB.first[v + 1]!;
-        const pairs: [number, number][] = [];
-        let i = from;
-        let j = vFrom;
-        for (const change of diffArrays(A.slice(from, to), B.slice(vFrom, vTo), { comparator: sameToken })) {
-          if (change.added) j += change.count;
-          else if (change.removed) i += change.count;
-          else for (let t = 0; t < change.count; t++) pairs.push([i++, j++]);
-        }
-        const share = (2 * pairs.length) / (to - from + vTo - vFrom);
+        const pairs = pairsBetween(A, from, to, B, vFrom, vTo);
+        const same = pairs.filter(([i]) => !isLeader(A, i)).length;
+        const share = (2 * same) / (saidIn(A, from, to) + saidIn(B, vFrom, vTo));
         if (share >= bestShare && (best < 0 || share > bestShare)) {
           best = v;
           bestShare = share;
@@ -570,8 +601,98 @@ export function flowChanges(
     return older.some((a) => newer.includes(a));
   };
   const hunks: Hunk[] = [];
+  /**
+   * What is of one note each, of words that follow one another: with all
+   * further down the list than where they begin.
+   */
+  const byNote = ({ notes, depths }: FlowSide, ranges: Range[]): Range[][] => {
+    if (ranges.length === 0) return [];
+    if (!notes || !depths) return [ranges];
+    const found: Range[][] = [];
+    let depth = depths[ranges[0]![0]]!;
+    let note = -1;
+    for (const [from, to] of ranges) {
+      for (let at = from; at < to; ) {
+        const begins = notes[at] !== note && depths[at]! <= depth;
+        if (begins) depth = depths[at]!;
+        let end = at + 1;
+        while (end < to && (notes[end] === notes[end - 1] || depths[end]! > depth)) end++;
+        if (begins) found.push([]);
+        found.at(-1)!.push([at, end]);
+        note = notes[end - 1]!;
+        at = end;
+      }
+    }
+    return found;
+  };
   const push = (hunk: Hunk) => {
-    if ((hunk.old.length > 0 || hunk.new.length > 0) && !sameLetters(hunk)) hunks.push(hunk);
+    if (sameLetters(hunk)) return;
+    const [was, is] = [byNote(older, hunk.old), byNote(newer, hunk.new)];
+    if (was.length === 1 && is.length === 1) {
+      hunks.push(hunk);
+      return;
+    }
+    // Of several notes in the place of others, those with the same number are each a change, and so
+    // is what goes on in the note before; any other was taken out, or put in.
+    const nameOf = ({ stream, tokens, notes }: FlowSide, [first]: Range[]) => {
+      const at = first![0];
+      return at > 0 && notes?.[at - 1] === notes?.[at] ? '' : textOf(stream, tokens, at, at + 1);
+    };
+    const names = is.map((now) => nameOf(newer, now));
+    let [oldAt, newAt] = [hunk.oldAt, hunk.newAt];
+    let next = 0;
+    const putIn = (until: number) => {
+      for (; next < until; next++) {
+        const now = is[next]!;
+        hunks.push({ old: [], new: now, oldAt, newAt: now[0]![0] });
+        newAt = now.at(-1)![1];
+      }
+    };
+    for (const old of was) {
+      const same = names.indexOf(nameOf(older, old), next);
+      if (same >= 0) {
+        putIn(same);
+        const now = is[next++]!;
+        hunks.push({ old, new: now, oldAt: old[0]![0], newAt: now[0]![0] });
+        newAt = now.at(-1)![1];
+      } else {
+        hunks.push({ old, new: [], oldAt: old[0]![0], newAt });
+      }
+      oldAt = old.at(-1)![1];
+    }
+    putIn(is.length);
+  };
+  /**
+   * What stands between two words that stayed, in the pieces that are changes
+   * each of its own: what is of the sentence of the word before; the whole
+   * sentences after that, in the place of the one word, in that of the other
+   * and in between; what is of the sentence of the word after. Of one piece
+   * where the two words are of one sentence, in either text; and what was only
+   * put in, or only taken out, however far it goes.
+   */
+  const pieces = (i: number, i2: number, j: number, j2: number): [Range, Range][] => {
+    const [u, v] = i > 0 && j > 0 ? [older.units[i - 1]!, newer.units[j - 1]!] : [-1, -1];
+    const [u2, v2] = i2 < A.length && j2 < B.length ? [older.units[i2]!, newer.units[j2]!] : [unitsA.count, unitsB.count];
+    if (u2 <= u || v2 <= v || i === i2 || j === j2) return [[[i, i2], [j, j2]]];
+    const [end, newEnd] = [Math.min(i2, unitsA.first[u + 1]!), Math.min(j2, unitsB.first[v + 1]!)];
+    const [start, newStart] = [Math.max(i, unitsA.first[u2]!), Math.max(j, unitsB.first[v2]!)];
+    const cuts: [number, number][] = [[i, j], [end, newEnd]];
+    if (older.blocks && newer.blocks) {
+      /** Where the place of the word before ends, and where that of the word after begins, among the sentences between them. */
+      const placesOf = (blocks: Int32Array, word: number, next: number, [from, to]: Range): Range => {
+        let [last, first] = [from, to];
+        while (word >= 0 && last < to && blocks[last] === blocks[word]) last++;
+        while (next < blocks.length && first > last && blocks[first - 1] === blocks[next]) first--;
+        return [last, first];
+      };
+      const [was, is] = [placesOf(older.blocks, i - 1, i2, [end, start]), placesOf(newer.blocks, j - 1, j2, [newEnd, newStart])];
+      cuts.push([was[0], is[0]], [was[1], is[1]]);
+    }
+    cuts.push([start, newStart]);
+    // The number of a clause is told by itself, whatever changed right after it.
+    if (start < i2 && newStart < j2 && clauseAt(older, start) && clauseAt(newer, newStart)) cuts.push([start + 1, newStart + 1]);
+    cuts.push([i2, j2]);
+    return cuts.slice(1).map(([to, newTo], n) => [[cuts[n]![0], to], [cuts[n]![1], newTo]]);
   };
   for (let i = 0, j = 0; i < A.length || j < B.length; ) {
     if (i < A.length && match[i] === j) {
@@ -584,7 +705,9 @@ export function flowChanges(
     while (i2 < A.length && match[i2]! < 0 && numberTo[i2]! < 0) i2++;
     const number = i2 < A.length && match[i2]! < 0;
     const j2 = i2 === A.length ? B.length : number ? numberTo[i2]! : match[i2]!;
-    push({ old: rangesOf(i, i2, movedA), new: rangesOf(j, j2, movedB), oldAt: i, newAt: j });
+    for (const [[from, to], [newFrom, newTo]] of pieces(i, i2, j, j2)) {
+      push({ old: rangesOf(from, to, movedA), new: rangesOf(newFrom, newTo, movedB), oldAt: from, newAt: newFrom });
+    }
     if (number) {
       // A change of its own, whatever stands next to it.
       push({ old: rangesOf(i2, i2 + 1, movedA), new: rangesOf(j2, j2 + 1, movedB), oldAt: i2, newAt: j2 });
@@ -619,9 +742,10 @@ export function flowChanges(
   // ---- The items of a list that were numbered anew ----
   // One taken out, and every one after it has another number: one item for
   // all of them, not one for each.
-  /** The label a number is part of, if it is the number of an item of a list. */
+  /** The label a number is part of, if it is the number of an item of a list, or of a clause. */
   const labelAt = (side: FlowSide, at: number): string | null => {
     const { tokens, units } = side;
+    if (clauseAt(side, at)) return tokens[at]!.text;
     let start = at;
     while (at - start < 2 && !startsUnit(units, start)) start--;
     if (!startsUnit(units, start)) return null;
@@ -633,10 +757,36 @@ export function flowChanges(
   interface Numbering {
     hunks: Hunk[];
     labels: (readonly [old: string, now: string])[];
-    /** By how much the numbers changed, and the last of them. */
-    step: number;
-    last: number;
+    /** How the numbers changed; the last of them, and where it stands. */
+    step: Step;
+    last: Ordinal;
+    at: readonly [old: number, now: number];
   }
+  /** The first word of a sentence that stayed; -1 if none did. */
+  const firstKept = (first: Int32Array, kept: Int32Array, unit: number) => {
+    for (let at = first[unit]!; at < first[unit + 1]!; at++) if (kept[at]! >= 0) return at;
+    return -1;
+  };
+  /**
+   * Whether a clause between two others has become another one than they have
+   * (12.2 → 13.3 between 12.1 → 13.1 and 12.4 → 13.4), was taken out, or put
+   * in. 「12.1–12.4 → 13.1–13.4」 would then say what is not so.
+   */
+  const otherwise = ([i, j]: readonly [number, number], [i2, j2]: readonly [number, number], step: Step): boolean => {
+    for (let u = older.units[i]! + 1; u < older.units[i2]!; u++) {
+      const at = unitsA.first[u]!;
+      if (!clauseAt(older, at)) continue;
+      const kept = firstKept(unitsA.first, match, u);
+      if (kept < 0) return true;
+      const now = B[unitsB.first[newer.units[match[kept]!]!]!]!;
+      const by = stepBetween(ordinal(A[at]!.text), ordinal(now.text));
+      if (by?.level !== step.level || by.by !== step.by) return true;
+    }
+    for (let v = newer.units[j]! + 1; v < newer.units[j2]!; v++) {
+      if (clauseAt(newer, unitsB.first[v]!) && firstKept(unitsB.first, back, v) < 0) return true;
+    }
+    return false;
+  };
   const numberings: Numbering[] = [];
   const numbered = new Set<Hunk>();
   {
@@ -654,21 +804,23 @@ export function flowChanges(
       const [j, jTo] = hunk.new[0]!;
       if (iTo - i !== 1 || jTo - j !== 1) continue;
       const was = ordinal(A[i]!.text);
-      const is = ordinal(B[j]!.text);
-      if (!was || !is || was.kind !== is.kind || was.value === is.value) continue;
+      const step = stepBetween(was, ordinal(B[j]!.text));
+      if (!was || !step) continue;
       const oldLabel = labelAt(older, i);
       const newLabel = labelAt(newer, j);
       if (oldLabel === null || newLabel === null) continue;
       // "(4)" and "4." are not the same list.
       const key = `${was.kind}\u0000${oldLabel.replace(A[i]!.text, '#')}`;
       const run = open.get(key);
-      if (run && is.value - was.value === run.step && was.value === run.last + 1) {
+      const same = run && step.by === run.step.by && step.level === run.step.level && comesNext(run.last, was, step.level);
+      if (same && !otherwise(run.at, [i, j], step)) {
         run.hunks.push(hunk);
         run.labels.push([oldLabel, newLabel]);
-        run.last = was.value;
+        run.last = was;
+        run.at = [i, j];
       } else {
         close(key);
-        open.set(key, { hunks: [hunk], labels: [[oldLabel, newLabel]], step: is.value - was.value, last: was.value });
+        open.set(key, { hunks: [hunk], labels: [[oldLabel, newLabel]], step, last: was, at: [i, j] });
       }
     }
     for (const key of [...open.keys()]) close(key);
@@ -769,17 +921,20 @@ export function flowChanges(
           words / wordsIn(newer, unitsB.first, bodyB, v),
         );
         if (!(kept < params.sentences.minKept)) continue;
-        for (let i = bodyA[u]!; i < unitsA.first[u + 1]!; i++) {
+        for (let i = unitsA.first[u]!; i < unitsA.first[u + 1]!; i++) {
           const j = released[i]!;
-          if (j >= 0 && newer.units[j] === v && j >= bodyB[v]!) {
-            released[i] = -1;
-            any = true;
-          }
+          if (j < 0 || newer.units[j] !== v) continue;
+          // Of the number of a note, that it is another one now (see notes/match.ts); the same one says nothing.
+          const isWord = i >= bodyA[u]! && j >= bodyB[v]!;
+          const isOther = i < bodyA[u]! && textOf(older.stream, A, i, i + 1) !== textOf(newer.stream, B, j, j + 1);
+          if (!isWord && !isOther) continue;
+          released[i] = -1;
+          any = true;
         }
       }
     }
     // Told again, sentences may come together otherwise: they are looked at again.
-    if (any) return flowChanges(older, newer, released, params, again - 1);
+    if (any) return flowOutcome(older, newer, released, params, again - 1);
   }
 
   // ---- The items ----
@@ -849,6 +1004,32 @@ export function flowChanges(
       return false;
     };
     while (before > 1 && PARTICLE.test(tokens[at - before]!.text) && worded(before - 1)) before--;
+    /** The word k before it, where it stands right against the ones between them, and stayed. */
+    const wordBefore = (k: number): Token | null => {
+      const token = tokens[at - k];
+      const joined = token?.word && token.end === tokens[at - k + 1]!.start && units[at - k] === units[at] && same(i - k, j - k);
+      return joined ? token : null;
+    };
+    // …and not 「リーディング率」: a word in katakana is taken from its beginning.
+    for (let taken = 0; before > 0 && KATAKANA_START.test(tokens[at - before]!.text); before++) {
+      const token = wordBefore(before + 1);
+      taken += lengthOf(token?.text ?? '');
+      if (!token || !KATAKANA_END.test(token.text) || taken > AROUND_WORD) break;
+    }
+    // 「3回の試験で」, not 「回の試験で」.
+    if (before > 0 && COUNTER.test(tokens[at - before]!.text) && DIGIT_END.test(wordBefore(before + 1)?.text ?? '')) before++;
+    // 「1/4以下 → 1/4以下、」, not 「以下 → 以下、」: with the number that is the limit.
+    if (before > 0 && LIMIT.test(tokens[at - 1]!.text)) {
+      for (let k = 1, taken = 0; ; k++) {
+        const token = wordBefore(k);
+        if (!token) break;
+        taken += lengthOf(token.text);
+        if (taken > AROUND_WORD) break;
+        if (!NUMBER.test(token.text)) continue;
+        before = Math.max(before, k);
+        break;
+      }
+    }
     if (before > 0) {
       return shownAt([i - before, iTo], [j - before, jTo]);
     }
@@ -873,6 +1054,28 @@ export function flowChanges(
       return shownAt([i, iTo + after], [j, jTo + after]);
     }
     return null;
+  };
+
+  /** How many words before a number say what it is the number of: 「Table 7」, 「JIS A 5308」. */
+  const numberedBy = (i: number, j: number): number => {
+    for (let k = 1; k <= 3; k++) {
+      if (older.units[i - k] !== older.units[i] || !same(i - k, j - k)) return 0;
+      if (NUMBERED.test(textOf(older.stream, A, i - k, i))) return k;
+    }
+    return 0;
+  };
+  /** How many words after a number, on its line, say what it counts: 「6 PERCENT」. */
+  const countedAs = (i: number, j: number): number => {
+    const word = (k: number) => {
+      const token = A[i + k];
+      const goesOn = token?.word && older.units[i + k] === older.units[i - 1] && same(i + k, j + k);
+      return goesOn && !wrapped(older, i + k) && !wrapped(newer, j + k) ? token.text : '';
+    };
+    const first = word(0);
+    if (/^per$/iu.test(first) && /^cent$/iu.test(word(1))) return 2;
+    const small = first.toLowerCase();
+    if (UNIT.test(first) || (small.length > 1 && UNIT.test(small))) return 1;
+    return /^\p{Script=Latin}{4,}$/u.test(first) && first.length <= AROUND_WORD && !NO_COUNT.has(small) ? 1 : 0;
   };
 
   /**
@@ -926,7 +1129,11 @@ export function flowChanges(
           [hunk.new[0]?.[0] ?? afterNew, afterNew + after],
         );
       }
-    } else if (hunk.old.length === 1 && hunk.new.length === 1 && oldValue.length <= SHORT && newValue.length <= SHORT) {
+    } else if (
+      hunk.old.length === 1 &&
+      hunk.new.length === 1 &&
+      Math.max(oldValue.length, newValue.length) <= (DIGIT_END.test(oldValue) || DIGIT_END.test(newValue) ? AROUND_WORD : SHORT)
+    ) {
       // "4 → 3" where it says "(4)" and "(3)": the brackets are shown.
       let [from, to] = hunk.old[0]!;
       let [newFrom, newTo] = hunk.new[0]!;
@@ -949,16 +1156,26 @@ export function flowChanges(
       const counted = DIGIT.test(oldValue + newValue) && to < A.length && !HIRAGANA_START.test(A[to]!.text);
       // …and only a word it is joined to: after 「及び」 or 「の」 another thing begins.
       const joined = from > 0 && !HIRAGANA_END.test(A[from - 1]!.text);
-      if (brief && !counted && joined) {
+      // 「の( )書きは → とは」 goes on from the word before it: 「支持質量の( )書きは → 支持質量とは」.
+      const ending = HIRAGANA_START.test(oldValue) || HIRAGANA_START.test(newValue);
+      if ((brief || ending) && !counted && joined) {
         const fragment = around(hunk, true);
         if (fragment) return fragment;
       }
+      const single = to - from === 1 && newTo - newFrom === 1;
+      // …but for the number of an item or a clause, which is told as one: 「9.4 → 9.3」.
+      const figures = single && FIGURE.test(oldValue) && FIGURE.test(newValue) && labelAt(older, from) === null && labelAt(newer, newFrom) === null;
+      const before = figures ? numberedBy(from, newFrom) : 0;
+      if (before > 0) return shownAt([from - before, to], [newFrom - before, newTo]);
+      // 「φ8@200」 says what it is; it counts nothing.
+      const size = single && SIZE.test(oldValue) && SIZE.test(newValue);
       // "30 → 60" says little in text without spaces: "30日以内 → 60日以内".
       // What a number counts stands after it on its own line: a number at a
       // line's end is often the last cell of a row, the line below the next
       // row (or the next line of a title page).
       const numeral = DIGIT.test(oldValue + newValue);
       const follows = (k: number) =>
+        !size &&
         to + k < A.length &&
         same(to + k, newTo + k) &&
         A[to + k]!.word &&
@@ -966,9 +1183,15 @@ export function flowChanges(
         glued(B, newTo + k) &&
         !(numeral && (wrapped(older, to + k) || wrapped(newer, newTo + k))) &&
         older.units[to + k] === older.units[to - 1];
+      // A word the segmenter does not know comes one character at a time: not 「45天后浇」 of 「45天后浇筑」.
+      const isBegun = (k: number, taken: number) =>
+        taken + 1 === CONTEXT &&
+        k > 0 &&
+        HAN_END.test(A[to + k - 1]!.text) &&
+        [k, k + 1].every((at) => follows(at) && SINGLE_HAN.test(A[to + at]!.text));
       let more = 0;
       let length = 0;
-      while (follows(more) && length + A[to + more]!.text.length <= CONTEXT) {
+      while (follows(more) && length + A[to + more]!.text.length <= CONTEXT && !isBegun(more, length)) {
         length += A[to + more]!.text.length;
         more++;
       }
@@ -984,7 +1207,10 @@ export function flowChanges(
         more++;
       }
       if (more > 0) return shownAt([from, to + more], [newFrom, newTo + more]);
-      if (brief) {
+      const after = figures ? countedAs(to, newTo) : 0;
+      if (after > 0) return shownAt([from, to + after], [newFrom, newTo + after]);
+      // Nothing comes after it: 「取付要領 → 取付位置等」, not 「要領 → 位置等」.
+      if ((brief || (joined && !numeral)) && !size) {
         const fragment = around(hunk, true);
         if (fragment) return fragment;
       }
@@ -997,6 +1223,34 @@ export function flowChanges(
     };
   };
   const shown = (hunk: Hunk, mixed: boolean): ChangePart => placed(hunk, mixed).part;
+  /** Whether the words from i to i2, which are those from j to j2, are a letter or two in the middle of one run of letters. */
+  const isKept = (i: number, i2: number, j: number, j2: number): boolean => {
+    if (i2 <= i || i2 - i !== j2 - j || lengthOf(textOf(older.stream, A, i, i2)) > KEPT) return false;
+    for (let t = 0; t <= i2 - i; t++) if (!glued(A, i + t) || !glued(B, j + t)) return false;
+    for (let t = 0; t < i2 - i; t++) if (!A[i + t]!.word || !same(i + t, j + t)) return false;
+    return true;
+  };
+  /** The changes of a sentence as they are told: two of them with next to nothing between them are one. */
+  const together = (group: readonly Hunk[]): Hunk[] => {
+    const out: Hunk[] = [];
+    for (const hunk of group) {
+      const last = out.at(-1);
+      if (last && [last.old, last.new, hunk.old, hunk.new].every((ranges) => ranges.length <= 1)) {
+        const [i, i2] = [last.old[0]?.[1] ?? last.oldAt, hunk.old[0]?.[0] ?? hunk.oldAt];
+        const [j, j2] = [last.new[0]?.[1] ?? last.newAt, hunk.new[0]?.[0] ?? hunk.newAt];
+        const old: Range = [last.old[0]?.[0] ?? last.oldAt, hunk.old[0]?.[1] ?? hunk.oldAt];
+        const now: Range = [last.new[0]?.[0] ?? last.newAt, hunk.new[0]?.[1] ?? hunk.newAt];
+        // 「季節商品等の自爆営業 → 季節商品の買取」 is two things: from an ending, or a sign, on it is another.
+        const isName = [text(older, [old]), text(newer, [now])].every((value) => NAME_START.test(value) && lengthOf(value) <= AROUND_WORD);
+        if (isKept(i, i2, j, j2) && isName) {
+          out[out.length - 1] = { old: [old], new: [now], oldAt: last.oldAt, newAt: last.newAt };
+          continue;
+        }
+      }
+      out.push(hunk);
+    }
+    return out;
+  };
   /** Ranges in the order of the text, those that run into one another as one. */
   const joinedRanges = (ranges: readonly Range[]): Range[] => {
     const out: [number, number][] = [];
@@ -1006,6 +1260,14 @@ export function flowChanges(
       else out.push([from, to]);
     }
     return out;
+  };
+
+  /** Which of the places of an item the first of some words is in. */
+  const spanOf = (side: FlowSide, places: readonly Span[], ranges: readonly Range[]): number | null => {
+    const token = ranges[0] && side.tokens[ranges[0][0]]!;
+    const own = token && spansOf(side.stream, token.start, token.end)[0];
+    const at = own ? places.findIndex(({ page, box }) => page === own.page && containsPoint(box, center(own.box))) : -1;
+    return at < 0 ? null : at;
   };
 
   /** The whole of the sentences a group of hunks is in, on one side. */
@@ -1069,7 +1331,8 @@ export function flowChanges(
   };
 
   const items: { change: FlowChange; newAt: number; oldAt: number }[] = [];
-  for (const group of groups.values()) {
+  for (const all of groups.values()) {
+    const group = together(all);
     const first = group[0]!;
     const oldRanges = group.flatMap((hunk) => hunk.old);
     const newRanges = group.flatMap((hunk) => hunk.new);
@@ -1091,7 +1354,10 @@ export function flowChanges(
       newSpans: spans(newer, joinedRanges(written.flatMap((shown) => shown.new)), first.newAt),
       count: group.length,
     };
-    if (parts.length > 1) change.parts = parts;
+    if (parts.length > 1) {
+      change.parts = parts;
+      change.partSpans = written.map((shown) => spanOf(newer, change.newSpans, shown.new));
+    }
     if (kind === 'changed' && group.length >= params.sentences.wholeFrom) {
       const was = sentenceOf(older, unitsA.first, (hunk) => hunk.old, newer, (hunk) => hunk.new, back, group);
       const is = sentenceOf(newer, unitsB.first, (hunk) => hunk.new, older, (hunk) => hunk.old, match, group);
@@ -1128,8 +1394,9 @@ export function flowChanges(
       oldAt: first.oldAt,
     });
   }
+  const told: FlowOutcome['moves'] = new Map();
   for (const move of moves) {
-    const parts = move.inner.filter((hunk) => !sameLetters(hunk)).map((hunk) => shown(hunk, true));
+    const parts = together(move.inner.filter((hunk) => !sameLetters(hunk))).map((hunk) => shown(hunk, true));
     const change: FlowChange = {
       kind: 'moved',
       oldValue: text(older, [move.old]),
@@ -1140,7 +1407,14 @@ export function flowChanges(
     };
     if (parts.length > 0) change.parts = parts;
     items.push({ change, newAt: move.new[0], oldAt: move.old[0] });
+    told.set(change, { old: move.old, new: move.new });
   }
   items.sort((p, q) => p.newAt - q.newAt || p.oldAt - q.oldAt);
-  return items.map((item) => item.change);
+
+  const is = match.map((j, i) => (j >= 0 ? j : movedTo[i]!));
+  // Moved as it was: word for word.
+  for (const { old: [from, to], new: [newFrom], inner } of moves) {
+    if (inner.length === 0) for (let t = 0; t < to - from; t++) is[from + t] = newFrom + t;
+  }
+  return { changes: items.map((item) => item.change), same: is, moves: told };
 }

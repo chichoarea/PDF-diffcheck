@@ -1,5 +1,7 @@
 import { unionRect, type Rect } from '../geometry';
+import { CIRCLED } from '../normalize';
 import type { FlowParams } from '../params';
+import { ordinal } from './numbers';
 import { isCjk, lieOf, partOf, widthOf, type FlowRun, type Lie, type Span } from './runs';
 
 // The body of a document as one text, from its first page to its last.
@@ -32,17 +34,71 @@ export interface Stream {
 
 const HYPHENATED = /\p{L}[-\u2010]$/u;
 const CONTINUES = /^\p{Ll}/u;
+
 /**
- * What a list item or a heading begins with: "(1)", "(ア)", "a)", "1.", a
- * bullet, 「第3条」, 「2節」. A line that starts like this starts something new.
+ * Whether a line break went through a number, a size or a unit: 「L-30×」 /
+ * 「15×2.0」, 「D13」 / 「@200」, 「3.5kN/」 / 「m2」, "2019-" / "2020". What touches
+ * the sign on its own line touches it on the next one too.
  */
-export const LABEL =
-  /^(?:[([][0-9a-zA-Z\u30a2-\u30f3\u4e00-\u5341]{1,3}[)\]]|[0-9a-zA-Z\u30a2-\u30f3]{1,2}\)|\d{1,3}\.(?!\d)|[・•●○◦■□◆▪※]|第?[0-9一二三四五六七八九十百]+[章節条項編款])/u;
+const goesOn = (line: string, next: string): boolean =>
+  (/[\p{Nd}\p{L})\]°%][×✕/]$/u.test(line) && /^[\p{Nd}\p{L}(]/u.test(next)) ||
+  (/[\p{Nd}\p{L})\]°%]$/u.test(line) && /^[×✕/][\p{Nd}\p{L}(]/u.test(next)) ||
+  (/[\p{Nd}\p{L}°%][±@~〜～]$/u.test(line) && /^\p{Nd}/u.test(next)) ||
+  (/\p{Nd}$/u.test(line) && /^(?:[@~〜～*]\p{Nd}|[%‰°])/u.test(next)) ||
+  (/\p{Nd}[-\u2010–*]$/u.test(line) && /^\p{Nd}/u.test(next)) ||
+  (/\p{Nd}[-\u2010]$/u.test(line) && CONTINUES.test(next));
+
+/**
+ * What comes after a number in a circle that numbers no item. The text speaks
+ * of an item, or of several (「①のみ」, 「①～③」, 「①和②」); or the number is that
+ * of a layer of the ground, or of a line of the plan: 「⑦层」, 「③轴」, 「①通り」.
+ */
+const NO_ITEM = `[のはをがとにでも和与或及又、。,・~〜～–—\\-${CIRCLED}]|以外|から|より|または|および|号|层(?!高)|轴(?![力压])|通り(?!抜)`;
+/**
+ * What a list item or a heading begins with: "(1)", "(ア)", "a)", "1.", 「①」,
+ * a bullet, 「第3条」, 「2節」. A line that starts like this starts something new.
+ */
+export const LABEL = new RegExp(
+  '^(?:' +
+    [
+      String.raw`[([][0-9a-zA-Z\u30a2-\u30f3\u4e00-\u5341]{1,3}[)\]]`,
+      String.raw`[0-9a-zA-Z\u30a2-\u30f3]{1,2}\)`,
+      String.raw`\d{1,3}\.(?!\d)`,
+      `[${CIRCLED}](?!${NO_ITEM})`,
+      '[・•●○◦■□◆▪※]',
+      '第?[0-9一二三四五六七八九十百]+[章節条項编款]',
+    ].join('|') +
+    ')',
+  'u',
+);
+
+/** …and the number in it. */
+const NUMBER = new RegExp(String.raw`[0-9a-zA-Z\u30a2-\u30f3]+|[${CIRCLED}]`, 'u');
+
+/** A line that ends with one of these may be the end of something; one that ends in a word goes on with the next. */
+const ENDED = /[\p{P}\p{S}]$/u;
+
+/**
+ * Whether a line begins an item of a list. The number in 「…notice of sixty」
+ * / 「(60) days…」 begins none: the line before it is full and stops in the
+ * middle of a sentence, and there is no (59) before. Asked where nothing
+ * about the lines themselves says that something new begins.
+ */
+function beginsItem(line: string, before: string, said: (label: string) => boolean): boolean {
+  const label = LABEL.exec(line)?.[0];
+  if (label === undefined) return false;
+  if (ENDED.test(before)) return true;
+  const number = NUMBER.exec(label)?.[0] ?? '';
+  const place = ordinal(number);
+  if (!place || (place.kind !== '1' && place.kind !== '①') || place.levels[0]! <= 1) return true;
+  const last = place.levels[0]! - 1;
+  return said(label.replace(number, place.kind === '①' ? CIRCLED[last]! : String(last)));
+}
 
 /** The first word of a run, as far as it can be told without a dictionary. */
 function firstWord(text: string): string {
   const first = [...text][0] ?? '';
-  if (isCjk(first)) return first;
+  if (isCjk(first) || CIRCLED.includes(first)) return first;
   const space = text.indexOf(' ');
   return space < 0 ? text : text.slice(0, space);
 }
@@ -115,9 +171,11 @@ function linesOf(page: readonly FlowRun[], lies: readonly (Lie | null)[], params
   return { lineOf, lines };
 }
 
+/** `separate`: each of `pages` is a text of its own, not the next page of one (the notes of a sheet). */
 export function buildStream(
   pages: readonly (readonly FlowRun[])[],
   params: FlowParams['stream'],
+  separate = false,
 ): Stream {
   const parts: string[] = [];
   let length = 0;
@@ -130,6 +188,8 @@ export function buildStream(
   let cell: number | null = null;
 
   for (const page of pages) {
+    /** The first line of the page is still to come. */
+    let first = true;
     const lies = page.map((run) => (run.text === '' ? null : lieOf(run)));
     const { lineOf, lines } = linesOf(page, lies, params);
 
@@ -151,8 +211,16 @@ export function buildStream(
           hard = gap > params.cellGap * size;
           if (hard) cell = lie.start;
         } else {
-          space = true;
-          if (HYPHENATED.test(last.text)) {
+          // What touches there, though each sign and figure may be a run of its own.
+          const line = parts.slice(-3).join('');
+          let next = run.text;
+          for (let n = r + 1; n < page.length && next.length < 2 && lineOf[n] === lineOf[r]; n++) {
+            const apart = lies[n]!.start - lies[n - 1]!.end > params.spaceGap * Math.max(page[n]!.size, page[n - 1]!.size);
+            if (apart || page[n]!.spaceBefore || page[n - 1]!.spaceAfter) break;
+            next += page[n]!.text;
+          }
+          space = last.spaceAfter || run.spaceBefore || !goesOn(line, next);
+          if (HYPHENATED.test(line)) {
             space = false;
             if (CONTINUES.test(run.text)) {
               // "exam-" / "ple": one word. The hyphen goes; where it was is kept.
@@ -174,7 +242,8 @@ export function buildStream(
           // After a row of a table, back to the left of where its last cell
           // began: the next row. (A cell's own text goes on below the cell.)
           const row = cell !== null && lie.turn === before.lie.turn && lie.start < cell - params.lineTolerance * size;
-          hard = sizes || apart || back || early || row || LABEL.test(run.text);
+          const laid = sizes || apart || back || early || row;
+          hard = laid || (separate && first) || beginsItem(run.text, last.text, (label) => parts.some((part) => part.includes(label)));
           cell = null;
         }
         if (space && (isCjk(last.text.at(-1)) || isCjk(run.text[0]))) space = false;
@@ -191,6 +260,7 @@ export function buildStream(
       parts.push(run.text);
       length += run.text.length;
       before = { run, lie, line };
+      first = false;
       spaced = false;
     });
   }

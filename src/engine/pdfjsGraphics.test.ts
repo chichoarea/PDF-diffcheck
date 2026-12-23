@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { contextOfItems, interpretOperators, type TextRun } from './pdfjsGraphics';
+import { contextOfItems as contextOf, interpretOperators, type TextLine, type TextRun } from './pdfjsGraphics';
 
 // The operator codes pdf.js 6 uses; the interpreter only ever sees this table.
 const OPS = {
@@ -20,7 +20,17 @@ const OPS = {
   endPath: 28,
   clip: 29,
   eoClip: 30,
+  beginText: 31,
+  setCharSpacing: 33,
+  setWordSpacing: 34,
+  setHScale: 35,
+  setLeading: 36,
+  setFont: 37,
   setTextRenderingMode: 38,
+  moveText: 40,
+  setLeadingMoveText: 41,
+  setTextMatrix: 42,
+  nextLine: 43,
   showText: 44,
   setStrokeColorN: 53,
   setFillColorN: 55,
@@ -314,6 +324,45 @@ describe('interpretOperators: layers and text', () => {
   });
 });
 
+describe('interpretOperators: where each character stands', () => {
+  /** Glyphs of 0.5 em, but for 「i」 (0.2) and "m" (0.8); a number moves the next one closer by that many thousandths. */
+  const shown = (...parts: (string | number)[]): Op => [
+    OPS.showText,
+    parts.flatMap((part): unknown[] =>
+      typeof part === 'number' ? [part] : [...part].map((unicode) => ({ unicode, width: unicode === 'i' ? 200 : unicode === 'm' ? 800 : 500, isSpace: unicode === ' ' })),
+    ),
+  ];
+  const at = (x: number, y: number): Op => [OPS.setTextMatrix, new Float32Array([1, 0, 0, 1, x, y])];
+  const letters = (...program: Op[]) => run([[OPS.beginText], [OPS.setFont, 'f', 10], ...program]).runs.map((one) => one.letters?.map((letter) => letter.map((v) => Math.round(v * 100) / 100)));
+
+  it('by the width of each, on the baseline', () => {
+    expect(letters(at(100, 700), shown('im1'))).toEqual([[[100, 300, 102, 300], [102, 300, 110, 300], [110, 300, 115, 300]]]);
+  });
+
+  it('…with what is set between them: kerning, letter spacing, word spacing, and narrow type', () => {
+    expect(letters(at(0, 1000), shown('1', -120, '1', 200, '1'))[0]).toEqual([[0, 0, 5, 0], [6.2, 0, 11.2, 0], [9.2, 0, 14.2, 0]]);
+    expect(letters(at(0, 1000), [OPS.setCharSpacing, 1], [OPS.setWordSpacing, 3], shown('1 1'))[0]).toEqual([[0, 0, 5, 0], [6, 0, 11, 0], [15, 0, 20, 0]]);
+    expect(letters(at(0, 1000), [OPS.setHScale, 50], [OPS.setCharSpacing, 2], shown('11'))[0]).toEqual([[0, 0, 2.5, 0], [3.5, 0, 6, 0]]);
+  });
+
+  it('…going on where the show before it ended, or where it was moved to', () => {
+    const out = letters(at(100, 700), shown('1'), shown('1'), [OPS.moveText, 50, -20], shown('1'), [OPS.setLeading, 12], [OPS.nextLine], shown('1'), [OPS.setLeadingMoveText, 0, -30], shown('1'), [OPS.nextLine], shown('1'));
+    expect(out.map((one) => one![0]!.slice(0, 2))).toEqual([[100, 300], [105, 300], [150, 320], [150, 332], [150, 362], [150, 392]]);
+  });
+
+  it('…under every transform, and each text begins anew', () => {
+    const turned: Op[] = [[OPS.save], [OPS.transform, 0, 2, -2, 0, 300, 400], [OPS.beginText], at(10, 5), shown('1'), [OPS.restore], [OPS.beginText], shown('1')];
+    expect(letters(at(100, 700), ...turned)).toEqual([[[290, 580, 290, 570]], [[0, 1000, 5, 1000]]]);
+  });
+
+  it('takes a ligature apart evenly, and says nothing of vertical writing or of glyphs of unknown width', () => {
+    const show = (...list: unknown[]): Op => [OPS.showText, list];
+    expect(letters(at(0, 1000), show({ unicode: 'ffi', width: 900 }))[0]).toEqual([[0, 0, 3, 0], [3, 0, 6, 0], [6, 0, 9, 0]]);
+    expect(letters(at(0, 1000), show({ unicode: '室', width: 1000, vmetric: [-1000, 500, 880] }))).toEqual([undefined]);
+    expect(letters(at(0, 1000), show({ unicode: '1' }))).toEqual([undefined]);
+  });
+});
+
 describe('contextOfItems', () => {
   const textRun = (chars: string, order: number, over: Partial<TextRun> = {}): TextRun => ({
     chars,
@@ -323,6 +372,9 @@ describe('contextOfItems', () => {
     clip: -1,
     ...over,
   });
+  /** An item as it lies: by itself, nothing but what it says. */
+  const item = (str: string, over: Partial<TextLine> = {}): TextLine => ({ str, x: 0, y: 0, angle: 0, size: 10, length: 0, ...over });
+  const contextOfItems = (items: readonly (string | TextLine)[], runs: readonly TextRun[]) => contextOf(items.map((one) => (typeof one === 'string' ? item(one) : one)), runs);
 
   it('matches items to operations one to one', () => {
     const out = contextOfItems(['910', '筋かい'], [textRun('910', 4), textRun('筋かい', 7, { clip: 2 })]);
@@ -347,6 +399,78 @@ describe('contextOfItems', () => {
   it('calls a joined item visible if any part of it is', () => {
     const out = contextOfItems(['AB'], [textRun('A', 1, { invisible: true, layerOn: false }), textRun('B', 2)]);
     expect(out[0]).toMatchObject({ invisible: false, layerOn: true });
+  });
+
+  it('keeps the clip of each part of a joined item, with how far along the item the part reaches', () => {
+    const runs = [
+      textRun('支持要領', 1, { clip: 3 }),
+      textRun('(一)', 2, { clip: 4 }),
+      textRun('参照。', 3, { clip: 5 }),
+    ];
+    const [out] = contextOfItems(['支持要領(一)参照。'], runs);
+    expect(out).toMatchObject({ order: 3, clip: 3 });
+    expect(out!.clips!.map(({ clip }) => clip)).toEqual([3, 4, 5]);
+    const [first, second, third] = out!.clips!;
+    expect(first!.from).toBe(0);
+    expect(first!.to).toBeCloseTo(second!.from);
+    expect(second!.to).toBeCloseTo(third!.from);
+    expect(third!.to).toBe(1);
+    // A bracket is narrower than a character of Japanese.
+    expect(first!.to).toBeGreaterThan(0.4);
+    expect(first!.to).toBeLessThan(0.5);
+  });
+
+  it('leaves out of these the parts that paint nothing, and says nothing of them where one clip is over all', () => {
+    const hidden = contextOfItems(['ABC'], [textRun('A', 1, { clip: 1, invisible: true }), textRun('B', 2, { clip: 2, layerOn: false }), textRun('C', 3, { clip: 7 })]);
+    expect(hidden[0]!.clips!.map(({ clip }) => clip)).toEqual([7]);
+    const one = contextOfItems(['AB'], [textRun('A', 1, { clip: 4 }), textRun('B', 2, { clip: 4 })]);
+    expect(one).toEqual([{ order: 2, layerOn: true, clip: 4, invisible: false }]);
+  });
+
+  const hundredths = (edges: readonly number[] | undefined) => edges?.map((edge) => Math.round(edge * 100));
+  /** Characters one after the other from x on, each as wide as told. */
+  const set = (x: number, ...widths: number[]): TextRun['letters'] =>
+    widths.map((width, n) => {
+      const from = x + widths.slice(0, n).reduce((sum, one) => sum + one, 0);
+      return [from, 50, from + width, 50] as const;
+    });
+
+  it('tells where in an item each character begins, and where the last ends', () => {
+    // "GRADE 80": the letters are wider than the digits; the space is what is left between them.
+    const [out] = contextOfItems([item('GRA 80', { x: 100, y: 50, length: 40 })], [textRun('GRA 80', 1, { letters: set(100, 8, 8, 6, 4, 7, 7) })]);
+    expect(hundredths(out!.edges)).toEqual([0, 20, 40, 55, 65, 83, 100]);
+  });
+
+  it('…also of one painted in several goes, set apart by no more than where they are', () => {
+    const runs = [textRun('GRA', 1, { letters: set(100, 8, 8, 6), clip: 3 }), textRun('80', 2, { letters: set(126, 7, 7), clip: 4 })];
+    const [out] = contextOfItems([item('GRA 80', { x: 100, y: 50, length: 40 })], runs);
+    expect(hundredths(out!.edges)).toEqual([0, 20, 40, 55, 65, 83, 100]);
+    // The clip of each reaches as far as it does.
+    expect(out!.clips).toEqual([{ from: 0, to: 0.65, clip: 3 }, { from: 0.65, to: 1, clip: 4 }]);
+  });
+
+  it('…and of one that ends with a space, which has what room is left', () => {
+    const [out] = contextOfItems([item('80 ', { x: 100, y: 50, length: 20 })], [textRun('80', 1, { letters: set(100, 7, 7) })]);
+    expect(hundredths(out!.edges)).toEqual([0, 35, 70, 100]);
+    // More than a space is not what is left.
+    expect(contextOfItems([item('80 ', { x: 100, y: 50, length: 40 })], [textRun('80', 1, { letters: set(100, 7, 7) })])[0]!.edges).toBeUndefined();
+  });
+
+  it('…and of one that reads up the page', () => {
+    const up = [[50, 100, 50, 90], [50, 90, 50, 85], [50, 85, 50, 80]] as const;
+    const [out] = contextOfItems([item('m1i', { x: 50, y: 100, angle: -90, length: 20 })], [textRun('m1i', 1, { letters: up })]);
+    expect(hundredths(out!.edges)).toEqual([0, 50, 75, 100]);
+  });
+
+  it('…but not where that is no place in the item, or no one knows', () => {
+    const runs = (letters: TextRun['letters']) => [textRun('80', 1, { letters })];
+    const edges = (line: Partial<TextLine>, letters: TextRun['letters']) => contextOfItems([item('80', { x: 100, y: 50, length: 14, ...line })], runs(letters))[0]!.edges;
+    expect(edges({}, set(100, 7, 7))).toEqual([0, 0.5, 1]);
+    expect(edges({}, undefined)).toBeUndefined();
+    expect(edges({ length: 0 }, set(100, 7, 7))).toBeUndefined();
+    expect(edges({ length: 28 }, set(100, 7, 7))).toBeUndefined();
+    expect(edges({ x: 90 }, set(100, 7, 7))).toBeUndefined();
+    expect(edges({ angle: 90 }, set(100, 7, 7))).toBeUndefined();
   });
 
   it('skips operations that produced no item and carries on', () => {

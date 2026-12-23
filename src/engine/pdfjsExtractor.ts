@@ -11,7 +11,8 @@ import type {
 import { toOpenError } from './openError';
 import { datesOf, type PdfDateReader } from './pdfjsDates';
 import { contextOfItems, interpretOperators, type OpsTable } from './pdfjsGraphics';
-import { toRawText, type PdfjsTextItem, type PdfjsTextStyle } from './pdfjsText';
+import { notedTexts, type PdfjsAnnotation } from './pdfjsNoted';
+import { toRawText, type PdfjsTextItem, type PdfjsTextStyle, type TextGeometry } from './pdfjsText';
 
 type GetDocument = typeof getDocument;
 type InitParameters = Exclude<Parameters<GetDocument>[0], string | URL | ArrayBuffer | ArrayBufferView>;
@@ -117,11 +118,13 @@ class PdfjsExtractionDocument implements ExtractionDocument {
     try {
       const viewport = page.getViewport({ scale: 1 }).transform as number[];
       this.#layers ??= this.#doc.getOptionalContentConfig();
-      const [content, operators, layers] = await Promise.all([
+      const [content, operators, layers, annotations] = await Promise.all([
         // Raw strings: Unicode normalisation is the pipeline's job (NFKC).
         page.getTextContent({ disableNormalization: true }),
         page.getOperatorList({ annotationMode: WITHOUT_ANNOTATIONS }),
         this.#layers,
+        // Only for what is noted beside a drawing: a page reads without it.
+        page.getAnnotations().catch(() => []) as Promise<PdfjsAnnotation[]>,
       ]);
 
       const graphics = interpretOperators(operators, this.#ops, viewport, (group) =>
@@ -129,23 +132,22 @@ class PdfjsExtractionDocument implements ExtractionDocument {
       );
 
       const styles = content.styles as Record<string, PdfjsTextStyle>;
-      const items: PdfjsTextItem[] = [];
+      const lines: TextGeometry[] = [];
       for (const item of content.items) {
-        if ('str' in item) items.push(item as PdfjsTextItem);
+        if ('str' in item) lines.push(toRawText(item as PdfjsTextItem, styles[item.fontName], viewport));
       }
       // Text positions come from the text content, how each run was painted
-      // from the operator list; the two are matched by their characters.
-      const contexts = contextOfItems(
-        items.map((item) => item.str),
-        graphics.runs,
-      );
+      // and where in it each character stands from the operator list; the two
+      // are matched by their characters.
+      const contexts = contextOfItems(lines, graphics.runs);
       let unplacedTexts = 0;
-      const texts: RawText[] = items.map((item, i) => {
+      const texts: RawText[] = lines.map(({ length: _, ...text }, i) => {
         const context = contexts[i];
-        if (!context && item.str.trim() !== '') unplacedTexts++;
-        return { ...toRawText(item, styles[item.fontName], viewport), ...(context ?? UNPLACED) };
+        if (!context && text.str.trim() !== '') unplacedTexts++;
+        return { ...text, ...(context ?? UNPLACED) };
       });
-      return { texts, paths: graphics.paths, clips: graphics.clips, unplacedTexts, images: graphics.images };
+      const noted = notedTexts(annotations, viewport);
+      return { texts, paths: graphics.paths, clips: graphics.clips, unplacedTexts, images: graphics.images, ...(noted.length > 0 ? { noted } : {}) };
     } finally {
       page.cleanup();
     }

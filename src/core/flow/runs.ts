@@ -1,6 +1,6 @@
 import type { RawText } from '../engine';
 import type { Rect } from '../geometry';
-import { normalizeString } from '../normalize';
+import { CIRCLED, normalizeString } from '../normalize';
 
 // What the flowing-text comparison reads of a page: its visible text runs, in
 // the order the file has them. That order is taken as the reading order;
@@ -18,6 +18,13 @@ export interface FlowRun {
   /** Baseline direction in degrees, clockwise on screen. */
   angle: number;
   size: number;
+  /**
+   * How far along the run each character of `text` begins, from 0 to 1, and
+   * the end of the last: where the engine tells, or else where the text is not
+   * written as it reads (「ＧＶ」 reads "GV", and takes the room of two
+   * ideographs).
+   */
+  edges?: readonly number[];
 }
 
 export type { PageSpan as Span } from '../report';
@@ -26,17 +33,47 @@ export function flowRuns(texts: readonly RawText[], page: number): FlowRun[] {
   const runs: FlowRun[] = [];
   for (const raw of texts) {
     if (raw.str === '') continue;
+    const text = normalizeString(raw.str);
+    const edges = raw.edges || raw.str !== text ? edgesOf(raw, text) : undefined;
     runs.push({
       page,
-      text: normalizeString(raw.str),
+      text,
       spaceBefore: /^\s/u.test(raw.str),
       spaceAfter: /\s$/u.test(raw.str),
       bbox: raw.bbox,
       angle: raw.angle,
       size: raw.size,
+      ...(edges && { edges }),
     });
   }
   return runs;
+}
+
+/** A character with the marks that go with it (「ｶﾞ」). */
+const WRITTEN = /[^][\p{M}\uff9e\uff9f]*/gu;
+/** Written one em wide, though what it reads may be Latin: 「Ａ」, 「①」, 「㎡」, 「℃」, 「Ⅱ」. */
+const FULL_WIDTH = /[\u2100-\u218f\u2460-\u24ff\u3200-\u33ff\uff01-\uff60\uffe0-\uffe6]/u;
+const HALF_WIDTH = /[\uff61-\uff9f]/u;
+
+/** See `FlowRun.edges`; undefined where what is written cannot be followed in what it reads. */
+function edgesOf({ str, edges: known }: RawText, text: string): number[] | undefined {
+  const written = str.trim();
+  const before = str.length - str.trimStart().length;
+  const edges: number[] = [];
+  let end = 0;
+  for (const { 0: piece, index } of written.matchAll(WRITTEN)) {
+    const start = known ? known[before + index]! : end;
+    end = known ? known[before + index + piece.length]! : start + (HALF_WIDTH.test(piece) ? piece.length * 0.5 : FULL_WIDTH.test(piece) ? 1 : widthOf(piece));
+    // Of the spaces, some are left out of what is read.
+    const read = normalizeString(piece) || (text[edges.length] === ' ' ? ' ' : '');
+    // And one is read that is not written: 「5½」 is 5 1/2.
+    if (text[edges.length] === ' ' && read !== ' ') edges.push(start);
+    if (!text.startsWith(read, edges.length)) return undefined;
+    for (let n = 0; n < read.length; n++) edges.push(start + (n / read.length) * (end - start));
+  }
+  if (edges.length !== text.length || end === 0) return undefined;
+  const whole = known ? 1 : end;
+  return [...edges, end].map((edge) => edge / whole);
 }
 
 /** Japanese and Chinese characters, which are written without spaces between words. */
@@ -59,7 +96,7 @@ export interface Lie {
   thick: number;
 }
 
-export function lieOf(run: FlowRun): Lie {
+export function lieOf(run: Pick<FlowRun, 'angle' | 'bbox'>): Lie {
   const quarter = Math.round(run.angle / 90);
   const turn = Math.abs(run.angle - quarter * 90) <= 1 ? ((quarter % 4) + 4) % 4 : 0;
   const { x, y, width, height } = run.bbox;
@@ -78,7 +115,7 @@ export function lieOf(run: FlowRun): Lie {
 /** How wide a text is, in units of its size, roughly: enough to place a word in its run. */
 export function widthOf(text: string): number {
   let width = 0;
-  for (const char of text) width += isCjk(char) ? 1 : char === ' ' ? 0.3 : 0.55;
+  for (const char of text) width += isCjk(char) || CIRCLED.includes(char) ? 1 : char === ' ' ? 0.3 : 0.55;
   return width;
 }
 
@@ -86,8 +123,8 @@ export function widthOf(text: string): number {
 export function partOf(run: FlowRun, from: number, to: number): Rect {
   const whole = widthOf(run.text);
   if (whole === 0 || (from <= 0 && to >= run.text.length)) return run.bbox;
-  const a = widthOf(run.text.slice(0, from)) / whole;
-  const b = widthOf(run.text.slice(0, to)) / whole;
+  const reach = (at: number) => run.edges?.[at] ?? widthOf(run.text.slice(0, at)) / whole;
+  const [a, b] = [reach(from), reach(to)];
   const { x, y, width, height } = run.bbox;
   switch (lieOf(run).turn) {
     case 1:

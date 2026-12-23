@@ -31,6 +31,12 @@ describe('toRawText', () => {
     expect(t.bbox.height).toBeCloseTo(10); // 0.8 up + 0.2 down
   });
 
+  it('tells how far the text runs along its baseline, whichever way it goes', () => {
+    expect(toRawText(item([10, 0, 0, 10, 100, 700]), style, upright).length).toBeCloseTo(30);
+    expect(toRawText(item([6, 8, -8, 6, 100, 700]), style, upright).length).toBeCloseTo(30);
+    expect(toRawText(item([10, 0, 0, 10, 100, 700], 10, 30), { ...style, vertical: true }, [0, 2, 2, 0, 0, 0]).length).toBeCloseTo(60);
+  });
+
   it('handles text drawn rotated: reading upwards is -90° on screen', () => {
     const t = toRawText(item([0, 10, -10, 0, 400, 500]), style, upright);
     expect(t.x).toBeCloseTo(400);
@@ -64,11 +70,22 @@ describe('toRawText', () => {
   });
 
   it('boxes vertical writing as a column running down from the origin', () => {
-    const t = toRawText(item([10, 0, 0, 10, 100, 700], 30, 10), { ...style, vertical: true }, upright);
+    // Of vertical writing pdf.js says its size as the width and how far it runs as the height.
+    const t = toRawText(item([10, 0, 0, 10, 100, 700], 10, 30), { ...style, vertical: true }, upright);
     expect(t.bbox.x).toBeCloseTo(95);
     expect(t.bbox.width).toBeCloseTo(10);
     expect(t.bbox.y).toBeCloseTo(100);
     expect(t.bbox.height).toBeCloseTo(30);
+    expect(t.size).toBeCloseTo(10);
+    expect(t.angle).toBeCloseTo(90); // reads down the page
+  });
+
+  it('boxes vertical writing on a turned page: down the sheet as it is drawn, across it as it is shown', () => {
+    const t = toRawText(item([10, 0, 0, 10, 100, 700], 10, 30), { ...style, vertical: true }, rotated90);
+    expect(t.bbox.width).toBeCloseTo(30);
+    expect(t.bbox.height).toBeCloseTo(10);
+    expect(Math.abs(t.angle)).toBeCloseTo(180); // reads to the left
+    expect(t.size).toBeCloseTo(10);
   });
 
   it('survives a degenerate text matrix', () => {

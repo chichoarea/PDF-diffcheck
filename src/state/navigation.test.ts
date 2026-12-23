@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import type { ChangeItem, ChangeKind } from '../core/report';
-import { groupItems, listRows, listedItems, nextUnreviewed, stepFromPage, stepItem, visibleRows } from './navigation';
+import type { ChangeItem, ChangeKind, ReviewStatus } from '../core/report';
+import {
+  groupItems,
+  listRows,
+  rowTops,
+  listedItems,
+  nextUnreviewed,
+  scrollForFilter,
+  scrollToRow,
+  stepFromPage,
+  stepItem,
+  visibleRows,
+} from './navigation';
 
 const item = (id: string, page: number, kind: ChangeKind = 'changed'): ChangeItem => ({
   id,
@@ -163,6 +174,12 @@ describe('nextUnreviewed', () => {
     const listed = [item('a', 0), reviewed('b', 0), reviewed('c', 1)];
     expect(nextUnreviewed(listed, 'c')!.id).toBe('a');
   });
+  it('passes over the items it is told to: those just marked, or about to be', () => {
+    const listed = [item('a', 0), item('b', 0), item('c', 0), item('d', 1)];
+    expect(nextUnreviewed(listed, 'b', undefined, new Set(['b', 'c']))!.id).toBe('d');
+    expect(nextUnreviewed(listed, 'b', undefined, new Set(['b', 'c', 'd']))!.id).toBe('a');
+    expect(nextUnreviewed(listed, null, undefined, new Set(['a', 'b', 'c', 'd']))).toBeNull();
+  });
   it('is nothing when everything else is reviewed', () => {
     const listed = [reviewed('a', 0), item('b', 0)];
     expect(nextUnreviewed(listed, 'b')).toBeNull();
@@ -205,22 +222,97 @@ describe('listRows', () => {
       [2, 0],
     ]);
   });
+
+  it('says on each heading how many items of its group need something done', () => {
+    // Six of nine readers took "Reviewed" over an item that needs action to mean that it was dealt with.
+    const as = (id: string, page: number, status: ReviewStatus): ChangeItem => ({ ...item(id, page), review: { status, note: '' } });
+    const rows = listRows(
+      groupItems([as('a', 0, 'rejected'), as('b', 0, 'approved'), as('c', 0, 'rejected'), as('d', 2, 'dismissed'), as('e', 3, 'unreviewed')]),
+    );
+    expect(rows.filter((row) => row.item === null).map((row) => [row.page, row.open, row.needsAction])).toEqual([
+      [0, 0, 2],
+      [2, 0, 0],
+      [3, 1, 0],
+    ]);
+  });
+});
+
+/** Rows 30 high, one under the other. */
+const even = (count: number) => Array.from({ length: count + 1 }, (_, n) => 30 * n);
+const at = (row: number) => ({ top: 30 * row, height: 30 });
+
+describe('rowTops', () => {
+  it('stacks the rows, each as high as it is', () => {
+    const rows = listRows(groupItems([item('a', 0), item('b', 0), item('c', 2)]));
+    const heightOf = ({ item: of }: { item: ChangeItem | null }) => (of ? 46 : 30);
+    expect(rowTops(rows, heightOf)).toEqual([0, 30, 76, 122, 152, 198]);
+    expect(rowTops([], heightOf)).toEqual([0]);
+  });
+});
+
+describe('scrollToRow', () => {
+  // The head is 120 high, the fixed part 200; the pane shows 560: twelve rows of 30 under the fixed part.
+  const pane = (scrollTop: number) => ({ scrollTop, height: 560, head: 120, sticky: 200 });
+
+  it('leaves the list where it is while the row is in sight', () => {
+    // Scrolled to 420, rows 10 to 21 are under the fixed part, the first of them under the pinned heading.
+    expect(scrollToRow(pane(420), at(11), 30)).toBeNull();
+    expect(scrollToRow(pane(420), at(21), 30)).toBeNull();
+    expect(scrollToRow(pane(0), at(0), 30)).toBeNull();
+  });
+  it('brings a row from above right under the pinned heading', () => {
+    expect(scrollToRow(pane(420), at(10), 30)).toBe(390);
+    expect(scrollToRow(pane(420), at(1), 30)).toBe(120);
+  });
+  it('brings a row from below to the bottom edge', () => {
+    expect(scrollToRow(pane(420), at(22), 30)).toBe(450);
+    expect(scrollToRow(pane(0), at(8), 30)).toBe(30);
+  });
+});
+
+describe('scrollForFilter', () => {
+  const pane = (scrollTop: number) => ({ scrollTop, height: 560, head: 120, sticky: 200 });
+
+  it('starts a list that got shorter at its top, also with the selected item further down in it', () => {
+    // A tester marked seven, the last of them still selected, and asked for those: the list stood
+    // 24 px down, the first of the seven under the pinned heading, and was read as six.
+    expect(scrollForFilter(pane(144.5), at(10), false, 30)).toBe(120);
+    expect(scrollForFilter(pane(4000), at(60), false, 30)).toBe(120);
+    expect(scrollForFilter(pane(4000), undefined, false, 30)).toBe(120);
+  });
+  it('keeps the selected item in sight in a list that got longer', () => {
+    expect(scrollForFilter(pane(120), at(60), true, 30)).toBe(1590);
+    expect(scrollForFilter(pane(1590), at(60), true, 30)).toBeNull();
+    expect(scrollForFilter(pane(1590), undefined, true, 30)).toBe(120);
+  });
+  it('leaves the list while its head is in sight: what was just pressed would move from under the mouse', () => {
+    expect(scrollForFilter(pane(0), at(60), false, 30)).toBeNull();
+    expect(scrollForFilter(pane(119), at(60), true, 30)).toBeNull();
+  });
 });
 
 describe('visibleRows', () => {
   it('gives the rows in sight and a few around them', () => {
     // Rows 30 high; scrolled to 300 in a pane 120 high: rows 10 to 13 show.
-    expect(visibleRows({ top: 300, height: 120 }, 30, 1000, 5)).toEqual({ from: 5, to: 19 });
+    expect(visibleRows({ top: 300, height: 120 }, even(1000), 5)).toEqual({ from: 5, to: 19 });
   });
 
   it('counts a row that is only partly in sight', () => {
-    expect(visibleRows({ top: 315, height: 100 }, 30, 1000, 0)).toEqual({ from: 10, to: 14 });
+    expect(visibleRows({ top: 315, height: 100 }, even(1000), 0)).toEqual({ from: 10, to: 14 });
   });
 
   it('stays within the list', () => {
-    expect(visibleRows({ top: 0, height: 120 }, 30, 1000, 5)).toEqual({ from: 0, to: 9 });
-    expect(visibleRows({ top: 29_900, height: 120 }, 30, 1000, 5)).toEqual({ from: 991, to: 1000 });
-    expect(visibleRows({ top: 0, height: 600 }, 30, 3, 5)).toEqual({ from: 0, to: 3 });
-    expect(visibleRows({ top: 0, height: 0 }, 30, 0, 5)).toEqual({ from: 0, to: 0 });
+    expect(visibleRows({ top: 0, height: 120 }, even(1000), 5)).toEqual({ from: 0, to: 9 });
+    expect(visibleRows({ top: 29_900, height: 120 }, even(1000), 5)).toEqual({ from: 991, to: 1000 });
+    expect(visibleRows({ top: 0, height: 600 }, even(3), 5)).toEqual({ from: 0, to: 3 });
+    expect(visibleRows({ top: 0, height: 0 }, even(0), 5)).toEqual({ from: 0, to: 0 });
+  });
+
+  it('knows rows of different heights', () => {
+    const tops = [0, 30, 76, 122, 152, 198];
+    expect(visibleRows({ top: 0, height: 76 }, tops, 0)).toEqual({ from: 0, to: 2 });
+    expect(visibleRows({ top: 75, height: 48 }, tops, 0)).toEqual({ from: 1, to: 4 });
+    expect(visibleRows({ top: 76, height: 46 }, tops, 0)).toEqual({ from: 2, to: 3 });
+    expect(visibleRows({ top: 400, height: 46 }, tops, 0)).toEqual({ from: 5, to: 5 });
   });
 });

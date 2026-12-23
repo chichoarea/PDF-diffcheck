@@ -1,9 +1,28 @@
 import { largestComponent, matchSparse, type Edge } from './assignment';
 import { center, distance, intersectionArea, type Point, type Rect } from './geometry';
+import { lettersOf } from './letters';
 import type { TextEntity } from './normalize';
 import type { TextDiffParams } from './params';
 
 type Pair = [oldIndex: number, newIndex: number];
+
+/** No letter of the one is in the other, and they are not a figure each: 「ダブルナット」 and 「ウ」. */
+const isUnlike = (a: string, b: string) =>
+  !(/\p{Nd}/u.test(a) && /\p{Nd}/u.test(b)) && ![...a].some((letter) => letter.trim() !== '' && b.includes(letter));
+
+/** What is written beside the digits of a figure: 「φ600」 and 「φ1,100」 are of one kind. Null for what is no figure. */
+const kindOf = (text: string) => (/\p{Nd}/u.test(text) ? text.replace(/[\p{Nd}\s.,]+/gu, '') : null);
+
+/** Whether a text is set where another one was, in its place on its line; `box`: that one's. */
+function isSetWhere(box: Rect, was: TextEntity, is: TextEntity, reach: number): boolean {
+  const quarter = Math.round(was.angle / 90);
+  const apart = (a: number, b: number) => Math.abs(a - b) <= reach;
+  if (Math.abs(was.angle - 90 * quarter) > 1) return apart(box.x - was.bbox.x + was.x, is.x) && apart(box.y - was.bbox.y + was.y, is.y);
+  const now = is.bbox;
+  const [along, length, across, height] = quarter % 2 === 0 ? (['x', 'width', 'y', 'height'] as const) : (['y', 'height', 'x', 'width'] as const);
+  if (!apart(box[across] + box[height] / 2, now[across] + now[height] / 2)) return false;
+  return [0, 0.5, 1].some((share) => apart(box[along] + share * box[length], now[along] + share * now[length]));
+}
 
 // Bounds on the search for blocks that moved, whatever the page holds: a
 // label with more equals than this is left out of it, and only the busiest
@@ -20,7 +39,7 @@ export interface TextDiff {
    * rescaled around it.
    */
   kept: Pair[];
-  /** Same content and style, different place: 移動のみ. */
+  /** Same content and style, different place: 移動のみ. Also in its place, but with other spaces between its letters. */
   moved: Pair[];
   /** Different content (or style) in the same place. */
   changed: Pair[];
@@ -55,7 +74,10 @@ export interface TextDiff {
  *        `changePenalty` if the style differs (it is then a change),
  *      - overlapping boxes with different content cost `changePenalty` plus
  *        the distance between their centres (overlapping as they are, or as
- *        carried along by one of the blocks that moved),
+ *        carried along by one of the blocks that moved); with nothing in
+ *        common, they must be set in the same place,
+ *      - so do two figures that took each other's place in a row of
+ *        dimensions (see besideEachOther),
  *      - leaving an item unmatched costs the page diagonal, so a pairing is
  *        always preferred to a delete + add when one is allowed.
  */
@@ -135,7 +157,7 @@ export function diffText(
     }
     // Every way a label could have gone to an equal one.
     const ways: { i: number; j: number; x: number; y: number }[] = [];
-    const bins = new Map<string, number>();
+    const bins = new Map<string, { count: number; kx: number; ky: number }>();
     for (const i of restOld) {
       const a = older[i]!;
       const twins = newByContent.get(a.text);
@@ -145,18 +167,22 @@ export function diffText(
         if (!sameStyle(i, b)) continue;
         const way = { i, j, x: b.x - a.x, y: b.y - a.y };
         ways.push(way);
-        const key = `${Math.round(way.x / (2 * tol))},${Math.round(way.y / (2 * tol))}`;
-        bins.set(key, (bins.get(key) ?? 0) + 1);
+        const [kx, ky] = [Math.round(way.x / (2 * tol)), Math.round(way.y / (2 * tol))];
+        const key = `${kx},${ky}`;
+        const bin = bins.get(key);
+        if (bin) bin.count++;
+        else bins.set(key, { count: 1, kx, ky });
       }
     }
-    const busiest = [...bins]
-      .filter(([, n]) => n >= params.minBlock)
-      .sort((p, q) => q[1] - p[1] || (p[0] < q[0] ? -1 : 1))
+    // Of as many labels each, the one that went the shorter way first: a note
+    // that is on the sheet twice is not taken for the other one of the two.
+    const busiest = [...bins.values()]
+      .filter(({ count }) => count >= params.minBlock)
+      .sort((p, q) => q.count - p.count || Math.hypot(p.kx, p.ky) - Math.hypot(q.kx, q.ky) || p.kx - q.kx || p.ky - q.ky)
       .slice(0, MAX_BLOCKS);
     const goneOld = new Set<number>();
     const goneNew = new Set<number>();
-    for (const [key] of busiest) {
-      const [kx, ky] = key.split(',').map(Number) as [number, number];
+    for (const { kx, ky } of busiest) {
       const free = ways.filter(
         (w) =>
           !goneOld.has(w.i) &&
@@ -192,29 +218,38 @@ export function diffText(
   }
 
   // ---- Level 3: moved / changed / removed / added ----
+  const letters = { old: older.map(({ text }) => lettersOf(text)), new: newer.map(({ text }) => lettersOf(text)) };
   const restNewByText = new Map<string, number[]>();
   restNew.forEach((j, col) => {
-    const list = restNewByText.get(newer[j]!.text);
+    const list = restNewByText.get(letters.new[j]!);
     if (list) list.push(col);
-    else restNewByText.set(newer[j]!.text, [col]);
+    else restNewByText.set(letters.new[j]!, [col]);
   });
+
+  const restOldTexts = new Set(restOld.map((i) => letters.old[i]!));
 
   const changeEdges: Edge[] = [];
   const moveEdges: Edge[] = [];
   const places = [{ x: 0, y: 0 }, ...shifts];
+  const inRow = besideEachOther(older, newer, restOld, restNew, places, params);
   restOld.forEach((i, row) => {
     const a = older[i]!;
     /**
      * What it costs to read b as standing in a's place — where a is in the
      * drawing, where a block that moved would have carried it, or where a
-     * was on the sheet; null if b is in none of those places.
+     * was on the sheet; null if b is in none of those places. `elsewhere`:
+     * the one or the other is on the other sheet too, so that nothing says it
+     * was replaced but that the two lie there.
      */
-    const inPlace = (b: TextEntity): number | null => {
+    const inPlace = (b: TextEntity, elsewhere = false): number | null => {
       const middleB = center(b.bbox);
+      const unlike = isUnlike(a.text, b.text);
+      if (unlike && elsewhere) return null;
       let cost: number | null = null;
       const tryAt = (box: Rect) => {
         const smaller = Math.min(box.width * box.height, b.bbox.width * b.bbox.height);
         if (smaller <= 0 || intersectionArea(box, b.bbox) / smaller < params.changeOverlap) return;
+        if (unlike && !isSetWhere(box, a, b, params.setTolerance * Math.min(a.size, b.size))) return;
         const d = distance(center(box), middleB);
         if (cost === null || d < cost) cost = d;
       };
@@ -222,9 +257,10 @@ export function diffText(
       if (original !== older) tryAt(original[i]!.bbox);
       return cost === null ? null : params.changePenalty + cost;
     };
+    const besides = inRow.get(i);
     // The same content, wherever it is now: moved if it looks the same,
     // changed if it does not (set in another size, or turned).
-    for (const col of restNewByText.get(a.text) ?? []) {
+    for (const col of restNewByText.get(letters.old[i]!) ?? []) {
       const b = newer[restNew[col]!]!;
       if (sameStyle(i, b)) {
         moveEdges.push({ row, col, cost: distance(a, b) });
@@ -237,10 +273,13 @@ export function diffText(
     // Other content in its place.
     restNew.forEach((j, col) => {
       const b = newer[j]!;
-      if (a.text === b.text) return;
+      if (letters.old[i] === letters.new[j]) return;
       const angle = Math.abs(a.angle - b.angle);
       if (Math.min(angle, 360 - angle) > params.angleTolerance) return;
-      const cost = inPlace(b);
+      const besideIt = besides?.get(j);
+      const cost =
+        inPlace(b, restNewByText.has(letters.old[i]!) || restOldTexts.has(letters.new[j]!)) ??
+        (besideIt !== undefined && sameStyle(i, b) ? params.changePenalty + besideIt : null);
       if (cost !== null) changeEdges.push({ row, col, cost });
     });
   });
@@ -265,9 +304,7 @@ export function diffText(
   for (const [row, col] of level2.pairs) {
     const i = restOld[row]!;
     const j = restNew[col]!;
-    const a = older[i]!;
-    const b = newer[j]!;
-    (a.text === b.text && sameStyle(i, b) ? moved : changed).push([i, j]);
+    (letters.old[i] === letters.new[j] && sameStyle(i, newer[j]!) ? moved : changed).push([i, j]);
   }
 
   return {
@@ -279,4 +316,76 @@ export function diffText(
     added: level2.unmatchedCols.map((col) => restNew[col]!),
     gate,
   };
+}
+
+/**
+ * The figures of a row of dimensions stand in the middle between their ticks:
+ * once a wall between two of them was moved, there are two others, each a
+ * little further along the line. Of the figures that are left over, those side
+ * by side on a line — no other text and no wide gap between them, all of one
+ * kind — are paired in their order where there are as many old ones as new
+ * ones. (Where one became two, nothing says which of them it is.) By old and
+ * new index: how far apart they are.
+ */
+function besideEachOther(
+  older: readonly TextEntity[],
+  newer: readonly TextEntity[],
+  restOld: readonly number[],
+  restNew: readonly number[],
+  places: readonly Point[],
+  params: TextDiffParams,
+): Map<number, Map<number, number>> {
+  interface Entry {
+    from: number;
+    to: number;
+    across: number;
+    size: number;
+    kind: string | null;
+    /** Index of a figure that is left over; null for any other text of the new page. */
+    old: number | null;
+    new: number | null;
+  }
+  const pairs = new Map<number, Map<number, number>>();
+  const figures = { old: restOld.filter((i) => kindOf(older[i]!.text) !== null), new: restNew.filter((j) => kindOf(newer[j]!.text) !== null) };
+  if (figures.old.length === 0 || figures.new.length === 0) return pairs;
+  const left = new Set(figures.new);
+
+  for (const quarter of [0, 1, 2, -1]) {
+    const isTurned = ({ angle }: TextEntity) => Math.abs(((angle - 90 * quarter + 540) % 360) - 180) <= 1;
+    const [along, length, side, height] = quarter % 2 === 0 ? (['x', 'width', 'y', 'height'] as const) : (['y', 'height', 'x', 'width'] as const);
+    const entry = ({ text, bbox, size }: TextEntity, at: Point, index: Pick<Entry, 'old' | 'new'>): Entry => {
+      const from = bbox[along] + at[along];
+      return { from, to: from + bbox[length], across: bbox[side] + at[side] + bbox[height] / 2, size, kind: kindOf(text), ...index };
+    };
+    const none = { x: 0, y: 0 };
+    const now = newer.flatMap((b, j) => (isTurned(b) ? [entry(b, none, { old: null, new: left.has(j) ? j : null })] : []));
+    if (!now.some((e) => e.new !== null)) continue;
+    const turned = figures.old.filter((i) => isTurned(older[i]!));
+    for (const place of places) {
+      const all = [...now, ...turned.map((i) => entry(older[i]!, place, { old: i, new: null }))].sort((p, q) => p.across - q.across);
+      all.forEach((start, k) => {
+        if (start.old === null) return;
+        const reach = params.setTolerance * start.size;
+        let [first, last] = [k, k];
+        while (first > 0 && start.across - all[first - 1]!.across <= reach) first--;
+        while (last + 1 < all.length && all[last + 1]!.across - start.across <= reach) last++;
+        const line = all.slice(first, last + 1).sort((p, q) => p.from + p.to - q.from - q.to);
+        const isNext = (one: Entry | undefined, gap: (one: Entry) => number) =>
+          one !== undefined && (one.old !== null || one.new !== null) && one.kind === start.kind && gap(one) <= params.rowGap * start.size;
+        let [from, to] = [line.indexOf(start), line.indexOf(start)];
+        while (isNext(line[from - 1], (one) => line[from]!.from - one.to)) from--;
+        while (isNext(line[to + 1], (one) => one.from - line[to]!.to)) to++;
+        const run = line.slice(from, to + 1);
+        const [was, is] = [run.filter((one) => one.old !== null), run.filter((one) => one.new !== null)];
+        if (was.length !== is.length) return;
+        const b = is[was.indexOf(start)]!;
+        const apart = Math.abs(start.from + start.to - b.from - b.to) / 2;
+        if (Math.max(start.from, b.from) - Math.min(start.to, b.to) > params.rowGap * start.size) return;
+        const known = pairs.get(start.old) ?? new Map<number, number>();
+        known.set(b.new!, Math.min(apart, known.get(b.new!) ?? Infinity));
+        pairs.set(start.old, known);
+      });
+    }
+  }
+  return pairs;
 }

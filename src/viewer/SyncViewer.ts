@@ -74,7 +74,7 @@ const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2
  */
 export class SyncViewer {
   readonly #panes: Pane[];
-  readonly #onPick: (id: string) => void;
+  readonly #onPick: (id: string, event: PointerEvent) => void;
   /** What "fitted" is: all of the page, or its width from the top (a document to read). */
   readonly #fitTo: 'page' | 'width';
   readonly #onTurn: ((step: 1 | -1) => void) | null;
@@ -87,6 +87,7 @@ export class SyncViewer {
   #settleTimer: ReturnType<typeof setTimeout> | undefined;
   #animation = 0;
   #selected: string | null = null;
+  #picked: ReadonlySet<string> = new Set();
   /** The turn of the wheel going on, for a document. */
   #gesture: WheelGesture | null = null;
   /** Applied once the panes have a size. */
@@ -106,7 +107,8 @@ export class SyncViewer {
   constructor(
     panes: HTMLElement[],
     options: {
-      onPick: (id: string) => void;
+      /** A marker pressed, with the click that did: the keys held are the reader's. */
+      onPick: (id: string, event: PointerEvent) => void;
       fit?: 'page' | 'width';
       onTurn?: (step: 1 | -1) => void;
     },
@@ -165,9 +167,11 @@ export class SyncViewer {
     });
   }
 
-  setSelected(id: string | null): void {
+  /** The item selected, and those picked to be marked in one go: they stand out alike. */
+  setSelected(id: string | null, picked: ReadonlySet<string>): void {
     this.#selected = id;
-    for (const pane of this.#panes) for (const layer of pane.layers) layer.marks.setSelected(id);
+    this.#picked = picked;
+    for (const pane of this.#panes) for (const layer of pane.layers) layer.marks.setSelected(id, picked);
   }
 
   flash(id: string): void {
@@ -271,7 +275,7 @@ export class SyncViewer {
         const { content } = layer;
         layer.surface.show(content?.source ?? null, this.#paneSize, window.devicePixelRatio);
         layer.marks.setPage(layer.surface.bounds);
-        layer.marks.setSelected(this.#selected);
+        layer.marks.setSelected(this.#selected, this.#picked);
       }
       this.#applyVisibility(pane);
     }
@@ -358,7 +362,7 @@ export class SyncViewer {
     this.#animation = 0;
   }
 
-  #pick(pane: Pane, at: { x: number; y: number }): void {
+  #pick(pane: Pane, at: { x: number; y: number }, event: PointerEvent): void {
     const layer = pane.layers[this.#shown(pane)];
     if (!layer?.content) return;
     const layerView = composeView(this.#view, layer.content.frame);
@@ -367,7 +371,7 @@ export class SyncViewer {
       toPagePoint(layerView, at),
       PICK_SLOP_PX / layerView.scale,
     );
-    if (id !== null) this.#onPick(id);
+    if (id !== null) this.#onPick(id, event);
   }
 
   #listen(pane: Pane): void {
@@ -430,7 +434,7 @@ export class SyncViewer {
         const click = drag.travelled < CLICK_SLOP_PX;
         drag = null;
         delete el.dataset.dragging;
-        if (click) this.#pick(pane, local(event));
+        if (click) this.#pick(pane, local(event), event);
       },
       { signal },
     );

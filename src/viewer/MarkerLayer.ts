@@ -1,16 +1,22 @@
 import type { Rect, Size } from '../core/geometry';
-import { mergeOverlapping, type Marker } from './markers';
+import { labelSpots } from './labels';
+import { mergeOverlapping, overlaps, type Marker } from './markers';
 import type { ViewTransform } from './viewMath';
 
 const SVG = 'http://www.w3.org/2000/svg';
 
 // Frames sit a little outside the text they mark, in page points.
 const PAD = 2;
-// An old-value label is as tall as this on screen whatever the zoom. It is
-// shown once its marker is as tall: on a page seen from further away it
-// would be bigger than the text it is about and lie over the text around it.
-// The label of the selected item is shown at any zoom.
-const LABEL_MIN_PX = 18;
+/** An old-value label is as tall as this on screen whatever the zoom (.marker-label)… */
+const LABEL_HEIGHT = 18;
+/** …and no wider than this. */
+const LABEL_MAX_WIDTH = 320;
+
+/** The old value beside a marker: all of it, and what of it differs. */
+interface Label {
+  marker: Marker;
+  texts: { el: HTMLDivElement; width: number }[];
+}
 
 export const pad = (r: Rect): Rect => ({
   x: r.x - PAD,
@@ -54,11 +60,19 @@ let hatchCount = 0;
  * Shapes live in page coordinates inside one group, so following the view is
  * a single attribute update; strokes keep their on-screen width
  * (non-scaling-stroke, see app.css). Old-value labels are HTML at a fixed
- * size, placed in pane pixels.
+ * size, placed in pane pixels: page by page only where there is room for them
+ * at this zoom, so that they cover nothing (see labelSpots).
  */
 export class MarkerLayer {
   readonly #svg: SVGSVGElement;
   readonly #group: SVGGElement;
+  /**
+   * Takes the colours out of what did not change (see .veil-grey in app.css).
+   * An svg of its own: a blend mode reaches no further than the svg it is in,
+   * and the page is under it.
+   */
+  readonly #grey: SVGSVGElement;
+  readonly #greyGroup: SVGGElement;
   /** The diagonal hatch that fills 未説明 regions. */
   readonly #hatch: SVGPatternElement;
   readonly #labels: HTMLDivElement;
@@ -67,8 +81,12 @@ export class MarkerLayer {
   #dim = false;
   /** The shapes of each item: several where its text runs over several lines. */
   #frames = new Map<string, SVGElement[]>();
-  #labelEls: { marker: Marker; el: HTMLDivElement }[] = [];
+  #labelsOf: Label[] = [];
+  /** Labels whose width is not known yet: it is only there once they are drawn. */
+  #unmeasured = false;
   #selected: string | null = null;
+  /** Drawn like the selected one: the items picked to be marked in one go. */
+  #picked: ReadonlySet<string> = new Set();
   #view: ViewTransform = { scale: 1, tx: 0, ty: 0 };
   #pane: Size = { width: 0, height: 0 };
   #visible = true;
@@ -90,9 +108,12 @@ export class MarkerLayer {
     const defs = svg('defs', {});
     defs.append(this.#hatch);
     this.#svg.append(defs, this.#group);
+    this.#grey = svg('svg', { class: 'markers veil-grey' });
+    this.#greyGroup = svg('g', {});
+    this.#grey.append(this.#greyGroup);
     this.#labels = document.createElement('div');
     this.#labels.className = 'marker-labels';
-    host.append(this.#svg, this.#labels);
+    host.append(this.#grey, this.#svg, this.#labels);
   }
 
   get markers(): readonly Marker[] {
@@ -104,7 +125,7 @@ export class MarkerLayer {
     this.#rebuild();
   }
 
-  /** `dim` lowers the contrast of everything outside the markers. */
+  /** `dim` lowers the contrast of everything outside the markers, and takes its colours away. */
   setMarkers(markers: readonly Marker[], dim: boolean): void {
     this.#markers = markers;
     this.#dim = dim;
@@ -114,20 +135,26 @@ export class MarkerLayer {
   setView(view: ViewTransform, pane: Size): void {
     this.#view = view;
     this.#pane = pane;
-    this.#group.setAttribute(
-      'transform',
-      `matrix(${view.scale} 0 0 ${view.scale} ${view.tx} ${view.ty})`,
-    );
+    for (const group of [this.#group, this.#greyGroup]) {
+      group.setAttribute('transform', `matrix(${view.scale} 0 0 ${view.scale} ${view.tx} ${view.ty})`);
+    }
     // The hatch keeps its spacing on screen, whatever the zoom.
     this.#hatch.setAttribute('patternTransform', `scale(${1 / view.scale}) rotate(45)`);
     this.#placeLabels();
   }
 
-  setSelected(id: string | null): void {
-    for (const frame of this.#of(this.#selected)) frame.classList.remove('is-selected');
+  setSelected(id: string | null, picked: ReadonlySet<string>): void {
     this.#selected = id;
-    for (const frame of this.#of(id)) frame.classList.add('is-selected');
+    this.#picked = picked;
+    for (const [of, frames] of this.#frames) {
+      for (const frame of frames) frame.classList.toggle('is-selected', this.#stands(of));
+    }
     this.#placeLabels();
+  }
+
+  /** The item stands out from the others. */
+  #stands(id: string): boolean {
+    return id === this.#selected || this.#picked.has(id);
   }
 
   flash(id: string): void {
@@ -144,29 +171,33 @@ export class MarkerLayer {
   setVisible(visible: boolean): void {
     this.#visible = visible;
     this.#svg.toggleAttribute('hidden', !visible);
+    this.#grey.toggleAttribute('hidden', !visible);
     this.#labels.hidden = !visible;
     if (visible) this.#placeLabels();
   }
 
   destroy(): void {
+    this.#grey.remove();
     this.#svg.remove();
     this.#labels.remove();
   }
 
   #rebuild(): void {
     this.#frames = new Map();
-    this.#labelEls = [];
+    this.#labelsOf = [];
     const shapes: SVGElement[] = [];
     const labels: HTMLDivElement[] = [];
     const page = this.#page;
 
+    this.#greyGroup.replaceChildren();
     if (page && this.#dim) {
       // One path: the page, with a hole at every marker (even-odd), so the
-      // changes keep the drawing's full contrast.
+      // changes keep the drawing's full contrast, and its colours.
       let d = `M0 0H${page.width}V${page.height}H0Z`;
       for (const hole of mergeOverlapping(this.#markers.map((m) => pad(m.box)))) {
         d += `M${hole.x} ${hole.y}h${hole.width}v${hole.height}h${-hole.width}Z`;
       }
+      this.#greyGroup.append(svg('path', { d, 'fill-rule': 'evenodd' }));
       shapes.push(svg('path', { class: 'veil', d, 'fill-rule': 'evenodd' }));
     }
 
@@ -197,44 +228,95 @@ export class MarkerLayer {
               'data-kind': marker.kind,
               ...rectAttrs(pad(marker.box)),
             });
-        if (marker.id === this.#selected) frame.classList.add('is-selected');
+        if (this.#stands(marker.id)) frame.classList.add('is-selected');
         const frames = this.#frames.get(marker.id);
         if (frames) frames.push(frame);
         else this.#frames.set(marker.id, [frame]);
         shapes.push(frame);
 
         if (marker.label !== null) {
-          const el = document.createElement('div');
-          el.className = 'marker-label';
-          el.textContent = marker.label;
-          el.hidden = true;
-          this.#labelEls.push({ marker, el });
-          labels.push(el);
+          const texts = [marker.label, ...(marker.room && marker.short ? [marker.short] : [])].map((text) => {
+            const el = document.createElement('div');
+            el.className = 'marker-label';
+            el.textContent = text;
+            el.hidden = true;
+            return { el, width: 0 };
+          });
+          this.#labelsOf.push({ marker, texts });
+          labels.push(...texts.map(({ el }) => el));
         }
       }
     }
 
     this.#group.replaceChildren(...shapes);
     this.#labels.replaceChildren(...labels);
+    this.#unmeasured = labels.length > 0;
     this.#placeLabels();
+  }
+
+  /** How wide the labels are: all shown at once, and laid out once. */
+  #measure(): void {
+    const texts = this.#labelsOf.flatMap((label) => label.texts);
+    for (const { el } of texts) el.hidden = false;
+    for (const text of texts) text.width = text.el.offsetWidth;
+    // Of a view that does not show them, there is nothing to measure yet.
+    this.#unmeasured = texts.some(({ width }) => width === 0);
   }
 
   #placeLabels(): void {
     if (!this.#visible) return;
+    if (this.#unmeasured) this.#measure();
     const { scale, tx, ty } = this.#view;
-    for (const { marker, el } of this.#labelEls) {
-      const box = pad(marker.box);
-      const x = box.x * scale + tx;
-      const y = box.y * scale + ty;
-      const show =
-        (box.height * scale >= LABEL_MIN_PX || marker.id === this.#selected) &&
-        x < this.#pane.width &&
-        y < this.#pane.height + 24 &&
-        x + box.width * scale > 0 &&
-        y > 0;
-      el.hidden = !show;
-      // Sits on top of the frame's upper-left corner.
-      if (show) el.style.transform = `translate(${x}px, ${y}px) translateY(-100%)`;
+    const pane = { x: 0, y: 0, ...this.#pane };
+    const taken: Rect[] = [];
+    // The selected item's first: where two want one place, it has it.
+    const order = [...this.#labelsOf].sort((a, b) => Number(b.marker.id === this.#selected) - Number(a.marker.id === this.#selected));
+    for (const { marker, texts } of order) {
+      if (!marker.room) {
+        this.#placeOnFrame(marker, texts[0]!.el);
+        continue;
+      }
+      let placed = false;
+      for (const { el, width } of texts) {
+        const spot = placed
+          ? undefined
+          : labelSpots(marker.room, scale, { width, height: LABEL_HEIGHT }, marker.cell ? 0 : PAD)
+              .map((at): Rect => ({ x: at.x + tx, y: at.y + ty, width, height: LABEL_HEIGHT }))
+              .find((at) => overlaps(at, pane) && !taken.some((other) => overlaps(at, other)));
+        el.hidden = !spot;
+        if (!spot) continue;
+        placed = true;
+        taken.push(spot);
+        el.style.transform = `translate(${spot.x}px, ${spot.y}px)`;
+      }
     }
+  }
+
+  /**
+   * Flowing text, line under line, has no room beside it: there the label
+   * sits on the frame's upper left corner, once the frame is as tall as it is
+   * (on a page seen from further away it would be bigger than the text it is
+   * about), or the item is selected.
+   */
+  #placeOnFrame(marker: Marker, el: HTMLDivElement): void {
+    const { scale, tx, ty } = this.#view;
+    const box = pad(marker.box);
+    const x = box.x * scale + tx;
+    const y = box.y * scale + ty;
+    // Over a cell of a table there is another, whose text the label would
+    // lie on: it goes half into the cell, where there is room over the
+    // text once the cell is twice as high.
+    const least = marker.cell ? 2 * LABEL_HEIGHT : LABEL_HEIGHT;
+    const show =
+      (box.height * scale >= least || marker.id === this.#selected) &&
+      x < this.#pane.width &&
+      y < this.#pane.height + 24 &&
+      x + box.width * scale > 0 &&
+      y > 0;
+    el.hidden = !show;
+    // A long one no wider than its cell: beside it are other cells, or the
+    // drawing. (A figure is shown whole, however narrow the cell.)
+    el.style.maxWidth = marker.cell ? `${Math.min(LABEL_MAX_WIDTH, Math.max(LABEL_MAX_WIDTH / 2, box.width * scale))}px` : '';
+    if (show) el.style.transform = `translate(${x}px, ${y}px) translateY(${marker.cell ? '-50%' : '-100%'})`;
   }
 }

@@ -1,7 +1,7 @@
 import pixelmatch from 'pixelmatch';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_PARAMS } from './params';
-import { differingPixels, findResidual, rasterGrid, type Explained } from './residual';
+import { differingPixels, findResidual, rasterGrid, setOff, type Explained } from './residual';
 
 const P = { pixel: DEFAULT_PARAMS.pixel, residual: DEFAULT_PARAMS.residual };
 const NOTHING: Explained = { rects: [], strokes: [] };
@@ -89,6 +89,16 @@ describe('findResidual', () => {
     expect(out.regions).toHaveLength(1);
     expect(out.regions[0]!.box.x).toBeGreaterThan(50);
     expect(out.regions[0]!.box.x + out.regions[0]!.box.width).toBeCloseTo(90, 5);
+  });
+
+  it('lets go of no more beside a stroke than it is given with', () => {
+    // Two pixels above the stroke at 20 pt, and one below it.
+    const beside = canvas().fill(20, 37, 160, 2).fill(20, 40, 160, 1);
+    const stroke = { pts: [10, 20, 90, 20], width: 0 };
+    expect(run(canvas(), beside, { rects: [], strokes: [stroke] }).regions).toEqual([]);
+    const out = run(canvas(), beside, { rects: [], strokes: [{ ...stroke, margin: 0.5 }] });
+    expect(out.regions).toHaveLength(1);
+    expect(out.regions[0]!.box).toEqual({ x: 10, y: 18.5, width: 80, height: 1 });
   });
 
   it('follows a slanted stroke and a curve', () => {
@@ -197,6 +207,46 @@ describe('findResidual', () => {
       }
     }
     expect(run(red, green).regions).toHaveLength(1);
+  });
+
+  describe('text set a little otherwise', () => {
+    // A word of eight letters; its box, in points, with room for it three pixels lower.
+    const word = (c: Canvas, dy: number, rgb: [number, number, number] = [0, 0, 0]) => {
+      for (let k = 0; k < 8; k++) {
+        for (let y = 40 + dy; y < 46 + dy; y++) {
+          for (let x = 20 + k * 6; x < 23 + k * 6; x++) c.data.set(rgb, (y * W + x) * 4);
+        }
+      }
+      return c;
+    };
+    const shifted = [{ box: { x: 9, y: 19, width: 30, height: 6 }, reach: 4 }];
+
+    it('lets go of it within its box, as far as it was set off', () => {
+      expect(run(word(canvas(), 0), word(canvas(), 3)).regions).toHaveLength(1);
+      expect(run(word(canvas(), 0), word(canvas(), 3), { ...NOTHING, shifted }).regions).toEqual([]);
+    });
+
+    it('still reports it in another colour', () => {
+      expect(run(word(canvas(), 0), word(canvas(), 1, [220, 0, 0]), { ...NOTHING, shifted }).regions).toHaveLength(1);
+    });
+
+    it('lets go of it as far as its box is set off, and further where its letters are smaller or larger', () => {
+      const box = { x: 77, y: 703, width: 334, height: 11 };
+      expect(setOff(box, box, 2, P.residual)).toBe(P.residual.shiftTolerance);
+      // Another font's widths: the line is a point and a half longer.
+      expect(setOff(box, { ...box, width: 335.5 }, 2, P.residual)).toBe(P.residual.shiftTolerance + 3);
+      expect(setOff(box, { ...box, width: 360 }, 2, P.residual)).toBe(P.residual.setOffReach);
+      // As long as before, of letters half a point smaller: those in the middle stand further off than its ends.
+      expect(setOff(box, { ...box, y: 703.2, height: 10.5 }, 2, P.residual)).toBe(P.residual.setOffReach);
+      // Turned by 90 degrees, its letters are as large as the box is wide.
+      const turned = { x: 50, y: 100, width: 11, height: 334 };
+      expect(setOff(turned, { ...turned, height: 335.5 }, 2, P.residual)).toBe(P.residual.shiftTolerance + 3);
+    });
+
+    it('lets go of nothing more outside the box', () => {
+      const mark = (c: Canvas, dy: number) => c.fill(150, 40 + dy, 3, 6);
+      expect(run(mark(canvas(), 0), mark(canvas(), 3), { ...NOTHING, shifted }).regions).toHaveLength(1);
+    });
   });
 
   it('reads transparent pixels as blank paper', () => {

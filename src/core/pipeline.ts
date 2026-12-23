@@ -1,5 +1,5 @@
 import { imageShare } from './imageShare';
-import { alignTexts, type PagePair } from './align';
+import type { PagePair } from './align';
 import { diffStrokes, groupStrokeChanges } from './diffStrokes';
 import { diffText } from './diffText';
 import { compareFlow } from './flow/compare';
@@ -7,24 +7,29 @@ import type { ExtractionDocument, ExtractionEngine, FileDates } from './engine';
 import { IDENTITY, unionRect, type Rect, type Similarity } from './geometry';
 import { sha256Hex } from './ingest';
 import { normalizeTexts, type TextEntity } from './normalize';
+import { compareSheetNotes } from './notes/sheet';
 import { pageSignature, pairPagesByContent, type PageSignature } from './pagePairing';
 import { DEFAULT_PARAMS, type PipelineParams } from './params';
 import {
   applyRegistration,
   meanScale,
   registerRect,
-  registerStrokes,
+  registerSheets,
   uniform,
   unregisterRect,
   type Registration,
 } from './registration';
+import { inReadingOrder } from './reading';
 import { takeRepeats, withRepeats, type Absorbed, type RepeatIndex } from './repeats';
-import { findResidual, rasterGrid } from './residual';
+import { findResidual, rasterGrid, setOff } from './residual';
+import { withRoom } from './room';
 import { normalizeStrokes, type StrokeEntity } from './strokes';
-import { flowRuns } from './flow/runs';
-import { findTables } from './tables/grid';
-import { namedTables, placeOf } from './tables/place';
+import { placeOf } from './tables/place';
+import { compareSheetTables, linesBeside, linesOfTables, readSheets, tablesOfSheets, textBeside, untold, withTitles } from './tables/sheet';
+import { withoutUnderlines, type ToldText } from './underline';
 import { resolveVisibility } from './visibility';
+import { wordsNoted, type Drawing } from './where/drawing';
+import { placesOf, withWhere } from './where/place';
 import {
   REPORT_FORMAT,
   REPORT_VERSION,
@@ -90,6 +95,19 @@ function strokesIntoNewFrame(strokes: readonly StrokeEntity[], r: Registration):
   }));
 }
 
+/**
+ * The rules of the tables set anew, each old one as it lies on the new sheet
+ * with the one it is there. A table need not be at the scale the drawing
+ * beside it is at: a rule as wide as it was before is drawn with the same pen.
+ */
+function rulesIntoNewFrame(rules: readonly (readonly [StrokeEntity, StrokeEntity])[], r: Registration): [StrokeEntity, StrokeEntity][] {
+  const older = strokesIntoNewFrame(rules.map(([was]) => was), r);
+  return rules.map(([{ width }, now], n) => {
+    const was = older[n]!;
+    return [Math.abs(width - now.width) < Math.abs(was.width - now.width) ? { ...was, width } : was, now];
+  });
+}
+
 const roundTo = (value: number, digits: number) => {
   const f = 10 ** digits;
   const rounded = Math.round(value * f) / f;
@@ -139,25 +157,53 @@ async function comparePage(
   }
   const oldVisible = resolveVisibility(oldContent, params.visibility);
   const newVisible = resolveVisibility(newContent, params.visibility);
-  const oldTexts = normalizeTexts(oldVisible.texts, params.normalize);
-  const newTexts = normalizeTexts(newVisible.texts, params.normalize);
+  const allOldTexts = normalizeTexts(oldVisible.texts, params.normalize);
+  const allNewTexts = normalizeTexts(newVisible.texts, params.normalize);
   const oldStrokes = normalizeStrokes(oldVisible.strokes, params.strokes);
   const newStrokes = normalizeStrokes(newVisible.strokes, params.strokes);
 
-  // align: from the text for the whole sheet, then finely from the lines
+  // the tables on the sheets, and which of them both have
   const oldSize = older.pages[oldPage]!;
-  const alignment = alignTexts(oldTexts, newTexts, params.align);
-  const registration = registerStrokes(oldStrokes, newStrokes, alignment.transform, params.align);
+  const newSize = newer.pages[newPage]!;
+  const read = readSheets(
+    { page: oldPage, size: oldSize, texts: oldVisible.texts, strokes: oldVisible.strokes },
+    { page: newPage, size: newSize, texts: newVisible.texts, strokes: newVisible.strokes },
+    params,
+  );
+  // As the tables read them: a text over two cells of one is two.
+  const { sheet: oldSheet } = read.sheets.old;
+  const { sheet: newSheet } = read.sheets.new;
+
+  // align: how the old sheet lies on the new one, whatever the rows of a table did
+  const texts = textBeside(read);
+  const apart = {
+    old: { texts: normalizeTexts(texts.old, params.normalize), strokes: linesBeside(read, 'old', oldStrokes, params.tables) },
+    new: { texts: normalizeTexts(texts.new, params.normalize), strokes: linesBeside(read, 'new', newStrokes, params.tables) },
+  };
+  const { alignment, registration } = registerSheets(
+    { texts: allOldTexts, strokes: oldStrokes },
+    { texts: allNewTexts, strokes: newStrokes },
+    read.pairs.length > 0 ? apart : null,
+    params.align,
+  );
   const refined =
     registration.scaleX !== alignment.transform.scale ||
     registration.scaleY !== alignment.transform.scale ||
     registration.dx !== alignment.transform.dx ||
     registration.dy !== alignment.transform.dy;
   const transform = refined ? shownUnder(registration, oldSize) : alignment.transform;
-  const oldInNew = intoNewFrame(oldTexts, registration);
 
-  // diff
-  const newSize = newer.pages[newPage]!;
+  // diff. The tables both sheets have, cell by cell; the notes, by what they
+  // say; everything else where it lies.
+  const tables = tablesOfSheets(read, registration, params);
+  const cells = compareSheetTables(tables, oldSheet, newSheet, registration, params);
+  const without = <T,>(texts: readonly T[], aside: ReadonlySet<T>) => (aside.size === 0 ? texts : texts.filter((text) => !aside.has(text)));
+  const beside = { old: without(oldSheet.texts, tables.aside.old), new: without(newSheet.texts, tables.aside.new) };
+  const notes = compareSheetNotes({ ...oldSheet, texts: beside.old }, { ...newSheet, texts: beside.new }, registration, params);
+  const placed = { old: without(beside.old, notes.aside.old), new: without(beside.new, notes.aside.new) };
+  const oldTexts = placed.old === oldVisible.texts ? allOldTexts : normalizeTexts(placed.old, params.normalize);
+  const newTexts = placed.new === newVisible.texts ? allNewTexts : normalizeTexts(placed.new, params.normalize);
+  const oldInNew = intoNewFrame(oldTexts, registration);
   // Where the alignment moved the old page, both it and the page as it was
   // are compared: not everything on a sheet moves with the drawing.
   const transformed =
@@ -176,13 +222,19 @@ async function comparePage(
     );
   }
 
-  const oldStrokesInNew = strokesIntoNewFrame(oldStrokes, registration);
+  const ruled = linesOfTables(cells.ruledAnew, tables, oldStrokes, newStrokes, registration, params);
+  const { old: oldLines, new: newLines } = ruled.left;
+  const oldStrokesInNew = strokesIntoNewFrame(oldLines, registration);
   const strokeDiff = diffStrokes(
     oldStrokesInNew,
-    newStrokes,
+    newLines,
     Math.hypot(newSize.width, newSize.height),
     params.strokes,
-    transformed ? oldStrokes : oldStrokesInNew,
+    {
+      original: transformed ? oldLines : oldStrokesInNew,
+      known: rulesIntoNewFrame(ruled.rules, registration),
+      texts: { old: transformed ? intoNewFrame(allOldTexts, registration) : allOldTexts, new: allNewTexts },
+    },
   );
   if (strokeDiff.gate !== null) {
     warnings.push(
@@ -191,19 +243,19 @@ async function comparePage(
     );
   }
 
-  // Text in a table of its sheet is named by the row and the column it is
-  // in: in the new file's table, else the old one's (see tables/place.ts).
-  const tablesOf = (visible: typeof oldVisible, page: number, size: { width: number; height: number }) =>
-    namedTables(findTables(visible.strokes, flowRuns(visible.texts, page), page, size, params.tables));
-  const oldTables = tablesOf(oldVisible, oldPage, oldSize);
-  const newTables = tablesOf(newVisible, newPage, newSize);
+  // Text compared by its place that is in a table all the same (its columns
+  // have no names, or it is read as a table on one sheet only) is named by the
+  // row and the column it is in: in the new file's table, else the old one's
+  // (see tables/place.ts).
   const tableOf = (oldBox: Rect | null, newBox: Rect | null) => {
-    const where = (newBox && placeOf(newTables, newBox)) ?? (oldBox && placeOf(oldTables, oldBox));
+    const where = (newBox && placeOf(tables.named.new, newBox)) ?? (oldBox && placeOf(tables.named.old, oldBox));
     return where ? { table: where } : {};
   };
 
   const base = { page: pageIndex, target: 'text' as const, count: 1 };
-  const drafts: Draft[] = [];
+  const titled = withTitles(cells, diff, notes.items, { old: oldTexts, new: newTexts }, registration);
+  const drafts: Draft[] = titled.items.map((item) => ({ page: pageIndex, ...item, review: unreviewed() }));
+  for (const item of titled.notes) drafts.push({ page: pageIndex, ...item, review: unreviewed(), ...tableOf(item.oldBox, item.newBox) });
   for (const [i, j] of diff.changed) {
     drafts.push({
       ...base,
@@ -219,7 +271,7 @@ async function comparePage(
       ...tableOf(oldTexts[i]!.bbox, newTexts[j]!.bbox),
     });
   }
-  for (const [i, j] of diff.moved) {
+  for (const [i, j] of titled.gone.moved) {
     drafts.push({
       ...base,
       kind: 'moved',
@@ -229,12 +281,14 @@ async function comparePage(
       newBox: newTexts[j]!.bbox,
       oldAttrs: attrs(oldTexts[i]!),
       newAttrs: attrs(newTexts[j]!),
+      // The same letters, set with other spaces between them.
+      ...(oldTexts[i]!.text !== newTexts[j]!.text ? { relaid: true as const } : {}),
       review: unreviewed(),
       at: newTexts[j]!.bbox,
       ...tableOf(oldTexts[i]!.bbox, newTexts[j]!.bbox),
     });
   }
-  for (const i of diff.removed) {
+  for (const i of titled.gone.removed) {
     drafts.push({
       ...base,
       kind: 'removed',
@@ -249,7 +303,7 @@ async function comparePage(
       ...tableOf(oldTexts[i]!.bbox, null),
     });
   }
-  for (const j of diff.added) {
+  for (const j of titled.gone.added) {
     drafts.push({
       ...base,
       kind: 'added',
@@ -265,13 +319,22 @@ async function comparePage(
     });
   }
 
-  // Neighbouring stroke changes of one kind are one item.
-  for (const group of groupStrokeChanges(strokeDiff.changes, params.strokes)) {
+  // Neighbouring stroke changes of one kind are one item; those told with a
+  // table or with the text they underline are none.
+  const other = diff.changed.filter(([i, j]) => oldTexts[i]!.text !== newTexts[j]!.text);
+  const told: ToldText = {
+    old: [...cells.anew.old, ...notes.told.old, ...other.map(([i]) => oldInNew[i]!), ...diff.removed.map((i) => oldInNew[i]!)],
+    new: [...cells.anew.new, ...notes.told.new, ...other.map(([, j]) => newTexts[j]!), ...diff.added.map((j) => newTexts[j]!)],
+    moved: [...notes.told.moved, ...diff.moved.map(([i, j]) => [oldInNew[i]!, newTexts[j]!] as const)],
+  };
+  const lines = withoutUnderlines(untold(strokeDiff.changes, cells.put, params), told, { old: oldStrokesInNew, new: newLines }, params);
+  for (const group of groupStrokeChanges(lines, params.strokes)) {
     drafts.push({
       page: pageIndex,
       target: 'stroke',
       kind: group.kind,
       count: group.count,
+      ...(group.oldCount === undefined ? {} : { oldCount: group.oldCount }),
       oldValue: null,
       newValue: null,
       oldBox: group.was && unregisterRect(registration, group.was),
@@ -309,7 +372,7 @@ async function comparePage(
       grid.height,
     ),
   ]);
-  const rects: Rect[] = [];
+  const rects: Rect[] = [...cells.rects, ...notes.rects];
   // What stayed on the sheet is drawn elsewhere in the aligned old picture:
   // that difference is accounted for as well.
   for (const [i, j] of [...diff.changed, ...diff.moved, ...diff.kept]) {
@@ -317,12 +380,35 @@ async function comparePage(
   }
   for (const i of diff.removed) rects.push(oldInNew[i]!.bbox);
   for (const j of diff.added) rects.push(newTexts[j]!.bbox);
-  const strokes: { pts: readonly number[]; width: number }[] = [];
+  // The same text in the same place and style, set a little otherwise (its
+  // letters wider or narrower, a fraction of a point off: another font's
+  // widths, a file put out again): within its box, the same ink drawn a little
+  // way off is no difference (see setOff). Another colour still is: the text
+  // comparison does not read colours.
+  const shifted: { box: Rect; reach: number }[] = [];
+  for (const [a, b] of [...diff.unchanged.map(([i, j]) => [oldInNew[i]!.bbox, newTexts[j]!.bbox] as const), ...cells.same, ...notes.same]) {
+    const reach = setOff(a, b, grid.scale, params.residual);
+    if (reach > params.residual.shiftTolerance) shifted.push({ box: unionRect(a, b), reach });
+  }
+  const strokes: { pts: readonly number[]; width: number; margin?: number }[] = [];
   for (const change of [...strokeDiff.changes, ...strokeDiff.kept]) {
     if (change.was) strokes.push({ pts: change.was, width: change.width });
     if (change.now) strokes.push({ pts: change.now, width: change.width });
   }
-  const residual = findResidual(oldPixels, newPixels, grid, { rects, strokes }, params);
+  // Drawn otherwise, but not so that it shows: not to be found again in the
+  // pictures. A line that is only a fraction of a point off, as another dot of
+  // the printer was the next one, differs no further than a pixel beside it.
+  const pixel = params.residual.shiftTolerance / grid.scale;
+  for (const { off, ...stroke } of strokeDiff.alike) strokes.push(off === undefined ? stroke : { ...stroke, margin: off + pixel });
+  // The lines of a table whose rows or columns stand elsewhere.
+  strokes.push(...strokesIntoNewFrame(ruled.taken.old, registration), ...ruled.taken.new);
+  // A line thinner than a pixel is drawn a pixel wide. On a sheet that is drawn
+  // larger or smaller, that is rounded to a little more here and a little less
+  // there, and the one comes out darker than the other: the same line.
+  if (registration.scaleX !== 1 || registration.scaleY !== 1) {
+    for (const { pts, width } of [...oldStrokesInNew, ...newLines]) if (width * grid.scale <= 1) strokes.push({ pts, width, margin: pixel });
+  }
+  const residual = findResidual(oldPixels, newPixels, grid, { rects, strokes, shifted }, params);
   for (const region of residual.regions) {
     drafts.push({
       page: pageIndex,
@@ -349,9 +435,11 @@ async function comparePage(
     transform,
     registration,
     alignment: { method: alignment.method, anchors: alignment.anchors, inliers: alignment.inliers },
-    textCount: { old: oldTexts.length, new: newTexts.length },
+    textCount: { old: allOldTexts.length, new: allNewTexts.length },
     strokeCount: { old: oldStrokes.length, new: newStrokes.length },
     imageShare: { old: imageShare(oldContent.images, oldSize), new: imageShare(newContent.images, newSize) },
+    pens: strokeDiff.pens,
+    throughText: strokeDiff.throughText,
     hidden: { old: oldVisible.hidden, new: newVisible.hidden },
     residual: {
       scale: grid.scale,
@@ -361,8 +449,30 @@ async function comparePage(
       unexplained: residual.unexplained,
     },
   };
-  return { page, drafts };
+  // What the places on the two sheets are called.
+  const placesOn = (sheet: Drawing) => once(() => placesOf(sheet, params.where));
+  const places = {
+    old: placesOn({ size: oldSize, words: [...allOldTexts, ...wordsNoted(oldContent.noted)], lines: oldStrokes, tables: read.sheets.old.tables }),
+    new: placesOn({ size: newSize, words: [...allNewTexts, ...wordsNoted(newContent.noted)], lines: newStrokes, tables: read.sheets.new.tables }),
+  };
+  // In the order they are read, so that ids are stable and the list goes as
+  // one reads the sheet: from its top down, figures and columns of notes and
+  // tables side by side one after the other.
+  const figures = drafts.length > 1 ? places.new().figures.map(({ box }) => box) : [];
+  const parts = [...figures, ...notes.places, ...read.sheets.new.tables.map((table) => table.box)];
+  const letter = median(allNewTexts.map((text) => text.size));
+  const ordered = inReadingOrder(drafts, parts, params.notes.column * letter);
+  return { page, drafts: withWhere(withRoom(ordered, newSize, allNewTexts, newStrokes, params.room), places, params.where) };
 }
+
+/** Reads something when it is first asked for, and once. */
+function once<T>(read: () => T): () => T {
+  let kept: { value: T } | null = null;
+  return () => (kept ??= { value: read() }).value;
+}
+
+/** The one in the middle; 0 of none. */
+const median = (values: readonly number[]) => [...values].sort((a, b) => a - b)[values.length >> 1] ?? 0;
 
 /**
  * Reads every page once, for what the pairing needs to recognise it by.
@@ -517,10 +627,8 @@ export async function runPipeline(
         ];
       }
 
-      // Reading order, so ids are stable and the list reads top to bottom.
       // Every change of the page has its id, also one that turns out to be
       // the same change as on the pages before: ids do not depend on that.
-      drafts.sort((a, b) => a.at.y - b.at.y || a.at.x - b.at.x);
       const numbered = drafts.map(({ at: _at, ...item }, n) => ({
         id: `p${index + 1}-${n + 1}`,
         ...item,

@@ -33,6 +33,20 @@ describe('normalizeString', () => {
     expect(normalizeString('㎜')).toBe('mm');
   });
 
+  it('keeps a number in a circle as it is written: 「⑦层」 is not 「7层」', () => {
+    expect(normalizeString('持力层为⑦层')).toBe('持力层为⑦层');
+    expect(normalizeString('①～⑳、㉑、㊿')).toBe('①~⑳、㉑、㊿');
+    // In brackets it says the same as written out.
+    expect(normalizeString('⑴ ⑼')).toBe('(1) (9)');
+  });
+
+  it('writes a fraction out as one types it: 「5½」 is 5 1/2, not 51/2', () => {
+    expect(normalizeString('5½ INCH')).toBe('5 1/2 INCH');
+    expect(normalizeString('¾" ⅝"')).toBe('3/4" 5/8"');
+    expect(normalizeString('５¼')).toBe('5 1/4');
+    expect(normalizeString('1⁄2')).toBe('1/2');
+  });
+
   it('reads the characters of a font that keeps them in the private-use area', () => {
     // A font embedded as "symbolic" has its characters at U+F000 plus their
     // code: a plus sign comes out of the file as U+F02B.

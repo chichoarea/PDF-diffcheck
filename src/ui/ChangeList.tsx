@@ -1,5 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import {
+  isRestyled,
   movedAndChanged,
   pageRuns,
   summarize,
@@ -21,12 +22,27 @@ import {
   type TargetFilter,
 } from '../state/listFilter';
 import type { OrderedBy } from '../state/slots';
-import { groupItems, listRows, visibleRows, type GroupPage, type ListRow } from '../state/navigation';
+import {
+  groupItems,
+  listRows,
+  rowAt,
+  rowTops,
+  scrollForFilter,
+  scrollToRow,
+  visibleRows,
+  type GroupPage,
+  type ListPane,
+  type ListRow,
+} from '../state/navigation';
+import { allPicked, type Picked } from '../state/picked';
 import type { ResumeNote } from '../state/resume';
-import { itemParts } from './itemText';
-import { isComposing } from './keys';
+import { itemText } from './itemText';
+import { NOT_HELD, heldIn, isComposing, isSecondClick, type Held } from './keys';
+import { listLine, namesLeftOut, placeToFit, type Fit } from './listLine';
 import { NOTE_MARK, STATUS_MARK, marked } from './marks';
+import { widthIn } from './textWidth';
 import { useMessages } from './useMessages';
+import { whereText } from './whereText';
 
 interface Props {
   /** How the files are compared: flowing text has one number and no folds. */
@@ -43,12 +59,18 @@ interface Props {
   onSwap: () => void;
   /** What became of a record of an earlier review that was put in (see matchRecord). */
   resumed: ResumeNote | null;
+  /** The marks given the other way of comparing the files, kept to come back to: which way, how many, and whether they are saved. */
+  otherKept: { mode: CompareMode; count: number; unsaved: boolean } | null;
   /** Flowing text: pages that have no text to compare (see textlessPages). */
   textless: SidePages | null;
   /** Page by page: pages whose text is drawn as shapes (see outlinedPages). */
   outlined: SidePages | null;
   /** Page by page: pages that are a picture of their text (see picturedPages). */
   pictured: SidePages | null;
+  /** Page by page: pages whose lines have other widths or dashes all over, which is no item (see repennedPages). */
+  repenned: { pages: SidePages; widths: boolean; dashes: boolean } | null;
+  /** Page by page: pages where lines stop for a text in one version only, which is no item either (see throughTextPages). */
+  throughText: { pages: SidePages; places: number } | null;
   /** The comparison failed because it ran out of time. */
   timedOut: boolean;
   /** Every item of the comparison so far (for the numbers). */
@@ -66,6 +88,8 @@ interface Props {
   search: Searchable;
   /** Each item's number (see itemNumbers); null until the comparison is done. */
   numbers: ReadonlyMap<string, number> | null;
+  /** In how many items each change of a sentence is found (see Fit), once it is. */
+  often: Fit['often'];
   showMoved: boolean;
   onToggleMoved: () => void;
   /** Goes to the next item listed that is not reviewed yet (see nextUnreviewed). */
@@ -76,7 +100,14 @@ interface Props {
   /** Page by page: the page turned to, whose group the list goes to; a new object for each turn. */
   showPage: { page: number } | null;
   selectedId: string | null;
-  onSelect: (item: ChangeItem) => void;
+  /** A line pressed, with the keys held (see ResultView). */
+  onPress: (item: ChangeItem, held: Held) => void;
+  /** The items picked to be marked in one go: their boxes are ticked. */
+  picked: Picked;
+  /** The box of a line pressed. */
+  onTick: (item: ChangeItem, held: Held) => void;
+  /** The button of several items, those of a group or all that are listed: picks what is open of them, or lets go of them. */
+  onPickAll: (items: readonly ChangeItem[]) => void;
   /** The comparison has finished. */
   done: boolean;
   failed: boolean;
@@ -113,29 +144,83 @@ const some = (pages: SidePages) => pages.old.length + pages.new.length > 0;
 const cut = (pages: SidePages | null) =>
   pages !== null && (pageRuns(pages.old, 4).more > 0 || pageRuns(pages.new, 4).more > 0);
 
-/** Height of one line of the list in CSS pixels; `.list-row` in app.css has the same. */
+/** How high a line of the list is, in CSS pixels, and one with where on its sheet the item is under it; `.list-row` in app.css has the same. */
 const ROW_HEIGHT = 30;
+const PLACED_HEIGHT = 46;
 /** Rows drawn beyond what is in sight, on either side. */
 const EXTRA_ROWS = 12;
+
+/**
+ * What a line takes up besides its text, in CSS pixels: what is around it,
+ * the square and the gap after that (see .list-row, .item), and one to spare.
+ */
+const LINE_FRAME = 55;
+/** Between its text and each of what stands at its right. */
+const LINE_GAP = 8;
+/** The least the marks take (see .item-status). */
+const LEAST_MARKS = 13;
+/** What the line under it takes up besides its text (see .item-under). */
+const UNDER_FRAME = 46;
 
 const Row = memo(function Row(props: {
   item: ChangeItem;
   /** Its number (see itemNumbers), once the comparison is done. */
   number: number | undefined;
   selected: boolean;
+  /** Where on its sheet it is (see whereText), for the line under it; '' for none. */
+  place: string;
   top: number;
-  onSelect: (item: ChangeItem) => void;
+  /** How wide the line is, in CSS pixels, and the typeface it is set in. */
+  width: number;
+  family: string;
+  /** In how many items each change of a sentence is found (see Fit). */
+  often: Fit['often'];
+  onPress: (item: ChangeItem, held: Held) => void;
+  /** It is one of those to be marked together, and the box in place of its square is ticked. */
+  picked: boolean;
+  onTick: (item: ChangeItem, held: Held) => void;
   /** What the colour of the square stands for; shown when the pointer rests on it. */
   kindName: string;
 }) {
-  const { item, number, selected, top, onSelect, kindName } = props;
+  const { item, number, selected, place, top, family, onPress, picked, onTick, kindName } = props;
   const t = useMessages();
   const { status } = item.review;
   const note = item.review.note.trim();
-  const { body, tail } = itemParts(item, t);
-  const text = number === undefined ? body + tail : `#${number} ${body}${tail}`;
+  // Text that only looks different: the line says which way, the tooltip from what to what.
+  const all = itemText(item, t, { room: isRestyled(item) });
+  const text = number === undefined ? all : `#${number} ${all}`;
+  const pages = item.repeats ? t.list.repeatedPages(item.repeats.length + 1) : '';
+  // The verdict and the note as marks, a thin space between the two.
+  const marks = [STATUS_MARK[status], note === '' ? '' : NOTE_MARK].filter(Boolean).join('\u2009');
+  // What is left for the text by the pages, the marks and the number (its
+  // figures all as wide as a nought), each in its size and after a gap.
+  const beside = (size: number, text: string, least = 0) => (text === '' ? 0 : LINE_GAP + Math.max(widthIn(family, size)(text), least));
+  const room =
+    props.width -
+    LINE_FRAME -
+    beside(12, pages) -
+    beside(13, marks, LEAST_MARKS) -
+    beside(11, number === undefined ? '' : `#${number}`.replace(/\d/g, '0'));
+  const line = listLine(item, t, { room, width: widthIn(family, 14), often: props.often });
+  const names = place === '' ? '' : namesLeftOut(item, line, t);
+  // Two that have no room beside each other share it; one that is short leaves the other what it does not need.
+  const under = props.width - UNDER_FRAME;
+  const quiet = widthIn(family, 12);
+  const least = Math.max(under / 2, under - LINE_GAP - quiet(names));
   return (
-    <div className="list-row" role="listitem" style={{ top }}>
+    <div className="list-row" role="listitem" style={{ top }} data-placed={place !== '' || undefined} data-picked={picked || undefined}>
+      {/* In place of the square, under the pointer and while any is ticked. */}
+      <button
+        type="button"
+        role="checkbox"
+        className="tick"
+        aria-checked={picked}
+        aria-label={`${t.several.tick}: ${text}`}
+        title={`${t.several.tick}\n${kindName}`}
+        onClick={(event) => {
+          if (!isSecondClick(event)) onTick(item, heldIn(event));
+        }}
+      />
       <button
         type="button"
         className="item"
@@ -143,40 +228,45 @@ const Row = memo(function Row(props: {
         data-status={status}
         data-id={item.id}
         aria-current={selected || undefined}
-        title={text}
-        onClick={() => onSelect(item)}
+        title={[text, place].filter(Boolean).join('\n')}
+        onClick={(event) => onPress(item, heldIn(event))}
       >
         <span className="swatch" data-kind={item.kind} title={kindName} />
-        <span className="item-text">{body}</span>
-        {tail !== '' && <span className="item-tail">{tail}</span>}
-        {item.repeats && <span className="item-pages">{t.list.repeatedPages(item.repeats.length + 1)}</span>}
-        {/* The verdict and the note as marks; in words in the tooltip, and for a screen reader. */}
-        {(status !== 'unreviewed' || note !== '') && (
+        <span className="item-text">{line.body}</span>
+        {line.tail !== '' && <span className="item-tail">{line.tail}</span>}
+        {pages !== '' && <span className="item-pages">{pages}</span>}
+        {/* The marks; in words in the tooltip, and for a screen reader. */}
+        {marks !== '' && (
           <span
             className="item-status"
             data-status={status}
             title={t.list.reviewed(status === 'unreviewed' ? null : t.review[status], note || null)}
           >
-            <span aria-hidden>
-              {STATUS_MARK[status]}
-              {/* A thin space between two marks. */}
-              {note !== '' && (status === 'unreviewed' ? NOTE_MARK : `\u2009${NOTE_MARK}`)}
-            </span>
+            <span aria-hidden>{marks}</span>
             <span className="unseen">{t.list.reviewed(status === 'unreviewed' ? null : t.review[status], note || null)}</span>
           </span>
         )}
         {number !== undefined && <span className="item-number">#{number}</span>}
+        {place !== '' && (
+          <span className="item-under">
+            <span className="item-place" style={names === '' ? undefined : { flex: 'none', maxWidth: least }}>
+              {names === '' ? placeToFit(item, t, (text) => quiet(text) <= under) : place}
+            </span>
+            {names !== '' && <span className="item-names">{names}</span>}
+          </span>
+        )}
       </button>
     </div>
   );
 });
 
 /**
- * The list column: what changed, one line per item, grouped by page.
+ * The list column: what changed, one line per item, and under it where on
+ * its sheet, grouped by page.
  *
- * A comparison can have tens of thousands of items. Every line has the same
- * height, and only the lines in sight (and a few around them) are in the
- * document; the rest is empty space of the right height.
+ * A comparison can have tens of thousands of items. How high each line is
+ * is known without drawing it, and only the lines in sight (and a few around
+ * them) are in the document; the rest is empty space of the right height.
  */
 /**
  * What became of a record of an earlier review: how many marks came back,
@@ -244,12 +334,13 @@ function ResumedNote(props: {
 }
 
 export function ChangeList(props: Props) {
-  const { items, pages, unfiltered, listed, filter, onFilter, showMoved, onToggleMoved, selectedId, onSelect, done, failed } =
+  const { items, pages, unfiltered, listed, filter, onFilter, showMoved, onToggleMoved, selectedId, onPress, picked, done, failed } =
     props;
   const flow = props.mode === 'flow';
   const t = useMessages();
   const summary = useMemo(() => summarize(items, props.mode), [items, props.mode]);
-  const rows = useMemo(() => listRows(groupItems(listed)), [listed]);
+  const groups = useMemo(() => groupItems(listed), [listed]);
+  const rows = useMemo(() => listRows(groups), [groups]);
   const rowOf = useMemo(() => {
     const at = new Map<string, number>();
     rows.forEach((row, index) => {
@@ -257,6 +348,8 @@ export function ChangeList(props: Props) {
     });
     return at;
   }, [rows]);
+  const places = useMemo(() => new Map(listed.map((item) => [item.id, whereText(item, t)])), [listed, t]);
+  const tops = useMemo(() => rowTops(rows, ({ item }) => (item && places.get(item.id) !== '' ? PLACED_HEIGHT : ROW_HEIGHT)), [rows, places]);
 
   // The pane scrolls the numbers and notes (the head) away with the lines;
   // the progress and the filters (the fixed part) stay at its top, and the
@@ -265,24 +358,30 @@ export function ChangeList(props: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const headRef = useRef<HTMLDivElement>(null);
   const stickyRef = useRef<HTMLDivElement>(null);
-  const [pane, setPane] = useState({ top: 0, height: 0, head: 0, sticky: 0 });
+  const [pane, setPane] = useState({ top: 0, height: 0, width: 0, head: 0, sticky: 0 });
   useLayoutEffect(() => {
     const element = scrollRef.current;
     const head = headRef.current;
     const sticky = stickyRef.current;
     if (!element || !head || !sticky) return;
     const measure = () => {
-      const { scrollTop, clientHeight } = element;
+      const { scrollTop, clientHeight, clientWidth } = element;
       const headHeight = head.offsetHeight;
       const stickyHeight = sticky.offsetHeight;
       const next = {
         top: Math.max(0, scrollTop - headHeight),
         height: Math.max(0, scrollTop + clientHeight - Math.max(headHeight + stickyHeight, scrollTop + stickyHeight)),
+        // Without a scroll bar that takes room of its own.
+        width: clientWidth,
         head: headHeight,
         sticky: stickyHeight,
       };
       setPane((before) =>
-        before.top === next.top && before.height === next.height && before.head === next.head && before.sticky === next.sticky
+        before.top === next.top &&
+        before.height === next.height &&
+        before.width === next.width &&
+        before.head === next.head &&
+        before.sticky === next.sticky
           ? before
           : next,
       );
@@ -298,12 +397,13 @@ export function ChangeList(props: Props) {
       observer.disconnect();
     };
   }, []);
-  /** Where the lines begin in the pane's content, and how much of its top the fixed part covers. */
-  const placeOfLines = () => {
-    const head = headRef.current?.offsetHeight ?? 0;
-    const sticky = stickyRef.current?.offsetHeight ?? 0;
-    return { head, sticky, lines: head + sticky };
-  };
+  /** The pane as it is now: a filter just pressed has made the fixed part a line taller or lower. */
+  const paneNow = (element: HTMLElement): ListPane => ({
+    scrollTop: element.scrollTop,
+    height: element.clientHeight,
+    head: headRef.current?.offsetHeight ?? 0,
+    sticky: stickyRef.current?.offsetHeight ?? 0,
+  });
 
   /** A page by the numbers the two files have for it. */
   const pageName = (index: number) => {
@@ -320,50 +420,94 @@ export function ChangeList(props: Props) {
           flow
           ? t.list.page(null, page + 1)
           : pageName(page);
-  /** A group's heading: what it is about, and how many of its items are left. */
-  const heading = (row: ListRow) => (
+  /**
+   * In words what it does, with how many: a box over boxes did not say which
+   * it stands for. Not for a single item. `group`: the name of the group they are.
+   */
+  const pickButton = (of: readonly ChangeItem[], group: string | null, copy = false) => {
+    const open = of.filter((item) => item.review.status === 'unreviewed').length;
+    if ((open || of.length) < 2) return null;
+    return (
+      <button
+        type="button"
+        className="pick-several"
+        title={t.several.pickThese(group)}
+        tabIndex={copy ? -1 : undefined}
+        onClick={(event) => {
+          if (!isSecondClick(event)) props.onPickAll(of);
+        }}
+      >
+        {allPicked(picked, of) ? t.several.letGo : t.several.pick(open || of.length, open > 0 && open < of.length)}
+      </button>
+    );
+  };
+  /**
+   * A group's heading: what it is about, how many of its items need something
+   * done, and how many are left to review. Where neither is, that it is
+   * reviewed: said over an item that needs something done, that was read as
+   * "dealt with". Under the pointer, a button that picks them, in place of
+   * the counts. `copy`: the one kept in sight, of the heading in the list.
+   */
+  const heading = (row: ListRow, copy = false) => (
     <>
-      <span className="page-group-name">{headingText(row.page)}</span>
-      <span className="page-group-open" data-open={row.open! > 0}>
-        {row.open! > 0 ? t.list.groupOpen(row.open!) : t.list.groupDone}
+      <span className="page-group-name" title={headingText(row.page)}>
+        {headingText(row.page)}
       </span>
+      {pickButton(groups.find((group) => group.page === row.page)?.items ?? [], headingText(row.page), copy)}
+      {row.needsAction! > 0 && (
+        <span className="page-group-count" data-open>
+          {marked(STATUS_MARK.rejected, t.list.needsAction(row.needsAction!))}
+        </span>
+      )}
+      {row.open! > 0 ? (
+        <span className="page-group-count" data-open>
+          {t.list.groupOpen(row.open!)}
+        </span>
+      ) : (
+        row.needsAction === 0 && <span className="page-group-count">{t.list.groupDone}</span>
+      )}
     </>
   );
 
-  // Keep the selected line in sight, wherever the selection came from. Once
-  // the head is scrolled away, the top of the pane is under the fixed part
-  // and the pinned heading under it, so it does not count.
-  const selectedBefore = useRef<string | null>(null);
+  // The selected line is kept in sight, wherever the selection came from;
+  // once the filter has changed, the list starts at its top, or stays at the
+  // selected line (see scrollForFilter).
+  const last = useRef({ selectedId: null as string | null, filter });
+  const countBefore = useRef(listed.length);
   const keptHead = useRef(false);
   useEffect(() => {
-    const before = selectedBefore.current;
-    selectedBefore.current = selectedId;
+    const before = last.current;
+    last.current = { selectedId, filter };
     const element = scrollRef.current;
-    const index = selectedId === null ? undefined : rowOf.get(selectedId);
-    if (!element || index === undefined) return;
-    // The item selected for the reader when a record is read back (see
-    // ResultView) is not a move of theirs: the list stays at its top, where
-    // the note says what came back and what did not. Their first move
-    // scrolls as usual.
-    if (before === null && props.resumed?.kind === 'applied' && !keptHead.current && element.scrollTop === 0) {
-      keptHead.current = true;
-      return;
+    if (!element) return;
+    const at = selectedId === null ? undefined : rowOf.get(selectedId);
+    const row = at === undefined ? undefined : { top: tops[at]!, height: tops[at + 1]! - tops[at]! };
+    const pane = paneNow(element);
+    let top: number | null = null;
+    if (row !== undefined && before.selectedId !== selectedId) {
+      // The item selected for the reader when a record is read back (see
+      // ResultView) is not a move of theirs: the list stays at its top, where
+      // the note says what came back and what did not. Their first move
+      // scrolls as usual.
+      if (before.selectedId === null && props.resumed?.kind === 'applied' && !keptHead.current && pane.scrollTop === 0) {
+        keptHead.current = true;
+        return;
+      }
+      top = scrollToRow(pane, row, ROW_HEIGHT);
+    } else if (!sameFilter(before.filter, filter)) {
+      top = scrollForFilter(pane, row, listed.length > countBefore.current, ROW_HEIGHT);
+    } else if (row !== undefined) {
+      // 移動のみ folded or unfolded: the same item, in more lines or fewer.
+      top = scrollForFilter(pane, row, true, ROW_HEIGHT);
     }
-    const { head, sticky, lines } = placeOfLines();
-    // The list narrowed (or widened) while the head is in sight: the search
-    // box and the filters stay where they are, under the caret and the
-    // mouse. Going to the selection would scroll the head away, and them
-    // with it; the keys find it again.
-    if (before === selectedId && element.scrollTop < head) return;
-    const top = lines + index * ROW_HEIGHT;
-    const firstInSight = Math.max(lines, element.scrollTop + sticky + ROW_HEIGHT);
-    if (top < firstInSight) element.scrollTop = top - ROW_HEIGHT - sticky;
-    else if (top + ROW_HEIGHT > element.scrollTop + element.clientHeight) {
-      element.scrollTop = top + ROW_HEIGHT - element.clientHeight;
-    }
+    if (top !== null) element.scrollTop = top;
     // Only when the selection changes, or the list it is in: not while the
     // list grows, which would pull the reader back from where they scrolled.
   }, [selectedId, showMoved, flow, filter.kind, filter.target, filter.status, filter.query, filter.numbers]);
+  // How long the list was before the filter changed: kept up to date after the look at it above.
+  useEffect(() => {
+    countBefore.current = listed.length;
+  }, [listed]);
 
   // Turned to another page: the list goes to that page's group, or to the
   // first one after it where the page has none.
@@ -373,19 +517,8 @@ export function ChangeList(props: Props) {
     const { page } = props.showPage;
     const index = rows.findIndex((row) => row.item === null && typeof row.page === 'number' && row.page >= page);
     // Its heading right under the fixed part.
-    const { sticky, lines } = placeOfLines();
-    if (index >= 0) element.scrollTop = lines + index * ROW_HEIGHT - sticky;
+    if (index >= 0) element.scrollTop = paneNow(element).head + tops[index]!;
   }, [props.showPage]);
-
-  // A list narrowed anew starts at its top, unless the selection is still in
-  // it. The top of the lines, not of the pane: the filters just pressed stay
-  // where they are, under the mouse, and do not come down with the head.
-  useEffect(() => {
-    const element = scrollRef.current;
-    if (element && (selectedId === null || !rowOf.has(selectedId))) {
-      element.scrollTop = Math.min(element.scrollTop, placeOfLines().head);
-    }
-  }, [filter.kind, filter.target, filter.status, filter.query, filter.numbers]);
 
   // A line that was clicked keeps the keyboard focus, and its ring, when the
   // selection moves on by key: two lines would look selected. Let go of it.
@@ -459,15 +592,20 @@ export function ChangeList(props: Props) {
       </button>
     );
 
-  const { from, to } = visibleRows(pane, ROW_HEIGHT, rows.length, EXTRA_ROWS);
+  // Said with the other note where it is on no page but those that one names.
+  const repennedPages = new Set(props.repenned?.pages.new);
+  const throughTextToo = props.throughText !== null && props.throughText.pages.new.every((page) => repennedPages.has(page));
+
+  const { from, to } = visibleRows(pane, tops, EXTRA_ROWS);
+  const { fontFamily } = getComputedStyle(document.body);
   // The heading of the group at the top of the pane stays in sight.
-  const topIndex = Math.min(rows.length - 1, Math.floor(pane.top / ROW_HEIGHT));
+  const topIndex = rowAt(tops, pane.top);
   const topRow = rows[topIndex];
   const pinned = topRow ? rows[topRow.heading]! : null;
   // The heading of the next group, coming up under the pinned one, pushes it
   // up and out of the way: the two are never drawn over each other.
   const below = rows[topIndex + 1];
-  const pushed = below && below.item === null ? Math.min(0, (topIndex + 1) * ROW_HEIGHT - pane.top - ROW_HEIGHT) : 0;
+  const pushed = below && below.item === null ? Math.min(0, tops[topIndex + 1]! - pane.top - ROW_HEIGHT) : 0;
   const { total, open, moved, movedOpen } = progress;
   const needsAction = useMemo(() => items.filter((item) => item.review.status === 'rejected').length, [items]);
   const onlyNeedsAction = sameFilter(filter, NEEDS_ACTION);
@@ -485,8 +623,11 @@ export function ChangeList(props: Props) {
   const doneText = moved > 0 && movedOpen > 0 && !showMoved ? t.list.reviewedBut(total, movedOpen) : t.list.allReviewed(total);
   const movedShown = !flow && showMoved && moved > 0;
 
+  // Every line has its box while one that is listed is ticked.
+  const picking = useMemo(() => picked.ids.size > 0 && listed.some((item) => picked.ids.has(item.id)), [picked.ids, listed]);
+
   return (
-    <aside className="list" data-mode={props.mode}>
+    <aside className="list" data-mode={props.mode} data-picking={picking || undefined}>
       {/* The numbers and the notes go up and away with the list; what the
           review is worked with (how far it has come, the search and the
           filters) stays at the top. Fixed, they left the list a few lines at
@@ -556,6 +697,12 @@ export function ChangeList(props: Props) {
           {props.resumed && (
             <ResumedNote note={props.resumed} mode={props.mode} onSwap={props.onSwap} onMode={props.onSuggestion} />
           )}
+          {/* The list starts without the marks given the other way: they are not lost, and where they are. */}
+          {props.otherKept && (
+            <p className="list-note" role="status">
+              {t.list.otherKept(t.mode.options[props.otherKept.mode].short, props.otherKept.count, props.otherKept.unsaved)}
+            </p>
+          )}
           {flow && <p className="list-note">{t.list.textOnly}</p>}
           {/* Flowing text: the pages that were not compared, before what to do about it. */}
           {props.textless && some(props.textless) && (
@@ -591,6 +738,21 @@ export function ChangeList(props: Props) {
             <p className="list-alert">
               {t.list.pictured(props.pictured, allPages)}
               {morePages(props.pictured)}
+            </p>
+          )}
+          {/* Lines that are thicker all over the sheet: that this was seen, and is not in the list. The
+              other thing that is not, in as few words as can be: two notes took a third of the panel. */}
+          {props.repenned && (
+            <p className="list-note">
+              {t.list.repenned(props.repenned.pages, props.repenned.widths, props.repenned.dashes, allPages)}
+              {throughTextToo && t.list.throughTextToo(props.throughText!.places)}
+              {morePages(props.repenned.pages)}
+            </p>
+          )}
+          {props.throughText && !throughTextToo && (
+            <p className="list-note">
+              {t.list.throughText(props.throughText.pages, props.throughText.places, allPages)}
+              {morePages(props.throughText.pages)}
             </p>
           )}
           {/* Nothing changed: where some pages could not be compared, in what could. */}
@@ -702,7 +864,7 @@ export function ChangeList(props: Props) {
                   if (isComposing(event)) return;
                   // Enter goes to the first item found, and leaves the box to the keys.
                   if (event.key === 'Enter' && listed[0]) {
-                    onSelect(listed[0]);
+                    onPress(listed[0], NOT_HELD);
                     event.currentTarget.blur();
                   } else if (event.key === 'Escape' && filter.query !== '') {
                     event.preventDefault();
@@ -785,8 +947,8 @@ export function ChangeList(props: Props) {
                 </select>
               </div>
               {filtered && (
-                <p className="list-shown" role="status">
-                  <span>
+                <div className="list-shown">
+                  <p role="status">
                     {listed.length > 0
                       ? t.list.shown(listed.length, openShown)
                       : foundNothing
@@ -794,7 +956,9 @@ export function ChangeList(props: Props) {
                         : hiddenByOthers
                           ? t.list.hiddenByFilters(filter.query.trim(), facets.found)
                           : t.list.noMatch}
-                  </span>
+                  </p>
+                  {/* Below, whatever the length of what is over them: the list under it does not move as that changes. */}
+                  {pickButton(listed, null)}
                   {hiddenByOthers ? (
                     <button type="button" onClick={() => onFilter({ ...NO_FILTER, query: filter.query })}>
                       {t.list.clearOthers}
@@ -804,7 +968,7 @@ export function ChangeList(props: Props) {
                       {t.list.clearFilter}
                     </button>
                   )}
-                </p>
+                </div>
               )}
             </div>
           )}
@@ -813,21 +977,27 @@ export function ChangeList(props: Props) {
           // A copy of the heading in the list, which a screen reader has read already.
           <div className="list-pinned" aria-hidden>
             <h2 className="page-group-title" style={pushed < 0 ? { transform: `translateY(${pushed}px)` } : undefined}>
-              {heading(pinned)}
+              {heading(pinned, true)}
             </h2>
           </div>
         )}
-        <div className="list-rows" role="list" style={{ height: rows.length * ROW_HEIGHT }}>
+        <div className="list-rows" role="list" style={{ height: tops[rows.length] }}>
           {rows.slice(from, to).map((row, n) => {
-            const top = (from + n) * ROW_HEIGHT;
+            const top = tops[from + n]!;
             return row.item ? (
               <Row
                 key={row.item.id}
                 item={row.item}
                 number={props.numbers?.get(row.item.id)}
                 selected={row.item.id === selectedId}
+                place={places.get(row.item.id) ?? ''}
                 top={top}
-                onSelect={onSelect}
+                width={pane.width}
+                family={fontFamily}
+                often={props.often}
+                onPress={onPress}
+                picked={picked.ids.has(row.item.id)}
+                onTick={props.onTick}
                 kindName={kindName(row.item)}
               />
             ) : (

@@ -1,5 +1,5 @@
-import { pageRuns, type SidePages } from '../core/report';
-import { stems, type Messages } from './ja';
+import { pageRuns, type SidePages, type StyleChange } from '../core/report';
+import { partOf, stems, type Messages } from './ja';
 
 const day = (iso: string) => new Date(iso).toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' });
 /** Pages of each file for a note: 「旧版第 2–34 页，新版第 3、8、15 页等 7 页」; `all`: every one of them. */
@@ -11,6 +11,20 @@ const sides = (pages: SidePages, all = false) =>
       const named = runs.map(([first, last]) => (first === last ? `${first + 1}` : `${first + 1}–${last + 1}`)).join('、');
       return `${side === 'old' ? '旧版' : '新版'}第 ${named} 页${more > 0 ? `等 ${pages[side].length} 页` : ''}`;
     })
+    .join('，');
+const PARTS = [
+  ['左上', '上部', '右上'],
+  ['左侧', '中部', '右侧'],
+  ['左下', '下部', '右下'],
+];
+const strokes = (count: number | null) => (count === null ? '线段' : `线段 ${count} 条`);
+/** What changed in the look of a text, from what to what: “字号 11 → 10.6 磅，顺时针转 90°”. */
+const restyledTo = ({ size, turn }: StyleChange) =>
+  [
+    size && `字号 ${size[0]}\u00a0→\u00a0${size[1]}\u00a0磅`,
+    turn !== null && `${Math.abs(turn) === 180 ? '' : turn > 0 ? '顺时针' : '逆时针'}转 ${Math.abs(turn)}°`,
+  ]
+    .filter(Boolean)
     .join('，');
 
 /** Simplified Chinese. */
@@ -44,7 +58,6 @@ export const zh: Messages = {
       },
     },
     described: (title, hint) => `${title}（${hint}）`,
-    switchDiscards: '没有存进确认记录（JSON）的确认状态和备注会丢失。要换一种方式重新比较吗？',
   },
   slot: {
     old: '旧',
@@ -169,6 +182,9 @@ export const zh: Messages = {
           ? `旧版第 ${old} 页`
           : `新版第 ${now} 页`,
     failed: '比较失败',
+    otherKept: (way, count, unsaved) =>
+      `按「${way}」比较时的确认状态和备注（${count} 项）都还在，点上面的「${way}」就能回去` +
+      (unsaved ? '。还没有存进确认记录（JSON）' : ''),
     textOnly: '只比较了文字，不比较图形、图像，也不比较格式（删除线、下划线、颜色等）',
     noText: '没有文字的 PDF 无法按「文档」比较，所以改按「图纸」比较了',
     textless: (pages, all = false) =>
@@ -181,6 +197,12 @@ export const zh: Messages = {
       ]
         .filter(Boolean)
         .join('。'),
+    repenned: (pages, widths, dashes, all = false) =>
+      `${sides(pages, all)}的线，整体换了${[widths && '粗细', dashes && '虚线的画法'].filter(Boolean).join('和')}，` +
+      '多半是出图（打印）时的设置不同。只有这种差别的线没有列出来',
+    throughText: (pages, places, all = false) =>
+      `${sides(pages, all)}有 ${places} 处的线，在一个版本里到文字旁断开，在另一个版本里从文字上穿过去。线还是同一条，没有列出来`,
+    throughTextToo: (places) => `。另有 ${places} 处，只差线到文字旁断不断开，也没有列出来`,
     timedOut: '两份文字差得太多，没能在限定时间内比完',
     wholeFile: '页眉页脚',
     repeated: '多页上相同的变更',
@@ -188,16 +210,26 @@ export const zh: Messages = {
   },
   item: {
     changed: (oldValue, newValue) => `${oldValue} → ${newValue}`,
-    // What was done comes first, as Chinese says it (新增线段 4 条); a change of format is said of the text.
-    restyled: (value) => `“${value}” 改了格式`,
+    // What was done comes first, as Chinese says it (新增线段 4 条); a change of its look is said of the text.
+    restyled: (value, how) => `“${value}” ${how}`,
+    restyledWay: (change) =>
+      change === null
+        ? '改了格式'
+        : // With 的: “环” 字号变小 was read as a size of the name 环.
+          `的${[change.size && (change.size[1] < change.size[0] ? '字号变小' : '字号变大'), change.turn !== null && '方向变了']
+            .filter(Boolean)
+            .join('、')}`,
+    restyledTo,
     added: (value) => `新增“${value}”`,
     removed: (value) => `删除“${value}”`,
     moved: (value) => `移动“${value}”`,
-    movedSame: (value) => `移动“${value}”（文字未变）`,
-    strokesAdded: (count) => `新增线段 ${count} 条`,
-    strokesRemoved: (count) => `删除线段 ${count} 条`,
-    strokesChanged: (count) => `变更线段 ${count} 条`,
-    strokesMoved: (count) => `移动线段 ${count} 条`,
+    relaid: (value) => `“${value}”排版变动`,
+    sameWords: '（文字未变）',
+    strokesAdded: (count) => `新增${strokes(count)}`,
+    strokesRemoved: (count) => `删除${strokes(count)}`,
+    strokesChanged: (count) => `变更${strokes(count)}`,
+    strokesReplaced: (was, now) => `变更线段 ${was} → ${now} 条`,
+    strokesMoved: (count) => `移动${strokes(count)}`,
     pageAdded: '新增页',
     pageRemoved: '删除页',
     unexplained: '未解释的差异',
@@ -217,6 +249,28 @@ export const zh: Messages = {
     rowRemoved: (values) => `删除行：${values}`,
     columnAdded: (name) => `新增列：${name}`,
     columnRemoved: (name) => `删除列：${name}`,
+    tableAdded: (name) => `新增表格“${name}”`,
+    tableRemoved: (name) => `删除表格“${name}”`,
+    tableMoved: (name) => `移动表格“${name}”`,
+    tableRelaid: (name) => `表格“${name}”排版变动`,
+    tableRestyled: (name, how) => `表格“${name}” ${how}`,
+    sameContents: '（内容未变）',
+    contentsApart: '（内容的改动另行列出）',
+  },
+  where: {
+    block: (head) => (head === null ? '图签' : `图签“${head}”`),
+    outside: (part) => `图框外${partOf(part, PARTS) && `（${partOf(part, PARTS)}）`}`,
+    pageNumber: '页码',
+    inFigure: (figure, spot) => `${figure} ${spot}`,
+    title: (figure) => `${figure}（图名）`,
+    axes: (within, outside, { near, part }) =>
+      [...within.map((name) => `${name}轴`), ...outside.map((name) => `${name}轴外侧`)].join('/') + near + (part && ` ${part}`),
+    field: (name, near) => `${name}区${near}`,
+    near: (label) => `“${label}”附近`,
+    clause: (section, number) => `${section} ${number}`,
+    old: (clause) => `${clause}（旧版）`,
+    part: (part) => partOf(part, PARTS),
+    partOfPage: (part) => (partOf(part, PARTS) ? `页面${partOf(part, PARTS)}` : ''),
   },
   review: {
     unreviewed: '未确认',
@@ -225,14 +279,19 @@ export const zh: Messages = {
     dismissed: '误报',
   },
   detail: {
+    empty: '点清单里的一项或页面上的标记，就能在这里确认',
     note: '备注',
     noteRejected: '备注（要做什么）',
+    askTitle: (number) => `${number === undefined ? '' : `#${number} `}已标为需处理。可以写下要做什么（也可以不写）`,
+    askNext: '下一项',
+    askSkip: '不写备注，下一项',
+    askKeep: '备注不变，下一项',
     verdictHint: {
       approved: '这处改动没问题',
       rejected: '这处改动需要处理：修改、核实、通知别人等。要做什么，可以写在备注里',
       dismissed: '其实没有改动（工具误报）',
     },
-    verdictPressed: '。再按一次，回到未确认',
+    verdictPressed: '。再点一次，回到未确认（按键是 U）',
     fold: '收起局部图和备注',
     unfold: '显示局部图和备注',
     foldHint: '把局部图和备注框收成一行，页面和清单更宽。写好的备注不会丢',
@@ -242,14 +301,50 @@ export const zh: Messages = {
     wholeSame: '旧、新（文字相同）',
     wholePlaces: (count) => `改动之处（${count}）`,
     wholeCells: (count) => `该行各格（${count}）`,
-    cell: (column, value) => `${column}：${value}`,
+    wholeColumnCells: (count) => `该列各格（${count}）`,
+    cell: (name, value) => `${name}：${value}`,
     wholeContext: '所在的句子',
     wholeTable: '在表中的位置',
+    tableTitle: '表格标题',
     tableName: (caption) => `表：${caption}`,
     tableRow: (row) => `行：${row}`,
     tableColumn: (column) => `列：${column}`,
     close: '关闭',
     repeated: (count, pages) => `${count} 页上有相同的变更：${sides(pages)}`,
+  },
+  several: {
+    open: (count, kinds, shown) =>
+      `${shown ? '清单里' : ''}未确认的 ${count} 项` + (kinds === 1 ? '都是同一种改动' : `里有 ${kinds} 种改动`),
+    openHint: '点一种，可以把同样的改动一起确认',
+    picked: (count, kinds) => (kinds === 1 ? `选中的 ${count} 项都是同一种改动` : `选中的 ${count} 项里有 ${kinds} 种改动`),
+    count: (count) => `${count} 项`,
+    more: (kinds) => `显示另外 ${kinds} 种`,
+    pickHint: (count) => `一起选中这 ${count} 项`,
+    showHint: '显示这一项',
+    stepHint: '每点一下，在页面上显示其中的下一项',
+    drop: '去掉',
+    dropHint: '把这种改动从选中的里面去掉',
+    selected: (count) => `已选中 ${count} 项`,
+    clear: '取消选择',
+    left: (count) => `已确认的 ${count} 项没有选`,
+    same: (count) => `同样的改动 ${count} 项，一起选中`,
+    others: (count) => `另外选中了 ${count} 项`,
+    back: '回到选中的项',
+    summary: '回到汇总',
+    summaryHint: '回到未确认各项的汇总（同样的改动各有几项）',
+    tick: '选中，一起确认',
+    pick: (count, some) => `选中${some ? '未确认的' : '这'} ${count} 项`,
+    pickThese: (group) => `把${group === null ? '显示中' : `“${group}”`}的项一起选中，一次确认`,
+    letGo: '取消选中',
+    verdictHint: (count, status) => `把 ${count} 项都标为“${status}”`,
+    note: (count, after) => (after ? '备注（接在原有备注后面）' : `备注（写到全部 ${count} 项）`),
+    askTitle: (count, after) =>
+      `${count} 项已标为需处理。可以写下要做什么（写到全部 ${count} 项${after ? '，接在原有备注后面' : ''}，也可以不写）`,
+    said: (count, status) => `已把 ${count} 项标为“${status}”`,
+    undoHint: (status, count, keys) => `撤销对 ${count} 项的“${status}”（${keys}）`,
+    fold: '收起汇总',
+    unfold: '显示汇总',
+    selection: { fold: '收起选中的改动和备注', unfold: '显示选中的改动和备注' },
   },
   export: {
     button: '导出',
@@ -261,7 +356,7 @@ export const zh: Messages = {
         ? `全部 ${count} 项的清单（CSV，可用 Excel 打开，含仅移动 ${moved} 项）`
         : `全部 ${count} 项的清单（CSV，可用 Excel 打开）`,
     fileName: (oldName, newName, way) => `差异_${way}_${stems(oldName, newName)}`,
-    shownSuffix: '_筛选',
+    shownSuffix: (narrowed) => (narrowed ? '_筛选' : '_不含仅移动'),
   },
   resume: {
     waiting: (name, old, now) =>
@@ -292,10 +387,13 @@ export const zh: Messages = {
       moved: '仅移动',
       unexplained: '未解释',
     },
-    strokes: (count) => `线段 ${count} 条`,
+    place: '位置',
+    strokes,
     page: '整页',
     movedText: '移动',
+    apart: (kind) => `${kind}（内容的改动另行列出）`,
     restyled: '格式变更',
+    restyledTo,
     movedChanged: '移动并改动',
     renumbered: '重新编号',
     inHeader: (kind) => `页眉 ${kind}`,
@@ -303,6 +401,8 @@ export const zh: Messages = {
     inTable: (kind) => `表格 ${kind}`,
     tableRow: (kind) => `表格行 ${kind}`,
     tableColumn: (kind) => `表格列 ${kind}`,
+    wholeTable: (kind) => `整个表格 ${kind}`,
+    relaid: '排版变动',
     tableNames: ['表格', '行', '列'],
     tableHead: '表头',
     several: (kind, count) => `${kind}（${count} 处）`,

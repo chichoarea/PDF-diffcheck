@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Rect } from './geometry';
 import type { RepeatParams } from './params';
-import type { ChangeItem } from './report';
+import type { ChangeItem, TableWhere } from './report';
 import { repeatKey, samePlace, takeRepeats, withRepeats, type RepeatIndex } from './repeats';
 
 const box = (x: number, y: number, width = 40, height = 10): Rect => ({ x, y, width, height });
@@ -55,6 +55,9 @@ describe('repeatKey', () => {
     const restyled = (from: number, to: number) =>
       repeatKey(item('a', 0, { newValue: '令和4年版', oldAttrs: { size: from, angle: 0 }, newAttrs: { size: to, angle: 0 } }));
     expect(restyled(11.04, 10.56)).not.toBe(restyled(11.04, 10));
+    // A note that moved, and one that is broken into lines otherwise.
+    const moved = { kind: 'moved' as const, newValue: '令和4年版' };
+    expect(repeatKey(item('a', 0, { ...moved, relaid: true }))).not.toBe(repeatKey(item('a', 0, moved)));
   });
 
   it('takes sizes and angles that differ by a rounding error as the same', () => {
@@ -63,7 +66,37 @@ describe('repeatKey', () => {
     expect(drawn(11.04, 0)).toBe(drawn(11.040000001, 1e-9));
   });
 
-  it('is only for text: never lines, which have nothing but their place, nor 未説明, nor a whole page', () => {
+  it('tells the cells of a table apart by all that changed in their row', () => {
+    const row = (second: string, column = ['数量']): Partial<ChangeItem> => ({
+      target: 'table',
+      oldAttrs: null,
+      newAttrs: null,
+      parts: [
+        { oldValue: '1', newValue: '2', column: ['階'] },
+        { oldValue: '18', newValue: second, column },
+      ],
+    });
+    const one = repeatKey(item('a', 0, row('20')));
+    expect(one).not.toBeNull();
+    expect(repeatKey(item('b', 3, row('20')))).toBe(one);
+    expect(repeatKey(item('b', 3, row('21')))).not.toBe(one);
+    expect(repeatKey(item('b', 3, row('20', ['単価'])))).not.toBe(one);
+    expect(repeatKey(item('b', 3))).not.toBe(repeatKey(item('b', 3, { target: 'table' })));
+  });
+
+  it('takes a table that moved, or is set in another type, for the same change whatever it holds', () => {
+    const table: TableWhere = { caption: null, part: 'table', row: [], column: [] };
+    const block = (words: string, over: Partial<ChangeItem>) =>
+      repeatKey(item('a', 0, { target: 'table', table, oldValue: words, newValue: words, oldAttrs: null, newAttrs: null, ...over }));
+    expect(block('図番 | A-101', { kind: 'moved' })).toBe(block('図番 | A-102', { kind: 'moved' }));
+    const smaller = (size: number) => ({ oldAttrs: { size: 10, angle: 0 }, newAttrs: { size, angle: 0 } });
+    expect(block('図番 | A-101', smaller(9))).toBe(block('図番 | A-102', smaller(9)));
+    expect(block('図番 | A-101', smaller(9))).not.toBe(block('図番 | A-101', smaller(8)));
+    // Put in or taken out, it is what it says.
+    expect(block('図番 | A-101', { kind: 'added', oldValue: null })).not.toBe(block('図番 | A-102', { kind: 'added', oldValue: null }));
+  });
+
+  it('is only for text and tables: never lines, which have nothing but their place, nor 未説明, nor a whole page', () => {
     const none = { oldValue: null, newValue: null, oldAttrs: null, newAttrs: null };
     expect(repeatKey(item('a', 0, { ...none, target: 'stroke', kind: 'removed', newBox: null }))).toBeNull();
     expect(repeatKey(item('a', 0, { ...none, target: 'region', kind: 'unexplained' }))).toBeNull();
@@ -76,6 +109,24 @@ describe('samePlace', () => {
     expect(samePlace(item('a', 0), item('b', 1, { oldBox: box(1001.5, 41), newBox: box(999, 38.5) }), 2)).toBe(true);
     expect(samePlace(item('a', 0), item('b', 1, { newBox: box(1000, 43) }), 2)).toBe(false);
     expect(samePlace(item('a', 0), item('b', 1, { oldBox: box(1000, 40, 45) }), 2)).toBe(false);
+  });
+
+  it('is another place in another row or column of a table, wherever the two stand on their pages', () => {
+    const cell = (row: string[], column: string[], over: Partial<TableWhere> = {}) =>
+      item('a', 0, { table: { caption: '単価表', part: 'cell', row, column, ...over } });
+    const one = cell(['C-1023'], ['納期']);
+    expect(samePlace(one, cell(['C-1023'], ['納期']), 2)).toBe(true);
+    expect(samePlace(one, cell(['D-1048'], ['納期']), 2)).toBe(false);
+    expect(samePlace(one, cell(['C-1023'], ['単価']), 2)).toBe(false);
+    expect(samePlace(cell([], ['納期'], { number: '3' }), cell([], ['納期'], { number: '28' }), 2)).toBe(false);
+    expect(samePlace(one, cell(['C-1023'], ['納期'], { caption: '労務費' }), 2)).toBe(false);
+  });
+
+  it('is the same place in a table that has its title on one of the pages only, or was read as one on one only', () => {
+    const head = (caption: string | null) =>
+      item('a', 0, { table: { caption, part: 'head', row: [], column: ['単価'] } });
+    expect(samePlace(head('単価表'), head(null), 2)).toBe(true);
+    expect(samePlace(head('単価表'), item('b', 1), 2)).toBe(true);
   });
 
   it('wants the same sides: a box on one, none on the other, is not the same place', () => {

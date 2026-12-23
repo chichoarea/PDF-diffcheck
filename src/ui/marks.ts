@@ -5,10 +5,11 @@ import type { ReviewStatus } from '../core/report';
  * room of the item's own text: the same in every language. The filter by
  * state has them before its words, and says so what they stand for; so
  * does the tooltip of each. (Not on the verdict buttons under the drawing:
- * in English the three would not fit there with them.) ✕ for what needs
- * something done: not done with; ⊘ for a false alarm: nothing there.
+ * in English the three would not fit there with them.) ⊘ is for a false
+ * alarm: nothing there. ! is for what needs something done. It was ✕, which
+ * closes and deletes things everywhere else, and readers thought of that.
  */
-export const STATUS_MARK: Record<ReviewStatus, string> = { unreviewed: '', approved: '✓', rejected: '✕', dismissed: '⊘' };
+export const STATUS_MARK: Record<ReviewStatus, string> = { unreviewed: '', approved: '✓', rejected: '!', dismissed: '⊘' };
 
 /** The item has a note. */
 export const NOTE_MARK = '✎';

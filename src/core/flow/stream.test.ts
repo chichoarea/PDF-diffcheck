@@ -79,6 +79,41 @@ describe('buildStream', () => {
     expect(textOf([run('pages 10 -', 50, 0), run('12', 50, 1)])).toBe('pages 10 - 12');
   });
 
+  // 「L-30×15×2.0」 was told as changed when another line of the same paragraph had grown longer.
+  it.each([
+    ['L-30×15×2.0(mm)', ['L-30×', '15×2.0(mm)'], ['L-30×15', '×2.0(mm)'], ['L-', '30×15×2.0(mm)']],
+    ['20±2°C', ['20±', '2°C'], ['20±2', '°C']],
+    ['a load of 3.5kN/m2', ['a load of 3.5kN/', 'm2'], ['a load of 3.5kN', '/m2']],
+    ['D13@200', ['D13@', '200'], ['D13', '@200']],
+    ['0.5~1.0 of it', ['0.5~', '1.0 of it'], ['0.5', '~1.0 of it']],
+    ['pages 12-15', ['pages 12-', '15']],
+    ['a 30-day notice', ['a 30-', 'day notice']],
+    ['1/4 INCH', ['1/', '4 INCH']],
+    ['and/or', ['and/', 'or']],
+  ] as [string, ...string[][]][])('puts no space into a number or a size that a line break goes through: %s', (whole, ...broken) => {
+    for (const [first, second] of broken) expect(textOf([run(first!, 50, 0), run(second!, 50, 1)])).toBe(whole);
+  });
+
+  it('also where the parts of it are painted one by one', () => {
+    // Each sign and each figure a text of its own, as they come from a word processor.
+    const first = [run('L-', 50, 0), run('30', 60, 0), run('×', 70, 0)];
+    expect(textOf([...first, run('15', 50, 1), run('×', 60, 1), run('2.0', 65, 1)])).toBe('L-30×15×2.0');
+    expect(textOf([...first.slice(0, 2), run('×', 50, 1), run('15', 55, 1)])).toBe('L-30×15');
+    expect(textOf([...first.slice(0, 2), run('×', 50, 1), run('15', 60, 1)])).toBe('L-30 × 15');
+    expect(textOf([run('exam', 50, 0), run('-', 70, 0), run('ple', 50, 1)])).toBe('example');
+  });
+
+  it('but keeps the space that stands there, and the one between two numbers', () => {
+    expect(textOf([run('300 ×', 50, 0), run('150', 50, 1)])).toBe('300 × 150');
+    expect(textOf([run('300', 50, 0), run('× 150', 50, 1)])).toBe('300 × 150');
+    expect(textOf([run('300×', 50, 0, { spaceAfter: true }), run('150', 50, 1)])).toBe('300× 150');
+    expect(textOf([run('±40', 50, 0), run('±35', 50, 1)])).toBe('±40 ±35');
+    expect(textOf([run('Note 5*', 50, 0), run('The', 50, 1)])).toBe('Note 5* The');
+    expect(textOf([run('it takes', 50, 0), run('~5 minutes', 50, 1)])).toBe('it takes ~5 minutes');
+    expect(textOf([run('call us at', 50, 0), run('@5pm', 50, 1)])).toBe('call us at @5pm');
+    expect(textOf([run('30%', 50, 0), run('5 days', 50, 1)])).toBe('30% 5 days');
+  });
+
   describe('hard breaks: where a line ends although more would have fitted', () => {
     // The lines of this page are 200 pt wide, from 50 to 250.
     const full = (text: string, line: number) => run(text.padEnd(40, 'x'), 50, line);
@@ -143,6 +178,20 @@ describe('buildStream', () => {
       expect(breaksOf(run('(ア)床置形は固定する', 50, 0), run('(イ)天井吊形は吊る', 50, 1))).toEqual(['(イ)天井吊']);
       expect(breaksOf(run('10節軽量コンクリート', 50, 0), run('11節寒中コンクリート', 50, 1))).toEqual(['11節寒中コ']);
       expect(breaksOf(full('some text and then', 0), full('1.5 times as much', 1))).toEqual([]);
+    });
+
+    it('finds none before a number in brackets that the text goes on with', () => {
+      // 「…by giving the Customer sixty」 / 「(60) days' notice in writing.」: one sentence.
+      expect(breaksOf(full('by giving the Customer notice of sixty', 0), full("(60) days' notice in writing", 1))).toEqual([]);
+      expect(breaksOf(full('as it is laid down in sections 2 and', 0), full('15. It is', 1))).toEqual([]);
+      // After a line that ended early, or a stop, something new does begin.
+      expect(breaksOf(full('one', 0), run('The items left', 50, 1), full('(12) the last of them', 2))).toEqual(['(12) t']);
+      expect(breaksOf(full('one'.padEnd(39, 'x') + ';', 0), full('(12) the last of them', 1))).toEqual(['(12) t']);
+      // …and where the number before it was given: the next item of a list.
+      expect(breaksOf(full('(59) one', 0), full('two', 1), full('(60) three', 2))).toEqual(['(60) t']);
+      // 「持力层为」 / 「⑦层中风化砂岩」: a layer, no item.
+      expect(breaksOf(full('桩端持力层为', 0), full('⑦层中风化砂岩', 1))).toEqual([]);
+      expect(breaksOf(full('①一次圧力計を設ける', 0), full('②二次圧力計を設ける', 1))).toEqual(['②二次圧力計']);
     });
 
     it('takes a raised figure as part of its line', () => {

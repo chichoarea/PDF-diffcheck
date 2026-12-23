@@ -45,7 +45,7 @@ describe('flowing text, real PDFs', () => {
       // A heading: text without a full stop.
       { target: 'text', kind: 'added', oldValue: null, newValue: 'and payment terms', count: 1 },
       // Two changes in one sentence.
-      { target: 'text', kind: 'changed', oldValue: '30', newValue: '60', count: 2 },
+      { target: 'text', kind: 'changed', oldValue: '30 days', newValue: '60 days', count: 2 },
       // A cell of a table.
       { target: 'text', kind: 'changed', oldValue: 'M8', newValue: 'M10', count: 1 },
       { target: 'text', kind: 'moved', oldValue: pair.MOVED, newValue: pair.MOVED, count: 1 },
@@ -60,7 +60,7 @@ describe('flowing text, real PDFs', () => {
       { target: 'text', kind: 'moved', oldValue: pair.REWORKED, newValue: pair.REWORKED.replace('three', 'six'), count: 1 },
     ]);
     expect(report.items.find((item) => item.count === 2)!.parts).toEqual([
-      { oldValue: '30', newValue: '60' },
+      { oldValue: '30 days', newValue: '60 days' },
       { oldValue: 'invoice', newValue: 'statement' },
     ]);
     // …and what changed in the text that moved.
@@ -86,10 +86,10 @@ describe('flowing text, real PDFs', () => {
       expect(span.box.x + span.box.width).toBeLessThan(A4.width - 60);
       expect(span.box.height).toBeGreaterThan(5);
     }
-    // A word: a small box inside a line.
-    const days = report.items.find((item) => item.oldValue === '30')!;
-    expect(days.oldSpans![0]!.box.width).toBeGreaterThan(8);
-    expect(days.oldSpans![0]!.box.width).toBeLessThan(16);
+    // Two words: a small box inside a line.
+    const days = report.items.find((item) => item.oldValue === '30 days')!;
+    expect(days.oldSpans![0]!.box.width).toBeGreaterThan(30);
+    expect(days.oldSpans![0]!.box.width).toBeLessThan(45);
     // The header: once for every page.
     const header = report.items.find((item) => item.target === 'header')!;
     expect(header.oldSpans!.map((span) => span.page)).toEqual(pair.old.map((_, n) => n));
@@ -126,12 +126,12 @@ describe('flowing text, real PDFs', () => {
       'c4 cell changed [横構5] #38: 3 → 6',
       't1 text changed: 2週間前 → 1週間前',
     ]);
-    // Added rows keep both the whole row and its individual cells.
-    expect(report.items.filter((item) => item.table?.part === 'row').map((item) =>
-      item.parts?.map(({ oldValue, newValue }) => [oldValue, newValue]),
-    )).toEqual([
-      [[null, 'F型'], [null, '0.50'], [null, '2.40'], [null, '5.6']],
-      [[null, '13'], [null, '補剛材1'], [null, 'SM400'], [null, '8']],
+    // A row put in: its cells, each with the names of its column.
+    expect(report.items.find((item) => item.id === 'c2')!.parts!.map((part) => `${part.column!.join('›')}: ${part.newValue}`)).toEqual([
+      '型式: F型',
+      'コンクリート: 0.50',
+      '型枠: 2.40',
+      '鉄筋: 5.6',
     ]);
     // Each where it is: the cells of B型 on the first page, 横構5 on the second.
     const [b, , , quantity] = report.items;

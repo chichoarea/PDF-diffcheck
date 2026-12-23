@@ -43,21 +43,44 @@ export interface AlignParams {
    * to be the same end…
    */
   registerRadius: number;
-  /** …and one that lands within this of its partner is in place. */
+  /** …and one that lands within this of its partner is in place… */
   registerExact: number;
+  /** …or, this near, where it was to the last digit a file gives. */
+  registerSame: number;
   /** Fewer line ends than this: the text's alignment is kept as it is. */
   registerMinPoints: number;
+  /**
+   * Where the labels speak for a scale per direction, the two differ by no more
+   * than this share: past it, the rows of a page were set further apart.
+   */
+  registerStretch: number;
 }
 
 export interface TextDiffParams {
   /** Same place: baseline starts no further apart than this (points). */
   positionTolerance: number;
-  /** Same size: relative difference no larger than this. */
+  /**
+   * Same size: relative difference no larger than this. Letters of 8.2 and of
+   * 8.5 points look the same on a sheet; a list plotted anew has all of its
+   * letters so, as the room for it comes out.
+   */
   sizeTolerance: number;
   /** Same direction: difference no larger than this (degrees). */
   angleTolerance: number;
   /** "Replaced in place" needs the boxes to share this much of the smaller one. */
   changeOverlap: number;
+  /**
+   * …and a text with nothing in common with the one it lies on to be set where
+   * that was: on its line, and beginning, ending or with its middle at the same
+   * point, no further off than this (of the text size).
+   */
+  setTolerance: number;
+  /**
+   * The figures of a row of dimensions lie a little further along once a wall
+   * between two of them was moved. One is read as replaced by the next one on
+   * its line up to a gap of this many times the text size.
+   */
+  rowGap: number;
   /**
    * Extra cost (points) of reading a pair as "content changed" rather than
    * "moved". Kept small on purpose: when both readings are possible, the one
@@ -91,14 +114,68 @@ export interface VisibilityParams {
 export interface StrokeParams {
   /** Same place: every defining point no further apart than this (points). */
   positionTolerance: number;
-  /** Same style: line widths differ by no more than this (points). */
+  /**
+   * Same style: line widths differ by no more than this (points): a dot of a
+   * printer with 1200 to the inch, and half of what is between two pens.
+   */
   widthTolerance: number;
+  /**
+   * Same colour: no further apart than this as they look (CIEDE2000). Black
+   * put out as a near black is black; a grey and a lighter grey are two.
+   */
+  colorTolerance: number;
+  /**
+   * What shows on the sheet (points). A line drawn in the other version
+   * along it no further off than this, or under the ink of lines that cross
+   * it, is not a change, so long as less than this much of it is left bare:
+   * a line cut where others cross it, a piece at a corner, a line a fraction
+   * of a point off.
+   */
+  visibleTolerance: number;
   /** Pieces are collinear if their ends stay this close to the common line. */
   lineTolerance: number;
   /** Collinear pieces closer than this along the line are one line. */
   joinTolerance: number;
+  /**
+   * So are those no further apart than this (points) where the lines that
+   * cross there fill the gap: a rule that is cut at every crossing.
+   */
+  crossGap: number;
   /** Lines shorter than this are not compared (points). */
   minLength: number;
+  /**
+   * The dashes of a line drawn dash by dash are at least this long (points):
+   * shorter pieces are what the letters and curves of a drawing are made of…
+   */
+  dashLength: number;
+  /** …no further apart than this (points)… */
+  dashGap: number;
+  /** …no further off the line than this (a printer driver puts every end on one of its dots)… */
+  dashStraight: number;
+  /** …and are evenly apart, and of one length, give or take this (points). */
+  dashEven: number;
+  /**
+   * The dashes of an arc follow one another along a curve that turns by no
+   * more than this (degrees) from one of its strokes to the next, and from a
+   * dash to the middle of the gap after it.
+   */
+  dashTurn: number;
+  /**
+   * A sheet was put out with other pens if at least this many of the lines
+   * that are where they were have another width…
+   */
+  penLines: number;
+  /** …and at least this share of them; dashed otherwise, likewise: this many… */
+  penDashed: number;
+  /** …and this share of the dashed ones. */
+  penShare: number;
+  /**
+   * One pen of a sheet was put out otherwise if as many lines of one width
+   * (penLines) are all of another one now that is no further off than this
+   * (points): what comes out as so many dots of a printer at one scale or in
+   * one driver is a dot more in another (300 dpi: 0.24).
+   */
+  penDot: number;
   /**
    * A line that shares at least this much of the shorter one with a line in
    * the other version is read as changed in place, never as moved.
@@ -110,10 +187,39 @@ export interface StrokeParams {
    */
   touchDistance: number;
   /**
+   * A mark is one thing: strokes that touch each other and moved together,
+   * at most this many of them… Where one of them touches what stayed, none of
+   * them is "moved only".
+   */
+  markLines: number;
+  /** …or within a box no larger than this (points): a dot is filled in with many. */
+  markSize: number;
+  /**
+   * A line that stops for a text and goes on after it does so within this many
+   * times the size of the text around it. AutoCAD's background of a text goes
+   * half its height beyond it, if nothing else is set.
+   */
+  textGap: number;
+  /**
    * Changes of one kind no further apart than this (points) are listed as
-   * one item.
+   * one item…
    */
   groupDistance: number;
+  /**
+   * …and so are lines side by side that are part of no figure: no further apart
+   * than this share of the length of the shorter one…
+   */
+  besideShare: number;
+  /** …and than this (points): rafters 455 mm apart at 1:50 are 26. */
+  besideGap: number;
+  /**
+   * What was taken out and what was put in no further apart than that are one
+   * item where the smaller is at least this share of the larger, from corner to
+   * corner, or lies in it, both no larger than a mark (markSize)…
+   */
+  replacedShare: number;
+  /** …and, for more than marks, both lie in a box no more than this many times as large as the larger. */
+  replacedGrowth: number;
   /** Largest matching problem solved exactly before distant moves are gated. */
   maxComponent: number;
 }
@@ -135,6 +241,12 @@ export interface ResidualParams {
    * many pixels in the other: the same thing drawn a fraction of a pixel away.
    */
   shiftTolerance: number;
+  /**
+   * Within the box of a text that is the same but set a little otherwise
+   * (wider, a fraction of a point off), the same ink as far away as its box
+   * moved is let go too, up to this many pixels.
+   */
+  setOffReach: number;
   /**
    * A difference within this distance (points) of something a reported change
    * added, removed or moved is explained by that change.
@@ -279,6 +391,13 @@ export interface FlowParams {
      * chance: the one was put in place of the other.
      */
     minKept: number;
+    /**
+     * A sentence whose words were found in several sentences of the other
+     * file is one of those if they have at least this share of the words of
+     * the shorter of the two in common, and the others next to none
+     * (`minKept`) that this one has not.
+     */
+    minSame: number;
   };
 }
 
@@ -294,15 +413,15 @@ export interface SuggestParams {
   /** Page by page: the pages are text if half of them have no more lines than this… */
   documentStrokes: number;
   /**
-   * …and the text was broken into lines differently or pushed on to other
-   * pages: at least this many of the old texts that changed or are gone
-   * stand in the new text all the same, across the ends of its lines or on
-   * the page before or after (on one page, or in all of the file)…
+   * …and the text was pushed on to other pages or broken into lines
+   * differently: at least this many letters of the old text that changed or
+   * is gone stand in the new text all the same, on the page before or after
+   * or across the ends of its lines (on one page, or in all of the file)…
    */
-  reflowLines: number;
+  reflowLetters: number;
   /**
-   * …and they are at least this share of those texts. Prices of a form, each
-   * changed where it stands, are not in the new text: none.
+   * …and they are at least this share of those letters. Prices of a form,
+   * each changed where it stands, are not in the new text: none.
    */
   reflowShare: number;
   /** A text shorter than this (characters) stands in any text by chance: not counted. */
@@ -373,16 +492,42 @@ export interface TableParams {
    * own, where it fills them: has no more room left than this (same units).
    */
   wrapRoom: number;
+  /** The second line of a heading over rows is no further below its first than this share of how far the lines of the rows are apart. */
+  closeLine: number;
   /** A table has at least this many rows… */
   minRows: number;
   /** …and columns. */
   minColumns: number;
-  /** A cell has no more lines of text than this: rules round more frame a page or a column of text. */
+  /**
+   * A cell with more lines of text than this, over more than this share of
+   * its table: rules that frame a page or a column of text, not a table.
+   */
   maxCellLines: number;
+  columnShare: number;
   /** Rules that make no more cells than this, over more than half the page, frame it: no table. */
   frameCells: number;
-  /** The title of a table is the line right above it, no further off than this (in units of its size). */
+  /** A sheet of a drawing: a cell that takes up this share of it is the drawing itself, and the rules round it a frame. */
+  drawingShare: number;
+  /** A sheet of a drawing: rules that run along this share of its width or height are its frame's. */
+  frameShare: number;
+  /**
+   * A sheet of a drawing: below a rule that no other goes through another
+   * table begins, if less than this share of the columns there are those
+   * above it; one of the two at least goes on with its columns over so many
+   * rows (those of a form are divided each in its own way).
+   */
+  columnsShare: number;
+  listRows: number;
+  /** A sheet of a drawing: a strip no higher than this share of it, between two rules across it, is one title block, whatever stands in it. */
+  stripShare: number;
+  /** A sheet of a drawing: a grid with something drawn in more than this share of its places that hold text is of the drawing (the rooms of a plan). */
+  drawnShare: number;
+  /** Text that goes on over a rule into the next cell is cut there, if the rule stands in a space of it, or no further from one than this (in units of its size). */
+  cutReach: number;
+  /** The title of a table is the line right above it, no further off than this (in units of its size)… */
   captionGap: number;
+  /** …with its number, which may stand this far to its left. */
+  numberGap: number;
   /**
    * A table right of another, no further off than this (points), over this
    * share of the rows of the taller at least, and with figures where its names
@@ -397,6 +542,8 @@ export interface TableParams {
    * not say (no names, or a row more on one side), and a column likewise.
    */
   pairShare: number;
+  /** Page by page: so many cells of a table that are only set in another type are one change of the table. */
+  sameLook: number;
   /** A page with more lines than this is a drawing: no tables are looked for on it. */
   maxRules: number;
 }
@@ -407,6 +554,77 @@ export interface RepeatParams {
   tolerance: number;
   /** On how many pages at least: on fewer, the same words changed at the same place may be by chance. */
   minPages: number;
+}
+
+/** Page by page: where around a text its old value can stand without covering anything (see room.ts). */
+export interface RoomParams {
+  /** For how high a note it is asked, in units of the height of the text. */
+  heights: number[];
+  /** How far it is looked for, from the text on (points): nothing written there is wider. */
+  reach: number;
+  /**
+   * What comes into its place from above or below by no more than this share
+   * of its height is not in the way: a rule of the table, the empty top of
+   * the next line.
+   */
+  brim: number;
+  /** Nor is what goes beyond either end of the text by no more than this (points): the text itself. */
+  touch: number;
+}
+
+/** Page by page: the notes on a sheet, compared by what they say, not by where a line of them stands (see notes/sheet.ts). */
+export interface NoteParams {
+  /** Texts on one line no further apart than this (in units of the text's size) are one piece of it… */
+  gap: number;
+  /** …and so is what stands this far after the number of a note (「注(1)」), which is often set apart, and smaller than its text, but no less than this share of its size. */
+  leadGap: number;
+  leadSize: number;
+  /** A figure of so many letters at most, no larger than this share of the text it stands right after, is raised or lowered there: the 2 of 「N/mm²」. */
+  raisedLength: number;
+  raisedSize: number;
+  /** One text, and one note: sizes that differ by no more than this share. */
+  sizeChange: number;
+  /** From one line of a note to the next: no less than this, and no more (same units). */
+  minStep: number;
+  maxStep: number;
+  /** The lines of a note begin no further in than this from the one that begins first (same units), or where the text of an item begins. */
+  indent: number;
+  /** A note has a line at least this long, in widths of a Japanese character: labels over two lines are shorter. */
+  minWidth: number;
+  /**
+   * A line that is no note is one of the notes of the other sheet if it says
+   * the same as a line of them, from this length on (same widths)…
+   */
+  minSame: number;
+  /** …or if this share of what it says is in one of them, letter by letter, from this length on. Two that are so much alike are the same one, wherever they stand. */
+  alike: number;
+  minAlike: number;
+  /** A line by itself with a number before it is a note from this length on: 「(e) 除水器」, not 「(1) A」. */
+  minNumbered: number;
+  /** Two notes are the same one if they have this share of the shorter of them in common, or a few words. */
+  common: number;
+  /** Notes no further apart than so many letters, one over the other, are one column, which is read to its end before the next one; so is what stands as near to them. */
+  column: number;
+}
+
+/** Page by page: what the place of a change is called on its sheet (see where/place.ts). */
+export interface WhereParams {
+  /**
+   * Something is on an axis whose middle is no further off it than this share
+   * of the way to the next one, or than a quarter of its own width; else it is
+   * between the two, also where it touches one.
+   */
+  onAxis: number;
+  /** What goes over several axes, and at its end this share of the way over the last of them, goes to that one. */
+  overAxis: number;
+  /** Beside a plan, what is no further out than this share of the distance between two axes, or than where their names stand, is told by them: as beyond the last one. */
+  beyondAxes: number;
+  /** A text tells a place that is no further from it than this share of the longer side of the sheet, and in the same bays or the same field. */
+  near: number;
+  /** …than this one where the figure, the axes or the field are told as well: from further off it only leads astray. */
+  nearWithin: number;
+  /** To find its figures, a sheet is looked at in so many squares along its longer side. */
+  squares: number;
 }
 
 export interface PipelineParams {
@@ -421,8 +639,11 @@ export interface PipelineParams {
   residual: ResidualParams;
   flow: FlowParams;
   tables: TableParams;
+  notes: NoteParams;
   suggest: SuggestParams;
   repeat: RepeatParams;
+  room: RoomParams;
+  where: WhereParams;
 }
 
 export const DEFAULT_PARAMS: PipelineParams = {
@@ -443,13 +664,17 @@ export const DEFAULT_PARAMS: PipelineParams = {
     minPartShare: 0.15,
     registerRadius: 1.5,
     registerExact: 0.1,
+    registerSame: 0.01,
     registerMinPoints: 12,
+    registerStretch: 0.05,
   },
   text: {
     positionTolerance: 0.5,
-    sizeTolerance: 0.02,
+    sizeTolerance: 0.05,
     angleTolerance: 0.5,
     changeOverlap: 0.5,
+    setTolerance: 0.25,
+    rowGap: 3,
     changePenalty: 1,
     minBlock: 2,
     maxComponent: 600,
@@ -462,13 +687,32 @@ export const DEFAULT_PARAMS: PipelineParams = {
   },
   strokes: {
     positionTolerance: 0.25,
-    widthTolerance: 0.05,
+    widthTolerance: 0.07,
+    colorTolerance: 15,
+    visibleTolerance: 0.5,
     lineTolerance: 0.02,
     joinTolerance: 0.02,
+    crossGap: 3,
     minLength: 0.05,
+    dashLength: 0.5,
+    dashGap: 10,
+    dashStraight: 0.2,
+    dashEven: 0.25,
+    dashTurn: 35,
+    penLines: 20,
+    penDashed: 5,
+    penShare: 0.25,
+    penDot: 0.25,
     changeOverlap: 0.5,
     touchDistance: 0.5,
+    markLines: 24,
+    markSize: 40,
+    textGap: 0.5,
     groupDistance: 3,
+    besideShare: 0.3,
+    besideGap: 30,
+    replacedShare: 0.5,
+    replacedGrowth: 1.25,
     maxComponent: 600,
   },
   pixel: {
@@ -479,11 +723,13 @@ export const DEFAULT_PARAMS: PipelineParams = {
     scale: 2,
     maxPixels: 24_000_000,
     shiftTolerance: 1,
+    setOffReach: 8,
     explainMargin: 1.5,
     regionGap: 6,
     minPixels: 4,
     maxRegions: 10,
-  },  flow: {
+  },
+  flow: {
     furniture: {
       band: 0.1,
       yTolerance: 1.5,
@@ -524,6 +770,7 @@ export const DEFAULT_PARAMS: PipelineParams = {
       wholeFrom: 3,
       maxLength: 400,
       minKept: 0.33,
+      minSame: 0.5,
     },
   },
   tables: {
@@ -537,21 +784,50 @@ export const DEFAULT_PARAMS: PipelineParams = {
     spaceGap: 0.2,
     overlap: 0.25,
     wrapRoom: 2,
+    closeLine: 0.75,
     minRows: 2,
     minColumns: 2,
     maxCellLines: 10,
+    columnShare: 0.3,
     frameCells: 4,
+    drawingShare: 0.3,
+    frameShare: 0.8,
+    columnsShare: 0.8,
+    listRows: 3,
+    stripShare: 0.25,
+    drawnShare: 0.5,
+    cutReach: 0.2,
     captionGap: 2,
+    numberGap: 3,
     besideGap: 24,
     besideShare: 0.8,
     pairShare: 0.5,
+    sameLook: 3,
     maxRules: 3000,
+  },
+  notes: {
+    gap: 1.2,
+    leadGap: 5,
+    leadSize: 0.7,
+    raisedLength: 4,
+    raisedSize: 0.85,
+    sizeChange: 0.1,
+    minStep: 0.7,
+    maxStep: 2.4,
+    indent: 5,
+    minWidth: 12,
+    minSame: 4,
+    alike: 0.7,
+    minAlike: 8,
+    minNumbered: 2,
+    common: 0.3,
+    column: 7,
   },
   suggest: {
     drawingStrokes: 100,
     documentStrokes: 20,
-    reflowLines: 10,
-    reflowShare: 0.5,
+    reflowLetters: 200,
+    reflowShare: 0.4,
     reflowLength: 8,
     swappedAfter: 24 * 60 * 60 * 1000,
     textlessShare: 0.5,
@@ -561,5 +837,19 @@ export const DEFAULT_PARAMS: PipelineParams = {
   repeat: {
     tolerance: 2,
     minPages: 3,
+  },
+  room: {
+    heights: [1, 1.5, 2],
+    reach: 320,
+    brim: 0.15,
+    touch: 0.5,
+  },
+  where: {
+    onAxis: 0.08,
+    overAxis: 0.2,
+    beyondAxes: 0.6,
+    near: 0.05,
+    nearWithin: 0.035,
+    squares: 400,
   },
 };

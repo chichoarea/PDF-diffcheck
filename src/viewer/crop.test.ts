@@ -54,6 +54,131 @@ describe('cropRegions', () => {
     expect(shown).toBeLessThan(60 * 4);
   });
 
+  it('draws a long line of text large enough to read, the whole of it', () => {
+    // A line 240 points long, of 10 point text, was drawn at half life size: smaller than on the page beside it.
+    const line = { x: 100, y: 500, width: 240, height: 10 };
+    const pane = { width: 460, height: 177 };
+    const { new: now } = cropRegions(item({ oldBox: line, newBox: line }), page(), pane);
+    expect(now!.scale * line.height).toBeGreaterThan(13);
+    expect(pane.width / now!.scale).toBeGreaterThan(line.width * 1.1);
+    // The same for text that runs up the page.
+    const upright = { x: 100, y: 200, width: 10, height: 240 };
+    const { new: up } = cropRegions(item({ oldBox: upright, newBox: upright }), page(), pane);
+    expect(pane.height / up!.scale).toBeGreaterThan(upright.height * 1.1);
+    expect(pane.height / up!.scale).toBeLessThan(upright.height * 1.5);
+  });
+
+  // 「HDG」 of a list of abbreviations filled the picture, and what it stands for was cut off beside it.
+  it('does not enlarge a label further than it takes to read it', () => {
+    const label = { x: 400, y: 300, width: 16, height: 7 };
+    const pane = { width: 650, height: 200 };
+    const attrs = { size: 7, angle: 0 };
+    const { old, new: now } = cropRegions(item({ kind: 'added', oldValue: null, newBox: label, newAttrs: attrs }), page(), pane);
+    expect(now!.scale * 7).toBeCloseTo(20);
+    expect(old!.scale).toBe(now!.scale);
+    // What stands 100 points beside it is in the picture.
+    expect(now!.x + pane.width / now!.scale).toBeGreaterThan(label.x + label.width + 100);
+    // On a sheet of twice the size, of which it is a half: as large on both.
+    const { old: was, new: is } = cropRegions(
+      item({ oldBox: { x: 200, y: 150, width: 8, height: 3.5 }, oldAttrs: { size: 3.5, angle: 0 }, newBox: label, newAttrs: attrs }),
+      page({ transform: { scale: 2, dx: 0, dy: 0 } }),
+      pane,
+    );
+    expect(is!.scale * 7).toBeCloseTo(20);
+    expect(was!.scale * 3.5).toBeCloseTo(20);
+  });
+
+  it('shows where a row of a table would stand in the file that does not have it', () => {
+    const row = { x: 400, y: 300, width: 200, height: 20 };
+    const place = { x: 400, y: 280, width: 200, height: 0 };
+    const added = item({
+      target: 'table',
+      kind: 'added',
+      oldValue: null,
+      newBox: row,
+      oldSpans: [{ page: 0, box: place }],
+      newSpans: [{ page: 0, box: row }],
+      table: { caption: null, part: 'row', row: ['C3'], column: [] },
+    });
+    const { old, new: now } = cropRegions(added, page(), PANE);
+    expect(centre(now!)).toEqual({ x: 500, y: 310 });
+    expect(centre(old!)).toEqual({ x: 500, y: 280 });
+    expect(old!.scale).toBe(now!.scale);
+  });
+
+  describe('of a note', () => {
+    const attrs = { size: 9, angle: 0 };
+    const span = (x: number, y: number, width: number) => ({ page: 0, box: { x, y, width, height: 9 } });
+    const pane = { width: 460, height: 150 };
+    const shows = (region: { scale: number; x: number; y: number }, at: { x: number; y: number }) =>
+      at.x >= region.x && at.y >= region.y && at.x <= region.x + pane.width / region.scale && at.y <= region.y + pane.height / region.scale;
+    /** A note of twelve lines, 400 points wide. */
+    const whole = { x: 100, y: 200, width: 400, height: 12 * 15 };
+
+    it('is drawn large enough to read, from its beginning where it has no room', () => {
+      const moved = item({ kind: 'moved', oldValue: 'a', newValue: 'a', oldBox: whole, newBox: { ...whole, y: 300 }, oldAttrs: attrs, newAttrs: attrs });
+      const { old, new: now } = cropRegions(moved, page(), pane);
+      expect(now!.scale * attrs.size).toBeGreaterThanOrEqual(10);
+      expect(old!.scale).toBe(now!.scale);
+      expect(shows(now!, { x: 100, y: 300 })).toBe(true);
+      expect(shows(old!, { x: 100, y: 200 })).toBe(true);
+      expect(now!.x).toBeGreaterThan(50);
+    });
+
+    it('shows the first of the places where it changed, however far apart they are', () => {
+      const spans = [span(440, 200, 40), span(110, 350, 60)];
+      const change = item({ oldBox: whole, newBox: whole, oldSpans: spans, newSpans: spans, oldAttrs: attrs, newAttrs: attrs });
+      const { new: now } = cropRegions(change, page(), pane);
+      expect(now!.scale * attrs.size).toBeGreaterThanOrEqual(10);
+      expect(shows(now!, { x: 440, y: 200 })).toBe(true);
+      expect(shows(now!, { x: 480, y: 209 })).toBe(true);
+    });
+
+    it('shows what comes after the numbers of a list, not blank paper before them', () => {
+      const numbers = [span(100, 200, 14), span(100, 215, 14)];
+      const at = { x: 100, y: 200, width: 14, height: 24 };
+      const list = item({ oldValue: '(4)–(5)', newValue: '(3)–(4)', renumbered: true, oldBox: at, newBox: at, oldSpans: numbers, newSpans: numbers, oldAttrs: attrs, newAttrs: attrs });
+      const { old, new: now } = cropRegions(list, page(), pane);
+      expect(now!.x).toBeLessThan(100);
+      expect(now!.x).toBeGreaterThan(70);
+      expect(old!.x).toBe(now!.x);
+      // …and of one number, which the item gives with its sentence.
+      const one = item({ oldValue: '(4)', newValue: '(3)', context: '(3)弁の周囲には、空間を確保する。', oldBox: at, newBox: at, oldSpans: numbers.slice(0, 1), newSpans: numbers.slice(0, 1), oldAttrs: attrs, newAttrs: attrs });
+      expect(cropRegions(one, page(), pane).new!.x).toBeGreaterThan(70);
+      expect(cropRegions({ ...one, context: '弁(3)の周囲には、空間を確保する。' }, page(), pane).new!.x).toBeLessThan(20);
+    });
+
+    it('shows the same part of the page where words were taken out as where they were', () => {
+      const sentence = { x: 120, y: 220, width: 150, height: 9 };
+      const taken = (at: number) =>
+        item({ kind: 'removed', oldValue: 'なお、工場製品でもよい。', newValue: null, oldBox: sentence, newBox: null, oldSpans: [span(120, 220, 150)], newSpans: [span(at, 205, 0)], oldAttrs: attrs });
+      // After the end of the line before: the picture does not begin in the middle of that line.
+      const { old, new: now } = cropRegions(taken(280), page(), pane);
+      expect(now!.x).toBeCloseTo(old!.x);
+      expect(shows(now!, { x: 280, y: 205 })).toBe(true);
+      // …as the pages were compared…
+      const shifted = page({ registration: { scaleX: 1, scaleY: 1, dx: 30, dy: 0 } });
+      const over = cropRegions(taken(310), shifted, pane);
+      expect(over.new!.x).toBeCloseTo(over.old!.x + 30);
+      // …and moved on only as far as the place is in it.
+      const far = cropRegions(taken(480), page(), pane);
+      expect(far.new!.x).toBeGreaterThan(far.old!.x);
+      expect(shows(far.new!, { x: 496, y: 205 })).toBe(true);
+      // The same for words that were put in.
+      const put = item({ ...taken(280), kind: 'added', oldValue: null, newValue: 'なお、工場製品でもよい。', oldBox: null, newBox: sentence, oldSpans: [span(280, 205, 0)], newSpans: [span(120, 220, 150)], oldAttrs: null, newAttrs: attrs });
+      const there = cropRegions(put, page(), pane);
+      expect(there.old!.x).toBeCloseTo(there.new!.x);
+    });
+
+    it('shows a word with the words around it, not blown up', () => {
+      const word = [span(300, 200, 18)];
+      const { new: now } = cropRegions(item({ oldBox: word[0]!.box, newBox: word[0]!.box, oldSpans: word, newSpans: word, oldAttrs: attrs, newAttrs: attrs }), page(), pane);
+      expect(now!.scale * attrs.size).toBeLessThanOrEqual(20);
+      expect(pane.width / now!.scale).toBeGreaterThan(200);
+      expect(now!.x + pane.width / 2 / now!.scale).toBeCloseTo(309);
+    });
+  });
+
   it('shows the same place on the other side for an addition or a removal', () => {
     const box = { x: 400, y: 300, width: 60, height: 10 };
     const shifted = page({
@@ -81,6 +206,15 @@ describe('cropRegions', () => {
     const added = cropRegions(item({ kind: 'added', newBox: box }), replotted, PANE);
     expect(centre(added.old!).x).toBeCloseTo((530 + 5) / 1.01);
     expect(centre(added.old!).y).toBeCloseTo((405 - 8) / 0.98);
+  });
+
+  // Each in the middle of its picture, a mark that stands a little further along its wall looked the same in both.
+  it('shows one place of the sheet in both pictures for lines that took the place of others', () => {
+    const mark = item({ target: 'stroke', oldValue: null, newValue: null, oldBox: { x: 400, y: 300, width: 4, height: 4 }, newBox: { x: 408, y: 300, width: 4, height: 4 } });
+    const { old, new: now } = cropRegions(mark, page({ registration: { scaleX: 1, scaleY: 1, dx: 20, dy: 0 } }), PANE);
+    expect(centre(now!).x).toBeCloseTo(416);
+    expect(centre(old!).x).toBeCloseTo(396);
+    expect(old!.scale).toBe(now!.scale);
   });
 
   it('shows each side of a move where the thing is on that side', () => {

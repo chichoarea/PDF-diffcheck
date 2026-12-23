@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_PARAMS } from '../params';
 import type { VisibleStroke } from '../visibility';
 import { findTables, type TextRun } from './grid';
-import { namesOf, shortest, shortestEnd } from './names';
+import { columnOver, namesOf, ownNames, rowOver, shortest, shortestEnd } from './names';
 
 /** A cell of a table to draw: at row r, column c, over `rows` × `columns` places; its text `indent` points in. */
 interface Drawn {
@@ -174,6 +174,187 @@ describe('namesOf', () => {
     expect(names.rows.slice(1)).toEqual([['営業利益'], ['営業利益', '<利益率>'], ['税引前利益'], ['税引前利益', '<利益率>']]);
   });
 
+  it('tells rows with the same name apart by what stands beside it, not by the row above that is over all of them', () => {
+    const names = drawn([
+      ...row(0, '构件', '标高范围', '强度等级'),
+      ...row(1, '地下室外墙', '-9.600～-0.050', 'C40'),
+      ...row(2, '剪力墙、框架柱', '-9.600～13.150', 'C50'),
+      ...row(3, '剪力墙、框架柱', '13.150以上', 'C40'),
+      ...row(4, '梁、板', '全部', 'C30'),
+    ]);
+    expect(names.rows.slice(1)).toEqual([['地下室外墙'], ['剪力墙、框架柱', '-9.600～13.150'], ['剪力墙、框架柱', '13.150以上'], ['梁、板']]);
+    expect(names.rowShort.slice(1)).toEqual(names.rows.slice(1));
+    // What the row is called is what it is found by in the other file.
+    expect([1, 2, 3].map((n) => ownNames(names, n))).toEqual([['地下室外墙'], ['剪力墙、框架柱'], ['剪力墙、框架柱']]);
+    expect(rowOver(names, 2, 1)).toMatchObject({ names: ['剪力墙、框架柱', '-9.600～13.150'], short: ['剪力墙、框架柱', '-9.600～13.150'] });
+    expect(rowOver(names, 2, 2)).toMatchObject({ names: ['剪力墙、框架柱'], short: ['剪力墙、框架柱'] });
+  });
+
+  it('tells them apart by a size, as many as it takes, and says of a cell over some of them from which to which it goes', () => {
+    const sizes = drawn([
+      ...row(0, '管種', '呼び径', '外径', '質量'),
+      ...row(1, '本管', '200', '216', '29.6'),
+      ...row(2, '本管', '250', '267', '34.1'),
+      { r: 3, c: 0, text: '本管' },
+      { r: 3, c: 1, text: '300' },
+      { r: 3, c: 2, text: '318' },
+      { r: 3, c: 3, text: '38.7' },
+      ...row(4, '取付管', '150', '165', '24.8'),
+      ...row(5, '取付管', '200', '216', '29.6'),
+    ]);
+    expect(sizes.rows.slice(1)).toEqual([['本管', '200'], ['本管', '250'], ['本管', '300'], ['取付管', '150'], ['取付管', '200']]);
+    expect(rowOver(sizes, 1, 2)).toMatchObject({ names: ['本管', '200 – 250'], short: ['本管', '200 – 250'] });
+    const two = drawn([
+      ...row(0, '短辺', '長さ', '間隔', '部材'),
+      ...row(1, '240', '500', '1,000', 'L-65'),
+      ...row(2, '240', '500', '1,500', 'L-75'),
+      ...row(3, '240', '1000', '1,000', 'L-65'),
+      ...row(4, '240', '1000', '1,500', 'L-75'),
+      ...row(5, '500', '500', '1,000', 'L-75'),
+    ]);
+    expect(two.rows.slice(1)).toEqual([['240', '500', '1,000'], ['240', '500', '1,500'], ['240', '1000', '1,000'], ['240', '1000', '1,500'], ['500']]);
+  });
+
+  it('tells rows apart by the two columns the table is sorted by, each figure under what its column is called', () => {
+    // Posts, storey by storey, by where they stand: along Y, and along X where that is the same.
+    const post = (r: number, x: string, y: string, n: string): Drawn[] => [{ r, c: 1, text: '' }, { r, c: 2, text: x }, { r, c: 3, text: y }, { r, c: 4, text: n }];
+    const posts = (rows: [x: string, y: string, n: string][][], [storey, along, across] = ['階', 'X', 'Y']) => {
+      const cells: Drawn[] = [
+        { r: 0, c: 0, rows: 2, text: storey },
+        { r: 0, c: 1, rows: 2, text: '通し柱' },
+        { r: 0, c: 2, columns: 2, text: '柱位置' },
+        { r: 0, c: 4, rows: 2, text: 'N' },
+        { r: 1, c: 2, text: along },
+        { r: 1, c: 3, text: across },
+      ];
+      let r = 2;
+      rows.forEach((group, n) => {
+        cells.push({ r, c: 0, rows: group.length, text: String(rows.length - n) });
+        for (const one of group) cells.push(...post(r++, ...one));
+      });
+      return drawn(cells);
+    };
+    const both: [string, string, string][][] = [
+      [['1.5', '0', '1.60'], ['2.5', '0', '-0.40'], ['5.5', '0', '1.60'], ['1.5', '3.5', '0.40'], ['5.5', '3.5', '2.00']],
+      [['0', '0', '1.60'], ['2.8', '0', '1.60'], ['0', '4', '3.10'], ['2.8', '4', '-0.60']],
+    ];
+    const names = posts(both);
+    const all = [
+      ['階2', 'X1.5', 'Y0'],
+      ['階2', 'X2.5', 'Y0'],
+      ['階2', 'X5.5', 'Y0'],
+      ['階2', 'X1.5', 'Y3.5'],
+      ['階2', 'X5.5', 'Y3.5'],
+      ['階1', 'X0', 'Y0'],
+      ['階1', 'X2.8', 'Y0'],
+      ['階1', 'X0', 'Y4'],
+      ['階1', 'X2.8', 'Y4'],
+    ];
+    expect(names.rows.slice(2)).toEqual(all);
+    expect(names.rowShort.slice(2)).toEqual(all);
+    expect(names.numbers.every((number) => number === null)).toBe(true);
+    // By that it is found in the other file.
+    expect(ownNames(names, 3)).toEqual(['階2', 'X2.5', 'Y0']);
+    expect(rowOver(names, 2, 5)).toMatchObject({ names: ['階2'], short: ['階2'] });
+    // Closed up where people write it so; after a longer word, and with a sign, a figure stands by itself.
+    expect(posts(both, ['Floor', 'Axis', 'No.']).rows[3]).toEqual(['Floor 2', 'Axis 2.5', 'No.0']);
+    const signed = both.map((group) => group.map(([x, y, n]): [string, string, string] => [String(Number(x) - 3), y, n]));
+    expect(posts(signed, ['階', 'X', '位置']).rows[3]).toEqual(['階2', 'X -0.5', '位置0']);
+    // In no order, they are figures like others.
+    const loose = posts([
+      [['1.5', '0', '1.60'], ['5.5', '0', '-0.40'], ['2.5', '0', '1.60'], ['1.5', '3.5', '0.40'], ['5.5', '3.5', '2.00']],
+      [['0', '0', '1.60'], ['2.8', '0', '1.60'], ['0', '4', '3.10'], ['2.8', '4', '-0.60']],
+    ]);
+    expect(new Set(loose.rows.slice(2).map((path) => path.join(' ')))).toEqual(new Set(['2', '1']));
+  });
+
+  it('names rows by the last column of names, most of them in cells over several rows or under one with the name', () => {
+    const zone = (r: number, text: string, q: string, rows = 1): Drawn[] => [{ r, c: 2, rows, text }, { r, c: 3, text: q }];
+    const names = drawn([
+      ...row(0, '階', '方向', '通り', '倍率'),
+      { r: 1, c: 0, rows: 7, text: '2' },
+      { r: 1, c: 1, rows: 4, text: 'X' },
+      ...zone(1, '0-3.5', '0.50'),
+      ...zone(2, '3.5-7.3', '0.50'),
+      ...zone(3, '', '0.50'),
+      ...zone(4, '', '計'),
+      { r: 5, c: 1, rows: 3, text: 'Y' },
+      ...zone(5, '0-0.5', '0.50'),
+      ...zone(6, '0.5-1.5', '0.50', 2),
+      { r: 7, c: 3, text: '1.30' },
+    ]);
+    expect(names.rows.slice(1)).toEqual([
+      ['2', 'X', '0-3.5'],
+      ['2', 'X', '3.5-7.3'],
+      ['2', 'X', '3.5-7.3'],
+      ['2', 'X', '3.5-7.3'],
+      ['2', 'Y', '0-0.5'],
+      ['2', 'Y', '0.5-1.5'],
+      ['2', 'Y', '0.5-1.5'],
+    ]);
+  });
+
+  it('takes no field of a form for the name of its row, where the first after the group has none', () => {
+    const names = drawn([
+      ...row(0, '', '氏名', '続柄', '生年月日', '所得'),
+      { r: 1, c: 0, rows: 5, text: '扶養親族' },
+      ...['氏名', '続柄', '生年月日', '所得'].map((text, k) => ({ r: 1, c: k + 1, text })),
+      // Two of them, each to be filled in over two rows: the reading of the name over the name.
+      ...[2, 4].flatMap((r) => [{ r, c: 1, text: '' }, { r: r + 1, c: 1, text: '' }, ...['', '明・大・昭', '円'].map((text, k) => ({ r, c: k + 2, rows: 2, text }))]),
+    ]);
+    expect(names.rows.slice(1)).toEqual([['扶養親族'], ['扶養親族'], ['扶養親族'], ['扶養親族'], ['扶養親族']]);
+  });
+
+  it('takes no amounts for what rows are called where a word is among them, as the last of them is their sum', () => {
+    const names = drawn([
+      ...row(0, '通り', '倍率', '長さ'),
+      { r: 1, c: 0, rows: 3, text: '3.5-7.3' },
+      { r: 1, c: 1, text: '0.50' },
+      { r: 1, c: 2, text: '3.640' },
+      { r: 2, c: 1, text: '1.30' },
+      { r: 2, c: 2, text: '1.365' },
+      { r: 3, c: 1, text: '計' },
+      { r: 3, c: 2, text: '5.005' },
+      ...row(4, '7.3-8', '0.50', '2.275'),
+      ...row(5, '8-11.5', '0.50', '1.820'),
+      ...row(6, '11.5-12', '0.50', '0.910'),
+    ]);
+    expect(names.rows.slice(1)).toEqual([['3.5-7.3'], ['3.5-7.3'], ['3.5-7.3'], ['7.3-8'], ['8-11.5'], ['11.5-12']]);
+  });
+
+  it('takes no amount for what a row is called, nor a long text', () => {
+    const amounts = drawn([
+      ...row(0, '事業', '2013', '2014'),
+      ...row(1, '二輪事業', '17,021', '17,765'),
+      ...row(2, '四輪事業', '4,323', '4,364'),
+      ...row(3, '二輪事業', '10,343', '10,742'),
+      ...row(4, '四輪事業', '3,560', '3,567'),
+    ]);
+    expect(amounts.rows.slice(1)).toEqual([['二輪事業'], ['四輪事業'], ['二輪事業'], ['四輪事業']]);
+    const remark = (r: number, text: string): Drawn => ({ r, c: 1, columns: 2, text });
+    const remarks = drawn([
+      { r: 0, c: 0, text: '名称' },
+      remark(0, '備考'),
+      { r: 1, c: 0, text: '検出器' },
+      remark(1, '必要に応じ、機器記号を記入する。'),
+      { r: 2, c: 0, text: '検出器' },
+      remark(2, '必要に応じ、保護管を記入する。'),
+      { r: 3, c: 0, text: '調節器' },
+      remark(3, '同上'),
+    ]);
+    expect(remarks.rows.slice(1)).toEqual([['検出器'], ['検出器'], ['調節器']]);
+  });
+
+  it('reads 「〃」 as the name above it', () => {
+    const names = drawn([
+      ...row(0, '機械', '容量', '掘削幅'),
+      ...row(1, 'バックホウ', '0.08m3', '600'),
+      ...row(2, '〃', '0.13m3', '750'),
+      ...row(3, '〃', '0.28m3', '900'),
+    ]);
+    expect(names.rows.slice(1)).toEqual([['バックホウ', '0.08m3'], ['バックホウ', '0.13m3'], ['バックホウ', '0.28m3']]);
+  });
+
   it('names a row set in under a heading over the columns of names by that heading too', () => {
     // The factors of a change: their heading over all the columns of names,
     // each factor a column in, the first left empty; a factor in two parts.
@@ -261,6 +442,41 @@ describe('namesOf', () => {
     expect(names.rows.slice(1)).toEqual([['営業利益'], ['営業利益', '<利益率>'], ['持分法による投資利益'], ['持分法による投資利益', '<利益率>']]);
   });
 
+  it('names a row by the column after its group too, where the header over the names goes on over that column', () => {
+    // 「被着体の組合せ」 over three columns: most rows have their name over the last two, some a group and a name.
+    const group = (r: number, rows: number, text: string): Drawn => ({ r, c: 0, rows, text });
+    const whole = (r: number, text: string, kind: string): Drawn[] => [{ r, c: 1, columns: 2, text }, { r, c: 3, text: kind }];
+    const parted = (r: number, text: string, kinds: [string, string]): Drawn[] => [
+      { r, c: 1, rows: 2, text },
+      { r, c: 2, text: '仕上げなし' },
+      { r, c: 3, text: kinds[0] },
+      { r: r + 1, c: 2, text: '仕上げあり' },
+      { r: r + 1, c: 3, text: kinds[1] },
+    ];
+    const names = drawn([
+      { r: 0, c: 0, columns: 3, text: '被着体の組合せ' },
+      { r: 0, c: 3, text: '主成分' },
+      group(1, 5, '金属'),
+      ...whole(1, '金属', '変成シリコーン系'),
+      ...whole(2, 'ガラス', 'シリコーン系'),
+      ...whole(3, '石、タイル', '変成シリコーン系'),
+      ...parted(4, 'ALC', ['変成シリコーン系', 'ポリウレタン系']),
+      group(6, 3, 'コンクリート'),
+      ...whole(6, '石、タイル', 'ポリサルファイド系'),
+      ...parted(7, 'ALC', ['変成シリコーン系', 'ポリウレタン系']),
+    ]);
+    expect(names.rows.slice(1)).toEqual([
+      ['金属', '金属'],
+      ['金属', 'ガラス'],
+      ['金属', '石、タイル'],
+      ['金属', 'ALC', '仕上げなし'],
+      ['金属', 'ALC', '仕上げあり'],
+      ['コンクリート', '石、タイル'],
+      ['コンクリート', 'ALC', '仕上げなし'],
+      ['コンクリート', 'ALC', '仕上げあり'],
+    ]);
+  });
+
   it('does not take a figure beside a cell over several rows for a name', () => {
     const names = drawn([
       ...row(0, '事業', '2013年度', '2014年度'),
@@ -328,6 +544,30 @@ describe('namesOf', () => {
     expect(names.numbering).toEqual([1]);
   });
 
+  it('takes storeys from the top down, or the same number over and over, for no numbers of the rows', () => {
+    const storey = (r: number, rows: number, text: string): Drawn => ({ r, c: 0, rows, text });
+    const names = drawn([
+      ...row(0, '階', '部位', '数量'),
+      storey(1, 2, '2'),
+      ...row(1, '', '壁', '4').slice(1),
+      ...row(2, '', '柱', '6').slice(1),
+      storey(3, 1, '1'),
+      ...row(3, '', '壁', '4').slice(1),
+      storey(4, 1, '1'),
+      ...row(4, '', '柱', '6').slice(1),
+    ]);
+    expect(names.numbering).toEqual([]);
+    expect(names.rows.slice(1)).toEqual([['2', '壁'], ['2', '柱'], ['1', '壁'], ['1', '柱']]);
+    const ones = drawn([...row(0, '数', '名称'), ...row(1, '1', '本体'), ...row(2, '1', 'ふた'), ...row(3, '1', 'ボルト')]);
+    expect(ones.numbering).toEqual([]);
+  });
+
+  it('takes numbers in circles for the numbers of the rows as well', () => {
+    const names = drawn([...row(0, '番号', '名称', '材質'), ...row(1, '①', '本体', 'SUS304'), ...row(2, '②', 'ふた', 'SUS304'), ...row(3, '③', 'ボルト', 'SS400')]);
+    expect(names.rows.slice(1)).toEqual([['本体'], ['ふた'], ['ボルト']]);
+    expect(names.numbers.slice(1)).toEqual(['①', '②', '③']);
+  });
+
   it('takes a numbering that skips a number for one all the same', () => {
     const names = drawn([...row(0, '序号', '名称'), ...['1', '2', '4', '5', '6'].flatMap((n, at) => row(at + 1, n, `名称${at + 1}`))]);
     expect(names.numbers.slice(1)).toEqual(['1', '2', '4', '5', '6']);
@@ -342,6 +582,53 @@ describe('namesOf', () => {
       ...row(2, '', '鉄筋', '12.6'),
     ]);
     expect(names.rows.slice(1)).toEqual([['型枠'], ['鉄筋']]);
+  });
+});
+
+describe('columnOver, rowOver', () => {
+  const names = drawn([
+    { r: 0, c: 0, rows: 2, text: 'Item' },
+    { r: 0, c: 1, columns: 2, text: 'Price' },
+    { r: 0, c: 3, columns: 2, text: 'Stock' },
+    { r: 1, c: 1, text: 'Old' },
+    { r: 1, c: 2, text: 'New' },
+    { r: 1, c: 3, text: 'Old' },
+    { r: 1, c: 4, text: 'New' },
+    { r: 2, c: 0, rows: 1, text: 'Apples' },
+    ...[1, 2, 3, 4].map((c) => ({ r: 2, c, text: '10' })),
+    ...row(3, 'Pears', '5', '7', '1', '2'),
+    ...row(4, 'Plums', '8', '9', '3', '4'),
+  ]);
+
+  it('are the names of the one that a cell is in', () => {
+    expect(columnOver(names, 2, 1)).toMatchObject({ names: ['Price', 'New'], short: ['Price', 'New'] });
+    expect(rowOver(names, 3, 1)).toMatchObject({ names: ['Pears'], short: ['Pears'] });
+  });
+
+  it('are those that all of them have, of a cell over every one that has them', () => {
+    expect(columnOver(names, 1, 2)).toMatchObject({ names: ['Price'], short: ['Price'] });
+    // All the rows, or all the columns beside their names: nothing to tell it by.
+    expect(columnOver(names, 1, 4)).toMatchObject({ names: [], short: [] });
+    expect(rowOver(names, 2, 3)).toMatchObject({ names: [], short: [] });
+  });
+
+  it('go from the first to the last of them, of a cell over some', () => {
+    expect(rowOver(names, 2, 2)).toMatchObject({ names: ['Apples – Pears'], short: ['Apples – Pears'] });
+    expect(columnOver(names, 2, 2)).toMatchObject({ names: ['Price New – Stock Old'], short: ['Price New – Stock Old'] });
+    // A group it is over all of, by its name alone.
+    expect(columnOver(names, 2, 3)).toMatchObject({ names: ['Price New – Stock'], short: ['Price New – Stock'] });
+    // Within what they have in common.
+    const grouped = drawn([
+      ...row(0, 'Group', 'Item', 'Note'),
+      { r: 1, c: 0, rows: 3, text: 'Fruit' },
+      ...['Apples', 'Pears', 'Plums'].flatMap((text, n) => [{ r: 1 + n, c: 1, text }, { r: 1 + n, c: 2, text: `kept ${text.toLowerCase()}` }]),
+      { r: 4, c: 0, rows: 2, text: 'Nuts' },
+      ...['Hazel', 'Pecan'].flatMap((text, n) => [{ r: 4 + n, c: 1, text }, { r: 4 + n, c: 2, text: `kept ${text.toLowerCase()}` }]),
+    ]);
+    expect(rowOver(grouped, 2, 2)).toMatchObject({ names: ['Fruit', 'Pears – Plums'], short: ['Pears – Plums'] });
+    expect(rowOver(grouped, 1, 3)).toMatchObject({ names: ['Fruit'], short: ['Fruit'] });
+    // Over the columns of the names, where it is a name itself.
+    expect(columnOver(grouped, 0, 2)).toMatchObject({ names: [], short: [] });
   });
 });
 

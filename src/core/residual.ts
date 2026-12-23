@@ -25,8 +25,18 @@ export interface RasterGrid {
 export interface Explained {
   /** Boxes of changed, added, removed and moved texts. */
   rects: readonly Rect[];
-  /** Changed, added, removed and moved strokes: 4 numbers a line, 8 a curve. */
-  strokes: readonly { pts: readonly number[]; width: number }[];
+  /**
+   * Changed, added, removed and moved strokes: 4 numbers a line, 8 a curve.
+   * What differs beside one is its own as far as `margin` (points), or as far
+   * as `explainMargin` if left out.
+   */
+  strokes: readonly { pts: readonly number[]; width: number; margin?: number }[];
+  /**
+   * Boxes of texts that are the same but set a little otherwise (wider, a
+   * fraction of a point off): within each, the same ink drawn up to `reach`
+   * pixels away is no difference. Another colour still is.
+   */
+  shifted?: readonly { box: Rect; reach: number }[];
 }
 
 export interface ResidualRegion {
@@ -45,6 +55,25 @@ export interface Residual {
 }
 
 type Pixels = Uint8Array | Uint8ClampedArray;
+
+/**
+ * How far off, in pixels, the ink of a text may be that is the same, in the
+ * box `a` in one picture and in `b` in the other: as far as its box, and no
+ * further than `setOffReach`. That far where its letters are a little smaller
+ * or larger: on a line as long as before they stand further off in the middle
+ * of it than at its ends.
+ */
+export function setOff(a: Rect, b: Rect, scale: number, params: ResidualParams): number {
+  const letters = (box: Rect) => Math.min(box.width, box.height);
+  if (Math.abs(letters(a) - letters(b)) * scale >= 0.5) return params.setOffReach;
+  const off = Math.max(
+    Math.abs(a.x - b.x),
+    Math.abs(a.y - b.y),
+    Math.abs(a.x + a.width - b.x - b.width),
+    Math.abs(a.y + a.height - b.y - b.height),
+  );
+  return Math.min(params.setOffReach, Math.ceil(off * scale) + params.shiftTolerance);
+}
 
 /** The raster a page is compared on: the configured scale, or less for a huge page. */
 export function rasterGrid(page: Size, params: ResidualParams): RasterGrid {
@@ -168,7 +197,7 @@ function clearExplained(mask: Uint8Array, grid: RasterGrid, explained: Explained
     );
   }
   for (const stroke of explained.strokes) {
-    const radius = (stroke.width / 2 + margin) * scale;
+    const radius = (stroke.width / 2 + (stroke.margin ?? margin)) * scale;
     const { pts } = stroke;
     const line = (x0: number, y0: number, x1: number, y1: number) =>
       clearCapsule(mask, grid, (x0 - ox) * scale, (y0 - oy) * scale, (x1 - ox) * scale, (y1 - oy) * scale, radius);
@@ -319,6 +348,52 @@ function clearShifted(
     }
   }
   for (let i = 0; i < mask.length; i++) if (mask[i] === 2) mask[i] = 0;
+}
+
+/**
+ * Within the boxes of texts set a little otherwise, lets go of the same ink
+ * drawn as far away as each text was set off (see Explained.shifted).
+ */
+function clearSetOtherwise(
+  mask: Uint8Array,
+  older: Pixels,
+  newer: Pixels,
+  grid: RasterGrid,
+  shifted: readonly { box: Rect; reach: number }[],
+  params: { pixel: PixelParams; residual: ResidualParams },
+) {
+  const { width, height, scale } = grid;
+  const ox = grid.x ?? 0;
+  const oy = grid.y ?? 0;
+  const byReach = new Map<number, Rect[]>();
+  for (const { box, reach } of shifted) {
+    if (reach <= params.residual.shiftTolerance) continue;
+    const list = byReach.get(reach);
+    if (list) list.push(box);
+    else byReach.set(reach, [box]);
+  }
+  const each = (box: Rect, margin: number, visit: (i: number) => void) => {
+    const x0 = Math.max(0, Math.floor((box.x - ox) * scale) - margin);
+    const x1 = Math.min(width, Math.ceil((box.x + box.width - ox) * scale) + margin);
+    const y0 = Math.max(0, Math.floor((box.y - oy) * scale) - margin);
+    const y1 = Math.min(height, Math.ceil((box.y + box.height - oy) * scale) + margin);
+    for (let y = y0; y < y1; y++) for (let i = y * width + x0; i < y * width + x1; i++) visit(i);
+  };
+  const margin = params.residual.shiftTolerance;
+  for (const [reach, boxes] of byReach) {
+    const part = new Uint8Array(mask.length);
+    let any = false;
+    for (const box of boxes) {
+      each(box, margin, (i) => {
+        if (mask[i] === 0) return;
+        part[i] = 1;
+        any = true;
+      });
+    }
+    if (!any) continue;
+    clearShifted(part, older, newer, width, height, reach, params.pixel.threshold);
+    for (const box of boxes) each(box, margin, (i) => void (mask[i] = mask[i]! & part[i]!));
+  }
 }
 
 const round = (v: number) => Math.round(v * 100) / 100;
@@ -479,6 +554,7 @@ export function findResidual(
 
   clearExplained(mask, grid, explained, params.residual.explainMargin);
   clearShifted(mask, older, newer, width, height, params.residual.shiftTolerance, params.pixel.threshold);
+  clearSetOtherwise(mask, older, newer, grid, explained.shifted ?? [], params);
   const regions = collectRegions(mask, grid, params.residual);
   return { regions, differing, unexplained: regions.reduce((sum, r) => sum + r.pixels, 0) };
 }

@@ -7,6 +7,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { A1, A3, Content, MM, buildPdf } from './lib/pdf-writer.mjs';
+import { housePair } from './lib/house-samples.mjs';
+import { notesPair, replottedPair, schedulePair } from './lib/sheet-samples.mjs';
 
 /** A floor-plan-like sheet: frame, grid lines with bubbles, walls, dimensions. */
 function planSheet(size, { revised }) {
@@ -180,6 +182,18 @@ const fixtures = {
     [planSheet(A3, { revised: true }), planSheet(A1, { revised: true }), planSheet(A3, { revised: true })],
     layers,
   ),
+  // Tables on a sheet: compared cell by cell.
+  'schedule-old.pdf': buildPdf(schedulePair().old),
+  'schedule-new.pdf': buildPdf(schedulePair().new),
+  // Notes on a sheet: compared by what they say.
+  'notes-old.pdf': buildPdf(notesPair().old),
+  'notes-new.pdf': buildPdf(notesPair().new),
+  // Printed again with other pens and dashes, the tables set a little otherwise.
+  'replot-old.pdf': buildPdf(replottedPair().old),
+  'replot-new.pdf': buildPdf(replottedPair().new),
+  // The plan of a house, revised in thirteen ways.
+  'house-old.pdf': buildPdf(housePair().old),
+  'house-new.pdf': buildPdf(housePair().new),
   // Nothing but pictures: compared by pixels only.
   'scan-old.pdf': buildPdf([scanSheet(A3, { revised: false })]),
   'scan-new.pdf': buildPdf([scanSheet(A3, { revised: true })]),

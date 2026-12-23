@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { PdfDocument, RenderRegion } from '../core/engine';
 import type { Size } from '../core/geometry';
 import { DEFAULT_PARAMS } from '../core/params';
@@ -7,10 +7,13 @@ import { cropRegions, flowCropRegions } from '../viewer/crop';
 import { OverlayCompositor } from '../viewer/OverlayCompositor';
 import { flowMarkers } from '../viewer/flowMarkers';
 import { caretPath, pad } from '../viewer/MarkerLayer';
-import type { Marker } from '../viewer/markers';
+import { cropMarks, type Marker } from '../viewer/markers';
+import { BarTools, NoteAsk, Verdicts } from './BarParts';
 import { itemParts, itemWhole } from './itemText';
 import { isComposing } from './keys';
+import { changeToFit, cutToFit, placeToFit } from './listLine';
 import { useMessages } from './useMessages';
+import { whereText } from './whereText';
 
 type Doc = PdfDocument<HTMLCanvasElement>;
 
@@ -33,19 +36,15 @@ interface Props {
   onReview: (id: string, patch: Partial<ChangeItem['review']>) => void;
   /** A verdict on the item, which may also move on to the next open one (see ResultView). */
   onStatus: (status: ReviewStatus) => void;
-  /** Counts up when the note is to be written now: the item was found to need something done. */
-  noteNow: number;
+  /** Counts up when what is to be done is to be asked for: the item was just found to need something done. */
+  askNote: number;
   /** On to the next open item, once the note is written. */
   onNext: () => void;
+  /** Between the item and the verdicts: what it can be marked together with (see ResultView). */
+  offer: ReactNode;
+  /** Back to the summary of what is still open; null where there is none. */
+  onSummary: (() => void) | null;
 }
-
-/**
- * The three verdicts. Unreviewed has no button: no button pressed is that;
- * the one pressed, pressed again, takes its verdict back (and U does).
- */
-const VERDICTS = ['approved', 'rejected', 'dismissed'] as const satisfies readonly ReviewStatus[];
-/** The key that does the same as each button; written on it. */
-const KEYS: Record<(typeof VERDICTS)[number], string> = { approved: 'A', rejected: 'R', dismissed: 'F' };
 
 const isTyping = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
@@ -54,12 +53,15 @@ const isTyping = (target: EventTarget | null) =>
 const NO_MARKS: readonly Marker[] = [];
 /** Around the region of a 未説明 item, the pixels that differ are marked this far out too (points). */
 const MASK_MARGIN = 2;
+/** Height of a line of where an item is, in CSS pixels; `.review-place` in app.css has the same. */
+const PLACE_LINE = 18;
 
 type Side = 'old' | 'new';
 
 /**
  * A region of a page, drawn sharp for this screen. `marks` (page
- * coordinates) are drawn over it: in running text, the words in question.
+ * coordinates) are drawn over it: in running text, the words in question; in
+ * a table, the cells.
  */
 function Crop(props: {
   /** What the picture is of: the item's id. */
@@ -130,7 +132,8 @@ function Crop(props: {
       <figcaption className="crop-label">{label}</figcaption>
       <div className="crop-picture" ref={hostRef} />
       {tint && <canvas className="crop-tint" ref={tintRef} />}
-      {region && marks.length > 0 && (
+      {/* Folded away, the picture has no size, and so no place for them. */}
+      {region && width >= 1 && height >= 1 && marks.length > 0 && (
         <svg className="crop-marks" aria-hidden>
           <g transform={`matrix(${scale} 0 0 ${scale} ${-x * scale} ${-y * scale})`}>
             {marks.map((mark, n) =>
@@ -169,60 +172,72 @@ export function DetailBar({
   newer,
   onReview,
   onStatus,
-  noteNow,
+  askNote,
   onNext,
+  offer,
+  onSummary,
 }: Props) {
   const t = useMessages();
-  // Found to need something done: the note is for what, now. The key that
-  // said so may still be held: its repeats are not text (see the note).
-  const noteRef = useRef<HTMLInputElement>(null);
-  const held = useRef(false);
-  // Only a change of it while the bar is there: not on coming up again.
-  const handled = useRef(noteNow);
-  useEffect(() => {
-    if (noteNow === handled.current) return;
-    handled.current = noteNow;
-    if (folded) return;
-    held.current = true;
-    noteRef.current?.focus();
-  }, [noteNow, folded]);
+  // Found to need something done: what is to be done is asked for now, in a
+  // box of its own above the bar that says which item it is for, with the
+  // cursor in it. Only a change of it while the bar is there counts, not the
+  // bar coming up again. Before the page is drawn again: a key pressed right
+  // after R goes into the box, not to the page as a command.
+  const [asking, setAsking] = useState<{ id: string; before: string } | null>(null);
+  const handled = useRef(askNote);
+  /** Whether the item had a note when its field was gone into. */
+  const hadNote = useRef(false);
+  useLayoutEffect(() => {
+    if (askNote === handled.current) return;
+    handled.current = askNote;
+    setAsking({ id: item.id, before: item.review.note });
+  }, [askNote]);
+  // Asked of this item only: gone once another one is shown.
+  const ask = asking !== null && asking.id === item.id ? asking : null;
+  /** What was written kept (Enter) or taken back (Esc), and on to the next open item either way. */
+  const answer = (keep: boolean) => {
+    if (ask && !keep) onReview(item.id, { note: ask.before });
+    setAsking(null);
+    onNext();
+  };
   // Two lines and one more: room to say all of what changed in text that moved.
   const text = itemParts(item, t, { room: true });
+  const place = whereText(item, t);
   const whole = useMemo(() => itemWhole(item, t), [item, t]);
   const frameRef = useRef<HTMLDivElement>(null);
 
   // The line of the item has three lines' room, so that the buttons under it
   // stay where they are from item to item. It is drawn first as it comes;
-  // where that does not fit, the value is cut short to two lines and what
-  // was done to it goes on a line of its own (see app.css). Measured, not
-  // counted: how wide a character is depends on the script.
+  // where that does not fit, the value is cut short, so that all of it and
+  // what was done to it are three lines (「「…」追加」); of one text put in
+  // another's place, what is the same in both. Measured, not counted:
+  // how wide a character is depends on the script, and where a line ends on
+  // the words; and beside the button that opens the whole text there is less
+  // room for them. Folded, it is one line, as wide as the window leaves it.
+  // Where on its sheet the item is stands under that, in the room it leaves.
+  const barRef = useRef<HTMLElement>(null);
   const itemRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLSpanElement>(null);
-  const shown = `${folded}\u0000${text.body}\u0000${text.tail}`;
-  const [fit, setFit] = useState({ shown: '', long: false, cut: false });
-  const long = fit.shown === shown && fit.long;
-  const cut = fit.shown === shown && fit.cut;
-  useLayoutEffect(() => {
-    const box = itemRef.current;
-    const words = textRef.current;
-    if (!box || !words) return;
-    let next: { long: boolean; cut: boolean };
-    if (folded) next = { long: false, cut: words.scrollWidth > words.clientWidth + 1 };
-    else if (!long) {
-      const over = words.getBoundingClientRect().height > box.clientHeight + 1;
-      next = { long: over, cut: over };
-    } else {
-      const body = words.firstElementChild as HTMLElement;
-      next = { long: true, cut: body.scrollHeight > body.clientHeight + 1 };
-    }
-    setFit((last) =>
-      last.shown === shown && last.long === next.long && last.cut === next.cut ? last : { shown, ...next },
-    );
-  }, [shown, folded, long]);
+  const placeRef = useRef<HTMLSpanElement>(null);
+  const offerRef = useRef<HTMLParagraphElement>(null);
+  /** The widths of what the one line has its room from: the bar, and what stands beside it. */
+  const [around, setAround] = useState('');
+  useEffect(() => {
+    const edges = [barRef.current!, offerRef.current!];
+    const observer = new ResizeObserver(() => setAround(edges.map((edge) => edge.offsetWidth).join(' ')));
+    for (const edge of edges) observer.observe(edge);
+    return () => observer.disconnect();
+  }, []);
+  const shown = [folded, text.body, text.tail, place].join('\u0000');
+  const [fit, setFit] = useState({ shown: '', body: '', tail: '', cut: false, under: 1, spot: '' });
+  const measured = fit.shown === shown;
+  const cut = measured && fit.cut;
+  const { body, tail } = measured ? fit : text;
+  const [under, spot] = measured ? [fit.under, fit.spot] : [1, place];
 
   // What the line cuts short, or does not say (each change of a sentence
-  // written as how many, the sentence a change is in), is read whole in a
-  // panel over the drawing. Left open, it follows the item from one to the
+  // written as how many, the sentence a change is in, all that a table put
+  // in says), is read whole in a panel over the drawing. Left open, it follows the item from one to the
   // next; Escape closes it, as the button does.
   const readable =
     whole.old !== null ||
@@ -232,17 +247,69 @@ export function DetailBar({
     whole.context !== null ||
     whole.table !== null;
   const more =
-    cut || whole.context !== null || whole.table !== null || (item.sentence === true && whole.places.length > 0);
+    cut ||
+    whole.context !== null ||
+    whole.table !== null ||
+    item.table?.part === 'table' ||
+    (item.sentence === true && whole.places.length > 0);
   const [reading, setReading] = useState(false);
   const wholeOpen = reading && readable;
+  const opens = readable && (more || wholeOpen);
+  useLayoutEffect(() => {
+    const box = itemRef.current;
+    const words = textRef.current;
+    if (!box || !words) return;
+    const [value, after] = [...words.children];
+    if (!value || !after) return;
+    const drawn = [value.textContent, after.textContent] as const;
+    const write = (start: string, end: string) => {
+      value.textContent = start;
+      after.textContent = end;
+    };
+    write(text.body, text.tail);
+    const room = folded ? words.clientWidth : box.clientHeight - (place === '' ? 0 : PLACE_LINE);
+    /** Whether that takes no more than a share of the room: of the three lines, or of the width of the one. */
+    const fits = (start: string, end: string, share = 1) => {
+      write(start, end);
+      const { width, height } = words.getBoundingClientRect();
+      const taken = folded ? Math.max(width, words.scrollWidth) : height;
+      return taken <= room * share + 1;
+    };
+    const change = fits(text.body, text.tail) ? null : changeToFit(item, t, (line) => fits(line.body, line.tail));
+    const next = change ?? { body: cutToFit(text.body, (start) => fits(start, text.tail)), tail: text.tail };
+    // What changed in a text that moved may be long as well: the text keeps a
+    // line of the three, or half of the one, and what changed is cut.
+    const least = change ? '' : cutToFit(text.body, (start) => fits(start, '', folded ? 1 / 2 : 1 / 3));
+    if (next.body.length < least.length) {
+      next.body = least;
+      next.tail = cutToFit(text.tail, (end) => fits(least, end));
+    }
+    // The place has the lines that are left.
+    write(next.body, next.tail);
+    const left = folded ? 1 : Math.floor((box.clientHeight - words.getBoundingClientRect().height) / PLACE_LINE);
+    const lines = Math.max(1, left);
+    // As they were drawn: what is on the page is for React to change.
+    write(...drawn);
+    const line = placeRef.current;
+    const before = line?.textContent ?? '';
+    const holds = (some: string) => {
+      line!.textContent = some;
+      return folded ? line!.scrollWidth <= line!.clientWidth : line!.scrollHeight <= lines * PLACE_LINE + 1;
+    };
+    const short = line ? placeToFit(item, t, holds) : place;
+    if (line) line.textContent = before;
+    setFit({ shown, ...next, cut: next.body !== text.body || next.tail !== text.tail, under: lines, spot: short });
+  }, [shown, folded, opens, around]);
   useEffect(() => {
     if (!wholeOpen) return;
     const close = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing || isTyping(event.target)) return;
+      // Before the page has it (see ResultView): one Escape closes one thing.
+      event.stopPropagation();
       setReading(false);
     };
-    window.addEventListener('keydown', close);
-    return () => window.removeEventListener('keydown', close);
+    window.addEventListener('keydown', close, true);
+    return () => window.removeEventListener('keydown', close, true);
   }, [wholeOpen]);
   const [size, setSize] = useState<Size | null>(null);
 
@@ -273,11 +340,13 @@ export function DetailBar({
     [id, oldBox, newBox, target, page, size],
   );
   // Flowing text: a crop is a piece of a paragraph, so the words are marked
-  // in it; and each file is at a page of its own, which the label names.
+  // in it; and each file is at a page of its own, which the label names. Page
+  // by page, the cells of a row of a table (see cropMarks).
   const marks = useMemo(() => {
-    if (page) return null;
-    const of = (side: 'old' | 'new') =>
-      flowMarkers([item], side, { labels: false }).get(regions[side]?.pageIndex ?? -1) ?? NO_MARKS;
+    const of = (side: Side) =>
+      page
+        ? cropMarks(item, page, side)
+        : (flowMarkers([item], side, { labels: false }).get(regions[side]?.pageIndex ?? -1) ?? NO_MARKS);
     return { old: of('old'), new: of('new') };
   }, [id, page, regions]);
 
@@ -335,8 +404,21 @@ export function DetailBar({
     return side === 'old' ? t.list.page(at.pageIndex + 1, null) : t.list.page(null, at.pageIndex + 1);
   };
 
+  // Not counted where each is a number itself: 「1. 5. → 4.」.
+  const Places = item.renumbered ? 'ul' : 'ol';
+  const places = whole.places.length > 0 && (
+    <section className="whole-part">
+      <h3>{t.detail.wholePlaces(whole.places.length)}</h3>
+      <Places className="whole-places">
+        {whole.places.map((place, at) => (
+          <li key={at}>{place}</li>
+        ))}
+      </Places>
+    </section>
+  );
+
   return (
-    <section className="detail" data-folded={folded}>
+    <section className="detail" data-folded={folded} ref={barRef}>
       {/* Folded, the pictures are not drawn: the frames have no size. */}
       <div className="crops">
         <div className="crop-frame" ref={frameRef}>
@@ -346,7 +428,7 @@ export function DetailBar({
             doc={older}
             region={regions.old}
             size={size}
-            marks={marks?.old}
+            marks={marks.old}
             onPicture={onPicture('old')}
             tint={tint('old')}
           />
@@ -358,7 +440,7 @@ export function DetailBar({
             doc={newer}
             region={regions.new}
             size={size}
-            marks={marks?.new}
+            marks={marks.new}
             onPicture={onPicture('new')}
             tint={tint('new')}
           />
@@ -368,83 +450,74 @@ export function DetailBar({
         )}
       </div>
       <div className="review">
-        <div className="review-item" data-kind={item.kind} ref={itemRef}>
-          <span className="swatch" data-kind={item.kind} aria-hidden />
-          <span className="review-side">
-            {number !== undefined && <span className="review-number">#{number}</span>}
-            {readable && (more || wholeOpen) && (
-              <button
-                type="button"
-                className="review-whole"
-                aria-expanded={wholeOpen}
-                aria-controls="detail-whole"
-                onClick={() => setReading(!wholeOpen)}
+        <div className="review-what">
+          <div className="review-item" data-kind={item.kind} ref={itemRef}>
+            <span className="swatch" data-kind={item.kind} aria-hidden />
+            <span className="review-side">
+              {number !== undefined && <span className="review-number">#{number}</span>}
+              {opens && (
+                <button
+                  type="button"
+                  className="review-whole"
+                  aria-expanded={wholeOpen}
+                  aria-controls="detail-whole"
+                  onClick={() => setReading(!wholeOpen)}
+                >
+                  {t.detail.whole}
+                </button>
+              )}
+            </span>
+            <span className="review-words">
+              {/* A long value is cut short; what was done to it stays in sight, as in the list. */}
+              <span
+                className="review-text"
+                ref={textRef}
+                title={cut ? text.body + text.tail : undefined}
               >
-                {t.detail.whole}
-              </button>
-            )}
-          </span>
-          {/* A long value is cut short; what was done to it stays in sight, as in the list. */}
-          <span
-            className="review-text"
-            ref={textRef}
-            data-long={long}
-            data-tail={text.tail !== ''}
-            title={cut ? text.body + text.tail : undefined}
-          >
-            <span className="item-text">{text.body}</span>
-            <span className="item-tail">{text.tail}</span>
-          </span>
+                <span className="item-text">{body}</span>
+                <span className="item-tail">{tail}</span>
+              </span>
+              {place !== '' && (
+                <span className="review-place" ref={placeRef} title={place} style={{ WebkitLineClamp: under }}>
+                  {spot}
+                </span>
+              )}
+            </span>
+          </div>
+          <p className="review-offer" ref={offerRef}>
+            {offer}
+          </p>
         </div>
-        <div className="review-status">
-          {VERDICTS.map((status) => {
-            const pressed = item.review.status === status;
-            return (
-              <button
-                key={status}
-                type="button"
-                data-status={status}
-                aria-pressed={pressed}
-                aria-keyshortcuts={KEYS[status]}
-                title={t.detail.verdictHint[status] + (pressed ? t.detail.verdictPressed : '')}
-                onClick={(event) => {
-                  // The second click of a double click would fall on the item
-                  // that came up under the pointer, which was not looked at yet.
-                  if (event.detail > 1) return;
-                  onStatus(pressed ? 'unreviewed' : status);
-                }}
-              >
-                {t.review[status]}
-                <kbd>{KEYS[status]}</kbd>
-              </button>
-            );
-          })}
-        </div>
+        <Verdicts given={item.review.status} hint={(status) => t.detail.verdictHint[status]} onStatus={onStatus} />
+        {/* What is to be done: the note of this item. */}
+        {ask && (
+          <NoteAsk
+            title={t.detail.askTitle(number)}
+            value={item.review.note}
+            hadNote={ask.before.trim() !== ''}
+            onChange={(note) => onReview(item.id, { note })}
+            onAnswer={answer}
+            onClose={() => setAsking(null)}
+          />
+        )}
         <input
-          ref={noteRef}
           className="review-note"
           type="text"
           value={item.review.note}
           placeholder={item.review.status === 'rejected' ? t.detail.noteRejected : t.detail.note}
           aria-label={t.detail.note}
+          title={item.review.note || undefined}
+          onFocus={(event) => (hadNote.current = event.currentTarget.value.trim() !== '')}
           onChange={(event) => onReview(item.id, { note: event.target.value })}
           onKeyDown={(event) => {
-            // The key that gave the verdict, held down, does not write itself into the note.
-            if (held.current && event.repeat) {
-              event.preventDefault();
-              return;
-            }
-            held.current = false;
             // Picking a word of an input method is not the end of the note.
             if (isComposing(event)) return;
             if (event.key === 'Escape') event.currentTarget.blur();
             if (event.key !== 'Enter') return;
             event.currentTarget.blur();
             // Written, with a verdict given: on to the next item still open.
-            if (item.review.status !== 'unreviewed') onNext();
-          }}
-          onKeyUp={() => {
-            held.current = false;
+            // Who comes back to a note that was there has chosen this item.
+            if (item.review.status !== 'unreviewed' && !hadNote.current) onNext();
           }}
         />
       </div>
@@ -459,6 +532,9 @@ export function DetailBar({
             </button>
           </div>
           <div className="whole-body">
+            {whole.title !== null && <WholeText label={t.detail.tableTitle} text={whole.title} />}
+            {/* Before all that a whole table says, which would push it out of sight. */}
+            {item.table?.part === 'table' && places}
             {whole.old !== null && whole.old === whole.new ? (
               <WholeText label={t.detail.wholeSame} text={whole.new} />
             ) : (
@@ -467,19 +543,12 @@ export function DetailBar({
                 {whole.new !== null && <WholeText label={t.slot.new} text={whole.new} side="new" />}
               </>
             )}
-            {whole.places.length > 0 && (
-              <section className="whole-part">
-                <h3>{t.detail.wholePlaces(whole.places.length)}</h3>
-                <ol className="whole-places">
-                  {whole.places.map((place, at) => (
-                    <li key={at}>{place}</li>
-                  ))}
-                </ol>
-              </section>
-            )}
+            {item.table?.part !== 'table' && places}
             {whole.cells.length > 0 && (
               <section className="whole-part" data-side={item.kind === 'removed' ? 'old' : 'new'}>
-                <h3>{t.detail.wholeCells(whole.cells.length)}</h3>
+                <h3>
+                  {item.table?.part === 'column' ? t.detail.wholeColumnCells(whole.cells.length) : t.detail.wholeCells(whole.cells.length)}
+                </h3>
                 <ul className="whole-places whole-table">
                   {whole.cells.map((cell, at) => (
                     <li key={at}>{cell}</li>
@@ -502,16 +571,14 @@ export function DetailBar({
         </div>
       )}
       {/* At the right of the pictures, or of the item's line when folded: the pictures go, and come back. */}
-      <button
-        type="button"
-        className="detail-fold"
-        aria-expanded={!folded}
-        title={folded ? t.detail.unfoldHint : t.detail.foldHint}
-        onClick={onFold}
-      >
-        <span aria-hidden>{folded ? '▴ ' : '▾ '}</span>
-        {folded ? t.detail.unfold : t.detail.fold}
-      </button>
+      <BarTools folded={folded} words={t.detail} hint={folded ? t.detail.unfoldHint : t.detail.foldHint} onFold={onFold}>
+        {onSummary && !folded && (
+          <button type="button" className="detail-summary" title={t.several.summaryHint} onClick={onSummary}>
+            {t.several.summary}
+            <kbd>Esc</kbd>
+          </button>
+        )}
+      </BarTools>
     </section>
   );
 }
