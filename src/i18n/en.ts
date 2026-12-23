@@ -39,6 +39,7 @@ export const en: Messages = {
     pick: 'Choose files',
     resumeHint: 'Have a review record (JSON) from last time? Put it in with the PDFs to go on where you stopped',
     privacy: 'Your files are not sent anywhere outside this browser',
+    repository: 'GitHub repository',
   },
   mode: {
     label: 'What to compare',
@@ -46,7 +47,7 @@ export const en: Messages = {
     options: {
       fixed: {
         title: 'Drawings, slides, forms',
-        hint: 'The page layout stays the same',
+        hint: 'Each page has a fixed layout',
         compares: 'Compares the text, lines and pictures, page by page',
         short: 'Drawings',
       },

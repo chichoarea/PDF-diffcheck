@@ -27,9 +27,29 @@ export const REVISIONS = /** @type {const} */ ([
  * How the plan is printed: put elsewhere on the sheet (points), at another
  * scale, lower or higher than it is drawn (`tall`: as a picture pasted into a
  * document anew), on coarser or finer dots, with the pens and dashes of
- * another setting.
- * @typedef {{ dx?: number, dy?: number, scale?: number, tall?: number, dot?: number, wide?: boolean }} PrintSettings
+ * another setting. `words`: what is written on it, in Japanese if not said;
+ * `letters`: how many times the usual size.
+ * @typedef {{ dx?: number, dy?: number, scale?: number, tall?: number, dot?: number, wide?: boolean, words?: Words, letters?: number }} PrintSettings
  */
+
+/**
+ * The words of the plan: the names of its rooms, of the axes across and up,
+ * and how a length is written.
+ * @typedef {{ living: string, hall: string, kitchen: string, washroom: string, bath: string, entrance: string, store: string, across: (n: number) => string, up: (n: number) => string, length: (mm: number) => string }} Words
+ */
+/** @type {Words} */
+const JAPANESE = {
+  living: 'リビング',
+  hall: 'ホール',
+  kitchen: 'キッチン',
+  washroom: '洗面室',
+  bath: '浴室',
+  entrance: '玄関',
+  store: '納戸',
+  across: (n) => `X${n}`,
+  up: (n) => `Y${n}`,
+  length: (mm) => mm.toLocaleString('en-US'),
+};
 
 /** The size of the house (mm); the grid it stands on is 1820 wide. */
 const [WIDTH, DEPTH] = [10920, 7280];
@@ -123,6 +143,7 @@ class Plan {
  */
 export function housePlan(revisions = [], settings = {}) {
   const p = new Plan(settings);
+  const { words = JAPANESE, letters = 1 } = settings;
   const is = (revision) => revisions.includes(revision);
   const window = (from, wide = 780) => ({ from, wide });
   const door = (from, side = 1, hand = 1, wide = 780) => ({ from, wide, door: { hand, side } });
@@ -132,12 +153,12 @@ export function housePlan(revisions = [], settings = {}) {
   for (let n = 0; n * BAY <= WIDTH; n++) {
     p.dashed(n * BAY, -beyond, n * BAY, DEPTH + beyond, { pattern: p.dashes.axis });
     p.arc(n * BAY, DEPTH + beyond + 180, 180);
-    p.text(n * BAY - 90, DEPTH + beyond + 130, `X${n}`);
+    p.text(n * BAY - 45 * letters * words.across(n).length, DEPTH + beyond + 180 - 50 * letters, words.across(n), 8 * letters);
   }
   for (let n = 0; n * BAY <= DEPTH; n++) {
     p.dashed(-beyond, n * BAY, WIDTH + beyond, n * BAY, { pattern: p.dashes.axis });
     p.arc(-beyond - 180, n * BAY, 180);
-    p.text(-beyond - 270, n * BAY - 50, `Y${n}`);
+    p.text(-beyond - 180 - 45 * letters * words.up(n).length, n * BAY - 50 * letters, words.up(n), 8 * letters);
   }
 
   // The outer walls: to the south, the north, the west and the east.
@@ -178,13 +199,13 @@ export function housePlan(revisions = [], settings = {}) {
       p.line('thin', x, y - 90, x, y + 90);
     } else for (const s of [1, -1]) p.line('thin', x + s * 40, y - 60, x + s * 40, y + 60);
   }
-  const rooms = [[1900, 1700, 'リビング'], [1900, 4500, 'ホール'], [7600, 2600, 'キッチン'], [6100, 6300, '洗面室'], [9300, 6300, '浴室'], [9400, 4500, is('roomRenamed') ? '納戸' : '玄関']];
-  for (const [x, y, name] of rooms) p.text(x, y, name, 10);
+  const rooms = [[1900, 1150, words.living], [1900, 4500, words.hall], [7600, 2600, words.kitchen], [6100, 6300, words.washroom], [9300, 6300, words.bath], [8700, 4500, is('roomRenamed') ? words.store : words.entrance]];
+  for (const [x, y, name] of rooms) p.text(x, y, name, 10 * letters);
   // The dimensions along the north wall.
   const ticks = [0, 3640, middle, moved, WIDTH];
   p.line('thin', 0, DEPTH + 500, WIDTH, DEPTH + 500);
   for (const x of ticks) p.line('thin', x, DEPTH + 440, x, DEPTH + 560);
-  for (let n = 1; n < ticks.length; n++) p.text((ticks[n - 1] + ticks[n]) / 2 - 150, DEPTH + 530, (ticks[n] - ticks[n - 1]).toLocaleString('en-US'), 7);
+  for (let n = 1; n < ticks.length; n++) p.text((ticks[n - 1] + ticks[n]) / 2 - 150 * letters, DEPTH + 530, words.length(ticks[n] - ticks[n - 1]), 7 * letters);
   const { scale = 1 } = settings;
   return { width: A3.width * Math.min(1, scale), height: A3.height * Math.min(1, scale), content: p.c };
 }

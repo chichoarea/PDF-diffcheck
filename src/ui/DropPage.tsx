@@ -3,6 +3,7 @@ import type { CompareMode } from '../core/report';
 import { LANGUAGES, LANGUAGE_NAMES, LANGUAGE_TAGS, type Language } from '../i18n';
 import type { Resume } from '../state/resume';
 import { freeSlots, type Slot, type SlotIndex } from '../state/slots';
+import { GitHubMark } from './GitHubMark';
 import { useMessages } from './useMessages';
 
 /**
@@ -169,6 +170,10 @@ export function DropPage({ slots, dragging, mode, refusal, resume, onMode, onFil
       {/* A record from last time goes in the same way: said here, or few find it. */}
       {resume?.kind !== 'record' && <p className="drop-resume">{t.drop.resumeHint}</p>}
       <p className="drop-privacy">{t.drop.privacy}</p>
+      {/* In a tab of its own: a file already put in would be gone with this page. */}
+      <a className="repository" href={__REPOSITORY__} target="_blank" rel="noreferrer" aria-label={t.drop.repository} title={t.drop.repository}>
+        <GitHubMark />
+      </a>
     </main>
   );
 }

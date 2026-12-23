@@ -37,22 +37,23 @@ export const zh: Messages = {
     prompt: '拖入旧版和新版的 PDF',
     tooMany: (free) => (free === 1 ? '只能再选一个' : '请只选要比较的两个 PDF'),
     pick: '选择文件',
-    resumeHint: '有上次的确认记录（JSON）的话，和 PDF 一起放进来，就能接着确认',
-    privacy: '文件只在这个浏览器里处理，不会上传',
+    resumeHint: '如有上次导出的确认记录（JSON），和 PDF 一起拖入即可继续确认',
+    privacy: '文件仅在浏览器本地处理，不会上传',
+    repository: 'GitHub 仓库',
   },
   mode: {
     label: '比较方式',
-    choose: '先在上面选择要比较的是哪一类',
+    choose: '请先在上方选择文件类型',
     options: {
       fixed: {
         title: '图纸、幻灯片、表单',
-        hint: '页面的版面不变',
+        hint: '每页版面固定',
         compares: '逐页比较文字、线条和图像',
         short: '图纸',
       },
       flow: {
         title: '报告、合同、说明书',
-        hint: '文字会顺延到下一行、下一页',
+        hint: '增删文字后会重新换行、分页',
         compares: '只比较文字，不比较图形、图像和格式',
         short: '文档',
       },

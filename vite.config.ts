@@ -80,6 +80,28 @@ function licences(writes: boolean): Plugin {
   } as Plugin;
 }
 
+const OCTICONS = `MIT License
+
+Copyright (c) 2026 GitHub Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.`;
+
 function licenceFile(found: LicenseInfo[]): string {
   const rule = '='.repeat(72);
   const parts = [
@@ -87,8 +109,10 @@ function licenceFile(found: LicenseInfo[]): string {
     '',
     'This page includes the software below, each with its licence. PDF-diffcheck',
     'itself is licensed under the Apache License 2.0: see LICENSE and NOTICE in',
-    'https://github.com/chichoarea/PDF-diffcheck',
+    repository.url,
   ];
+  // Copied into src/ui/GitHubMark.tsx: not a package, so the plugin does not see it.
+  parts.push('', rule, 'Octicons 19.44.0, the GitHub mark (MIT)', rule, '', OCTICONS);
   const byName = (a: LicenseInfo, b: LicenseInfo) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version);
   for (const one of found.sort(byName)) {
     parts.push('', rule, `${one.name} ${one.version} (${one.license})`, rule, '', one.licenseText.trim());
@@ -107,8 +131,9 @@ function licenceFile(found: LicenseInfo[]): string {
   return `${parts.join('\n')}\n`;
 }
 
-const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as {
+const { version, repository } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as {
   version: string;
+  repository: { url: string };
 };
 
 export default defineConfig(({ command }) => {
@@ -118,7 +143,7 @@ export default defineConfig(({ command }) => {
   return {
     base: './',
     plugins: [react(), csp(), licences(true)],
-    define: { __APP_VERSION__: JSON.stringify(version) },
+    define: { __APP_VERSION__: JSON.stringify(version), __REPOSITORY__: JSON.stringify(repository.url) },
     build: { target: 'es2023' },
     // The pipeline worker is an ES module (it imports pdf.js and starts a
     // nested module worker).

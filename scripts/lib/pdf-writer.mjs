@@ -122,14 +122,17 @@ export class Content {
   }
 }
 
+/** The fonts of the letters that are not ASCII: Japanese, or Chinese on demand. */
+const JAPANESE = { name: 'HeiseiKakuGo-W5', map: 'UniJIS-UTF16', ordering: 'Japan1', supplement: 6 };
+const CHINESE = { name: 'STSong-Light', map: 'UniGB-UTF16', ordering: 'GB1', supplement: 4 };
 /** @param {(text: string) => string} str writes a string object */
-const fontObjects = (str) => [
+const fontObjects = (str, { name, map, ordering, supplement }) => [
   '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
-  '<< /Type /Font /Subtype /Type0 /BaseFont /HeiseiKakuGo-W5 /Encoding /UniJIS-UTF16-H /DescendantFonts [5 0 R] >>',
-  `<< /Type /Font /Subtype /CIDFontType0 /BaseFont /HeiseiKakuGo-W5 /CIDSystemInfo << /Registry ${str('Adobe')} /Ordering ${str('Japan1')} /Supplement 6 >> /FontDescriptor 6 0 R /DW 1000 >>`,
-  '<< /Type /FontDescriptor /FontName /HeiseiKakuGo-W5 /Flags 4 /FontBBox [-92 -250 1010 922] /ItalicAngle 0 /Ascent 752 /Descent -271 /CapHeight 737 /StemV 114 >>',
+  `<< /Type /Font /Subtype /Type0 /BaseFont /${name} /Encoding /${map}-H /DescendantFonts [5 0 R] >>`,
+  `<< /Type /Font /Subtype /CIDFontType0 /BaseFont /${name} /CIDSystemInfo << /Registry ${str('Adobe')} /Ordering ${str(ordering)} /Supplement ${supplement} >> /FontDescriptor 6 0 R /DW 1000 >>`,
+  `<< /Type /FontDescriptor /FontName /${name} /Flags 4 /FontBBox [-92 -250 1010 922] /ItalicAngle 0 /Ascent 752 /Descent -271 /CapHeight 737 /StemV 114 >>`,
   '<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>',
-  '<< /Type /Font /Subtype /Type0 /BaseFont /HeiseiKakuGo-W5 /Encoding /UniJIS-UTF16-V /DescendantFonts [5 0 R] >>',
+  `<< /Type /Font /Subtype /Type0 /BaseFont /${name} /Encoding /${map}-V /DescendantFonts [5 0 R] >>`,
 ];
 const FONT_COUNT = 6;
 
@@ -195,15 +198,16 @@ function encryption(userPassword, ownerPassword) {
  *   `notes` are annotations that paint nothing: whose they are, what they say,
  *   and the lower left and upper right corner of where. AutoCAD writes such
  *   beside text that it draws as lines.
- * @param {{ layers?: { name: string, on: boolean }[], userPassword?: string, ownerPassword?: string, info?: Record<string, string> }} [options]
+ * @param {{ layers?: { name: string, on: boolean }[], userPassword?: string, ownerPassword?: string, info?: Record<string, string>, chinese?: boolean }} [options]
  *   `layers` declares optional-content groups for Content.layer(); a layer
  *   that is not `on` is hidden by default. A password encrypts the file: with
  *   a `userPassword` it cannot be opened without one, with only an
  *   `ownerPassword` it opens as usual. `info` is the document information
- *   dictionary, as { CreationDate: "D:20250314120000Z" }.
+ *   dictionary, as { CreationDate: "D:20250314120000Z" }. `chinese` sets
+ *   what is not ASCII in a Chinese font instead of the Japanese one.
  * @returns {Uint8Array}
  */
-export function buildPdf(pages, { layers = [], userPassword, ownerPassword, info } = {}) {
+export function buildPdf(pages, { layers = [], userPassword, ownerPassword, info, chinese = false } = {}) {
   const lock =
     userPassword !== undefined || ownerPassword !== undefined
       ? encryption(userPassword ?? '', ownerPassword ?? userPassword ?? '')
@@ -229,7 +233,7 @@ export function buildPdf(pages, { layers = [], userPassword, ownerPassword, info
   objects.push(`<< /Type /Catalog /Pages 2 0 R${optionalContent} >>`);
   objects.push(`<< /Type /Pages /Kids [${kids}] /Count ${pages.length} >>`);
   // The only font object with strings is the CID font, object 5.
-  objects.push(...fontObjects(str(5)));
+  objects.push(...fontObjects(str(5), chinese ? CHINESE : JAPANESE));
   layers.forEach((layer, i) => objects.push(`<< /Type /OCG /Name ${str(firstLayer + i)(layer.name)} >>`));
   pages.forEach((page, i) => {
     const plain = page.content.toString();
