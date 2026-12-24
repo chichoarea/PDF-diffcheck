@@ -13,6 +13,7 @@ import { itemParts, itemWhole } from './itemText';
 import { isComposing } from './keys';
 import { changeToFit, cutToFit, placeToFit } from './listLine';
 import { useMessages } from './useMessages';
+import { printedText, sheetText, type Printed } from './sheetText';
 import { whereText } from './whereText';
 
 type Doc = PdfDocument<HTMLCanvasElement>;
@@ -31,6 +32,10 @@ interface Props {
   page: PageReport | null;
   /** The same change on several pages: the pages of each file it is on (see ChangeItem.repeats). */
   onPages: SidePages | null;
+  /** …and what those sheets are called on their own paper, in a line (see sheetsOfPages); '' where none says. */
+  onSheets: string;
+  /** Flowing text: the number printed on each page of each file (see FlowPageReport.printed). */
+  printed: Printed;
   older: Doc;
   newer: Doc;
   onReview: (id: string, patch: Partial<ChangeItem['review']>) => void;
@@ -168,6 +173,8 @@ export function DetailBar({
   onFold,
   page,
   onPages,
+  onSheets,
+  printed,
   older,
   newer,
   onReview,
@@ -400,8 +407,15 @@ export function DetailBar({
 
   const label = (side: 'old' | 'new') => {
     const at = page ? null : regions[side];
+    // Page by page: which of the two files, and what the sheet is called in it.
+    const index = page?.[side] ?? null;
+    const sheet = page && index !== null ? sheetText(page.sheet?.[side], index + 1, t) : '';
+    if (sheet !== '') return t.sheet.side(t.slot[side], sheet);
     if (!at) return side === 'old' ? t.slot.old : t.slot.new;
-    return side === 'old' ? t.list.page(at.pageIndex + 1, null) : t.list.page(null, at.pageIndex + 1);
+    const inFile = side === 'old' ? t.list.page(at.pageIndex + 1, null) : t.list.page(null, at.pageIndex + 1);
+    // Flowing text: and the number on the paper, which is the one to tell whoever holds it.
+    const onPaper = printedText(printed[side], at.pageIndex, t);
+    return onPaper === '' ? inFile : t.sheet.side(inFile, onPaper);
   };
 
   // Not counted where each is a number itself: 「1. 5. → 4.」.
@@ -446,7 +460,16 @@ export function DetailBar({
           />
         </div>
         {onPages && item.repeats && (
-          <p className="crops-pages">{t.detail.repeated(item.repeats.length + 1, onPages)}</p>
+          <p className="crops-pages" title={[t.detail.repeated(item.repeats.length + 1, onPages), onSheets].filter(Boolean).join('\n')}>
+            {t.detail.repeated(item.repeats.length + 1, onPages)}
+            {/* Which sheets those are: the pages alone left the reader to turn them over. */}
+            {onSheets !== '' && (
+              <>
+                <br />
+                {onSheets}
+              </>
+            )}
+          </p>
         )}
       </div>
       <div className="review">

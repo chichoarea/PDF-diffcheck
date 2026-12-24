@@ -332,6 +332,48 @@ export interface PageReport {
   hidden: { old: HiddenCount; new: HiddenCount };
   /** The pixel comparison; null for a page only one file has. */
   residual: ResidualCount | null;
+  /**
+   * What the sheet is called on its own paper, in each file: the number and
+   * the title in its title block, or the number printed on a page that has
+   * none (see where/sheets.ts). Each only where it could be read surely;
+   * missing where neither file says, and from a Report written before it was
+   * recorded.
+   */
+  sheet?: { old?: SheetName; new?: SheetName };
+}
+
+/**
+ * What the sheet of a pair of pages is called: as the new file has it, which
+ * is the one in hand; as the old one has it where the new one does not say,
+ * or has no such page. Null where neither says.
+ */
+export const sheetOf = (page: Pick<PageReport, 'sheet'> | undefined): SheetName | null => page?.sheet?.new ?? page?.sheet?.old ?? null;
+
+/**
+ * What several sheets are called, shorter: plain numbers that count on by
+ * one are written as a run, 10–12, as the pages of a file are; all else
+ * stays as it is, where it stands. The same change on 172 pages of a book
+ * had 172 numbers in its cell.
+ */
+export function countedOn(names: readonly string[]): string[] {
+  const runs: string[][] = [];
+  for (const name of names) {
+    const last = runs.at(-1);
+    const follows = last !== undefined && /^[1-9]\d*$/.test(name) && /^[1-9]\d*$/.test(last.at(-1)!) && Number(name) === Number(last.at(-1)) + 1;
+    if (follows) last.push(name);
+    else runs.push([name]);
+  }
+  return runs.map((run) => (run.length > 1 ? `${run[0]}–${run.at(-1)}` : run[0]!));
+}
+
+/** What a sheet is called on its own paper. */
+export interface SheetName {
+  /** The number of the sheet as its title block has it: A-101, S2.1, 「建施-04」. */
+  number?: string;
+  /** Its title there: 「1階平面図」, ROOF FRAMING PLAN. */
+  title?: string;
+  /** Without a title block: the number of the page as it is printed on it (88, 「9-27」). */
+  page?: string;
 }
 
 export interface ResidualCount {
@@ -369,6 +411,13 @@ export interface FlowPageReport {
   /** Of those text runs, the ones taken as header, footer or page number. */
   furnitureCount: number;
   hidden: HiddenCount;
+  /**
+   * The number printed on the page (「14」, 「9-27」), read off the page
+   * numbers that were dropped: seldom the one the page has in its file, and
+   * the one whoever holds the paper goes by. Missing where the page has none
+   * that counts the pages on, and from a Report written before it was recorded.
+   */
+  printed?: string;
 }
 
 export interface FlowFileReport {

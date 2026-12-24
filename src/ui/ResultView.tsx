@@ -13,6 +13,7 @@ import {
   picturedPages,
   repennedPages,
   throughTextPages,
+  pagesOf,
   sidePagesOf,
   suggestedMode,
   textlessPages,
@@ -58,6 +59,7 @@ import { NOT_HELD, heldIn, type Held } from './keys';
 import { PageNumber } from './PageNumber';
 import { PickedBar, SummaryBar } from './SeveralBar';
 import { useMessages } from './useMessages';
+import { printedOf, sheetText, sheetsOfPages } from './sheetText';
 import { whereText } from './whereText';
 
 export interface LoadedPdf {
@@ -220,6 +222,17 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, back, o
         registration: report.registration,
       }
     : { index: shown, ...pairs[shown]!, transform: IDENTITY, registration: uniform(IDENTITY) };
+
+  // Flowing text: the number printed on each page of each file.
+  const printed = useMemo(() => printedOf(comparison.report?.flow), [comparison.report]);
+  // What the sheet shown is called in each file, for the label over it.
+  const sheets = useMemo(
+    () => ({
+      old: report && report.old !== null ? sheetText(report.sheet?.old, report.old + 1, t) : '',
+      new: report && report.new !== null ? sheetText(report.sheet?.new, report.new + 1, t) : '',
+    }),
+    [report, t],
+  );
 
   // The pager counts in each file's own page numbers. Only where both files
   // have the page at the same number, and as many pages, is one count enough.
@@ -1032,6 +1045,7 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, back, o
             older={older.doc.display}
             newer={newer.doc.display}
             pages={flowPages}
+            printed={printed}
             onPage={(side, at) => setFlowPages((pages) => ({ ...pages, [side]: at }))}
             marks={flowMarks}
             selectedId={selectedId}
@@ -1052,6 +1066,7 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, back, o
             focus={focus}
             fit={fit}
             showOld={showOld}
+            sheets={sheets}
             onPick={(id, event) => pressMarker(id, event, (item) => setSelectedId(item.id))}
           />
         )}
@@ -1066,6 +1081,7 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, back, o
         )}
         <ChangeList
           mode={compareMode}
+          printed={printed.new}
           // Asked for as flowing text, compared page by page: a file has no text.
           noText={noText}
           // What the tool took the files for, where they are compared so.
@@ -1166,6 +1182,8 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, back, o
           onFold={() => setFolded((v) => !v)}
           page={flow ? null : selectedPage!}
           onPages={!flow && selected.repeats ? sidePagesOf(selected, comparison.pages) : null}
+          onSheets={!flow && selected.repeats ? sheetsOfPages(comparison.pages, pagesOf(selected), t) : ''}
+          printed={printed}
           older={older.doc.display}
           newer={newer.doc.display}
           onReview={annotate}

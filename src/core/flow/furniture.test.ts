@@ -68,6 +68,28 @@ describe('splitFurniture', () => {
     }
   });
 
+  it('keeps what number is printed on each page: seldom the one the page has in its file', () => {
+    const printed = (doc: FlowPage[]) => split(doc).printed;
+    expect(printed(pages(3, (n) => [run(`- ${n + 12} -`, 290, 800)]))).toEqual(['12', '13', '14']);
+    expect(printed(pages(3, (n) => [run(`Page ${n + 5} of 30`, 290, 800)]))).toEqual(['5', '6', '7']);
+    expect(printed(pages(3, (n) => [run(`${n + 5} / 30`, 290, 800)]))).toEqual(['5', '6', '7']);
+    // The part of the book before it: 9-27, 9-28.
+    expect(printed(pages(3, (n) => [run(`9-${n + 27}`, 290, 800)]))).toEqual(['9-27', '9-28', '9-29']);
+    // A page without one has none; two pages on a sheet are both named.
+    expect(printed(pages(4, (n) => (n === 0 ? [] : [run(`${n + 1}`, 290, 800)])))).toEqual([undefined, '2', '3', '4']);
+    expect(printed(pages(3, (n) => [run(`${2 * n + 2}`, 100, 800), run(`${2 * n + 3}`, 400, 800)]))).toEqual(['2–3', '4–5', '6–7']);
+    // At the head and at the foot of the page, the same number: once.
+    expect(printed(pages(3, (n) => [run(`${n + 12}`, 500, 40), run(`- ${n + 12} -`, 290, 800)]))).toEqual(['12', '13', '14']);
+  });
+
+  it('keeps none where the number does not count the pages, or two numbers on a page say different things', () => {
+    const printed = (doc: FlowPage[]) => split(doc).printed;
+    // The number of the chapter alone, the same for pages at a time: dropped as before, but no number of a page.
+    expect(printed(pages(6, (n) => [run(`${n < 3 ? 1 : 2}`, 290, 800)]))).toEqual([undefined, undefined, undefined, undefined, undefined, undefined]);
+    expect(printed(pages(3, (n) => [run(`${n + 12}`, 500, 40), run(`${n + 40}`, 290, 800)]))).toEqual([undefined, undefined, undefined]);
+    expect(printed(pages(3, () => [run('Company Ltd.', 60, 800)]))).toEqual([undefined, undefined, undefined]);
+  });
+
   it('shows a number that changes from page to page as #, and keeps one that does not', () => {
     const doc = pages(3, (n) => [run(`Spec 2024 sheet A-${n + 1}`, 60, 40)]);
     expect(classes(doc)).toEqual(['header: Spec 2024 sheet A-#']);

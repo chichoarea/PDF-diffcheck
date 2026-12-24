@@ -101,6 +101,9 @@ function flowFile(read: ReadFile, aside: ReadonlyMap<number, ReadonlySet<number>
   report.headers = furniture.classes.filter((item) => item.band === 'header').length;
   report.footers = furniture.classes.length - report.headers;
   report.pageNumbers = furniture.pageNumbers;
+  furniture.printed.forEach((printed, index) => {
+    if (printed !== undefined) report.pages[index]!.printed = printed;
+  });
 
   const stream = buildStream(furniture.body, params.flow.stream);
   const tokens = tokenize(stream, params.flow.tokens.locale);

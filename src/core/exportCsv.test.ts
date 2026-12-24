@@ -6,6 +6,8 @@ const labels: CsvLabels = {
   header: ['番号', '旧ページ', '新ページ', '種別', '旧', '新', '状態', 'メモ'],
   kind: { added: '追加', removed: '削除', changed: '変更', moved: '移動のみ', unexplained: '未説明' },
   status: { unreviewed: '未確認', approved: '問題なし', rejected: '要対応', dismissed: '誤検出' },
+  sheet: ['図番', '図名'],
+  printed: ['旧の紙面ページ番号', '新の紙面ページ番号'],
   place: '位置',
   placeOf: ({ where }) => where?.figure ?? (where ? 'ページ右上' : ''),
   strokes: (count) => `線分 ${count}`,
@@ -602,5 +604,90 @@ describe('reportToCsv', () => {
       (it) => it.kind === 'added',
     );
     expect(lines(csv)).toEqual(['番号,旧ページ,新ページ,種別,旧,新,状態,メモ', '1,1,1,追加,,A,未確認,', '3,1,1,追加,,C,未確認,', '']);
+  });
+});
+
+describe('what the sheets are called', () => {
+  const sheets: PageReport[] = [
+    { old: 0, new: 0, sheet: { old: { number: 'A-01', title: '配置図' }, new: { number: 'A-01', title: '配置図' } } },
+    { old: 1, new: 1, sheet: { old: { number: 'A-02', title: '1階平面図' }, new: { number: 'A-02', title: '1階平面図（改）' } } },
+    { old: 2, new: null, sheet: { old: { number: 'A-03' } } },
+    { old: null, new: 2 },
+  ].map((page) => page as PageReport);
+
+  it('has a column for the number of the sheet and one for its title, after the pages', () => {
+    const csv = lines(reportToCsv({ items: [item({}), item({ id: 'p2-1', page: 1 })], pages: sheets }, labels));
+    expect(csv[0]).toBe('番号,旧ページ,新ページ,図番,図名,種別,旧,新,状態,メモ');
+    expect(csv[1]).toBe('1,1,1,A-01,配置図,変更,910,1820,未確認,');
+    // As the new file has it.
+    expect(csv[2]).toBe('2,2,2,A-02,1階平面図（改）,変更,910,1820,未確認,');
+  });
+
+  it('takes the old file for a sheet the new one does not have, and leaves empty what no sheet says', () => {
+    const csv = lines(reportToCsv({ items: [item({ id: 'p3-1', page: 2, kind: 'removed', target: 'page' }), item({ id: 'p4-1', page: 3, kind: 'added', target: 'page' })], pages: sheets }, labels));
+    expect(csv[1]).toBe('1,3,,A-03,,削除,ページ,,未確認,');
+    expect(csv[2]).toBe('2,,3,,,追加,,ページ,未確認,');
+  });
+
+  it('names every sheet the same change on several pages is on, each once', () => {
+    const csv = lines(reportToCsv({ items: [item({ repeats: [1, 3] })], pages: sheets }, labels));
+    expect(csv[1]).toBe('1,1–2,1–3,A-01・A-02,配置図・1階平面図（改）,変更,910,1820,未確認,');
+  });
+
+  it('has the number printed on the pages of each file where pages without a title block have one', () => {
+    const book: PageReport[] = [
+      { old: 23, new: 24, sheet: { old: { page: '24' }, new: { page: '25' } } },
+      { old: 24, new: 25, sheet: { old: { page: '5-3' }, new: { page: '5-3' } } },
+    ].map((page) => page as PageReport);
+    const csv = lines(reportToCsv({ items: [item({}), item({ id: 'p2-1', page: 1 })], pages: book }, labels));
+    expect(csv[0]).toBe('番号,旧ページ,新ページ,旧の紙面ページ番号,新の紙面ページ番号,種別,旧,新,状態,メモ');
+    expect(csv[1]).toBe('1,24,25,24,25,変更,910,1820,未確認,');
+    // Excel would read 5-3 as a date.
+    expect(csv[2]).toBe("2,25,26,'5-3,'5-3,変更,910,1820,未確認,");
+  });
+
+  it('writes the printed numbers of the same change on several pages in runs, as the pages are', () => {
+    const book: PageReport[] = [0, 1, 2, 3, 4, 5].map(
+      (page) => ({ old: page, new: page, sheet: page === 3 ? { old: { page: 'ii' }, new: { page: 'ii' } } : { old: { page: `${page + 10}` }, new: { page: `${page + 10}` } } }) as PageReport,
+    );
+    const csv = lines(reportToCsv({ items: [item({ repeats: [1, 2, 4, 5] })], pages: book }, labels));
+    expect(csv[1]).toBe("1,1–3・5–6,1–3・5–6,10–12・14–15,10–12・14–15,変更,910,1820,未確認,");
+    // A number that is not a plain one is named by itself, where it stands.
+    const mixed = lines(reportToCsv({ items: [item({ repeats: [1, 2, 3, 4] })], pages: book }, labels));
+    expect(mixed[1]).toBe('1,1–5,1–5,10–12・ii・14,10–12・ii・14,変更,910,1820,未確認,');
+  });
+
+  it('has no columns for the printed numbers where each is the one the page has in its file', () => {
+    const book: PageReport[] = [0, 1].map((page) => ({ old: page, new: page, sheet: { old: { page: `${page + 1}` }, new: { page: `${page + 1}` } } }) as PageReport);
+    expect(lines(reportToCsv({ items: [item({})], pages: book }, labels))[0]).toBe('番号,旧ページ,新ページ,種別,旧,新,状態,メモ');
+  });
+
+  it('has the printed numbers in flowing text too, of the page of each file an item is at', () => {
+    const at = (page: number) => [{ page, box: { x: 0, y: 0, width: 10, height: 10 } }];
+    const file = (first: number) => ({
+      pages: [0, 1, 2].map((page) => ({ size: { width: 595, height: 842 }, textCount: 9, strokeCount: 0, furnitureCount: 1, hidden: { texts: 0, strokes: 0 }, ...(page > 0 && { printed: `${first + page}` }) })),
+      tokens: 9,
+      headers: 0,
+      footers: 0,
+      pageNumbers: 2,
+    });
+    const flow = { old: file(11), new: file(12), coarse: 0 };
+    const items = [
+      item({ id: 't1', oldValue: '30日', newValue: '60日', oldSpans: at(2), newSpans: at(1) }),
+      item({ id: 't2', kind: 'added', oldValue: null, newValue: '追記', oldSpans: [], newSpans: at(0) }),
+    ];
+    const csv = lines(reportToCsv({ mode: 'flow', pages: [], flow, items }, labels));
+    expect(csv[0]).toBe('番号,旧ページ,新ページ,旧の紙面ページ番号,新の紙面ページ番号,種別,旧,新,変更箇所,前後の文,状態,メモ');
+    expect(csv[1]!.startsWith('1,3,2,13,13,変更,')).toBe(true);
+    // The first page has no number printed on it.
+    expect(csv[2]!.startsWith('2,,1,,,追加,')).toBe(true);
+    // Each the one of the page in the file: nothing to add.
+    const same = { old: file(1), new: file(1), coarse: 0 };
+    expect(lines(reportToCsv({ mode: 'flow', pages: [], flow: same, items }, labels))[0]).toBe('番号,旧ページ,新ページ,種別,旧,新,変更箇所,前後の文,状態,メモ');
+  });
+
+  it('has none of these columns where no sheet says what it is called, nor in flowing text', () => {
+    expect(lines(reportToCsv({ items: [item({})], pages: same }, labels))[0]).toBe('番号,旧ページ,新ページ,種別,旧,新,状態,メモ');
+    expect(lines(reportToCsv({ items: [item({})], pages: sheets, mode: 'flow' }, labels))[0]).toBe('番号,旧ページ,新ページ,種別,旧,新,変更箇所,前後の文,状態,メモ');
   });
 });

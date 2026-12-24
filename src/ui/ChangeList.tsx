@@ -43,6 +43,7 @@ import { listLine, namesLeftOut, placeToFit, type Fit } from './listLine';
 import { NOTE_MARK, STATUS_MARK, marked } from './marks';
 import { widthIn } from './textWidth';
 import { useMessages } from './useMessages';
+import { printedText, sheetOfPair } from './sheetText';
 import { whereText } from './whereText';
 
 interface Props {
@@ -82,6 +83,8 @@ interface Props {
   items: readonly ChangeItem[];
   /** The finished pages; an item's `page` is an index into them. */
   pages: readonly PageReport[];
+  /** Flowing text: the number printed on each page of the new file, where it has one (see FlowPageReport.printed). */
+  printed: readonly (string | undefined)[];
   /** The items the list has when nothing is left out by the reader (see listedItems). */
   unfiltered: readonly ChangeItem[];
   /** The items to list, in order: those, as far as the filter lets them through. */
@@ -425,6 +428,14 @@ export function ChangeList(props: Props) {
           flow
           ? t.list.page(null, page + 1)
           : pageName(page);
+  /** What the sheet of a page is called on its own paper (see sheetOfPair), or in flowing text the number printed on it; '' where it does not say. */
+  const sheetHere = (page: GroupPage) =>
+    typeof page !== 'number' ? '' : flow ? printedText(props.printed, page, t) : sheetOfPair(pages[page], t);
+  /** A page with what its sheet is called, in one: for what is read out, and shown under the pointer. */
+  const headingWhole = (page: GroupPage) => {
+    const sheet = sheetHere(page);
+    return sheet === '' ? headingText(page) : t.sheet.called(headingText(page), sheet);
+  };
   /**
    * In words what it does, with how many: a box over boxes did not say which
    * it stands for. Not for a single item. `group`: the name of the group they are.
@@ -455,10 +466,12 @@ export function ChangeList(props: Props) {
    */
   const heading = (row: ListRow, copy = false) => (
     <>
-      <span className="page-group-name" title={headingText(row.page)}>
-        {headingText(row.page)}
+      <span className="page-group-name" title={headingWhole(row.page)}>
+        {/* What people call the sheet by comes first, and louder than the page it has in the file. */}
+        {sheetHere(row.page) !== '' && <span className="page-group-sheet">{sheetHere(row.page)}</span>}
+        <span className="page-group-page">{headingText(row.page)}</span>
       </span>
-      {pickButton(groups.find((group) => group.page === row.page)?.items ?? [], headingText(row.page), copy)}
+      {pickButton(groups.find((group) => group.page === row.page)?.items ?? [], headingWhole(row.page), copy)}
       {row.needsAction! > 0 && (
         <span className="page-group-count" data-open>
           {marked(STATUS_MARK.rejected, t.list.needsAction(row.needsAction!))}
