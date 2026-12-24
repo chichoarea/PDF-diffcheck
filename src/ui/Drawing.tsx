@@ -53,6 +53,8 @@ interface Props {
   fit: number;
   /** 単体 only: show the old page for as long as this is true. */
   showOld: boolean;
+  /** What the sheet shown is called on its own paper in each file (see sheetText); '' where it does not say. */
+  sheets: { old: string; new: string };
   /** A marker pressed, with the click that did. */
   onPick: (id: string, event: PointerEvent) => void;
 }
@@ -96,7 +98,7 @@ function marksFor(mode: ViewMode, page: PagePair, marks: PageMarks | null): (Lay
 
 /** The centre of the screen: the drawing, with its change markers. */
 export function Drawing(props: Props) {
-  const { mode, older, newer, page, marks, selectedId, picked, focus, fit, showOld } = props;
+  const { mode, older, newer, page, marks, selectedId, picked, focus, fit, showOld, sheets } = props;
   const t = useMessages();
   const hostRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<SyncViewer | null>(null);
@@ -165,10 +167,17 @@ export function Drawing(props: Props) {
   // held the old one, and how to see it; a page only one file has, that
   // file. 重ね: what its colours mean. It draws its frames thin (app.css):
   // the picture itself shows in colour what changed.
+  // And after the file, what the sheet is called on its own paper: turning
+  // the pages, that is what says which sheet this is.
   const both = page.old !== null && page.new !== null;
+  const sheet = (side: 'old' | 'new') => sheets[side] !== '' && <span className="pane-sheet">{sheets[side]}</span>;
+  const shows = (both ? !showOld || mode !== 'single' : page.new !== null) ? 'new' : 'old';
   const label =
     mode === 'side' ? (
-      <span className="pane-label">{t.slot.old}</span>
+      <span className="pane-label">
+        {t.slot.old}
+        {sheet('old')}
+      </span>
     ) : mode === 'overlay' && both ? (
       <span className="pane-label pane-legend">
         <span className="legend-swatch" data-side="old" />
@@ -177,10 +186,12 @@ export function Drawing(props: Props) {
         {t.view.legend.newOnly}
         <span className="legend-swatch" data-side="both" />
         {t.view.legend.both}
+        {sheet('new')}
       </span>
     ) : (
       <span className="pane-label">
-        {(both ? !showOld || mode !== 'single' : page.new !== null) ? t.slot.new : t.slot.old}
+        {t.slot[shows]}
+        {sheet(shows)}
         {both && mode === 'single' && !showOld && <span className="pane-hint">{t.view.holdSpace}</span>}
       </span>
     );
@@ -189,7 +200,10 @@ export function Drawing(props: Props) {
       <div className="pane">{label}</div>
       {mode === 'side' && (
         <div className="pane">
-          <span className="pane-label">{t.slot.new}</span>
+          <span className="pane-label">
+            {t.slot.new}
+            {sheet('new')}
+          </span>
         </div>
       )}
     </div>

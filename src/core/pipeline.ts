@@ -29,8 +29,9 @@ import { placeOf } from './tables/place';
 import { compareSheetTables, linesBeside, linesOfTables, readSheets, tablesOfSheets, textBeside, untold, withTitles } from './tables/sheet';
 import { withoutUnderlines, type ToldText } from './underline';
 import { resolveVisibility } from './visibility';
-import { wordsNoted, type Drawing } from './where/drawing';
+import { wordsNoted, type Drawing, type Word } from './where/drawing';
 import { placesOf, withWhere } from './where/place';
+import { A_PICTURE, lookAtSheet, sheetNames, type SheetLook } from './where/sheets';
 import {
   REPORT_FORMAT,
   REPORT_VERSION,
@@ -159,7 +160,7 @@ async function comparePage(
   newPage: number,
   params: PipelineParams,
   warnings: string[],
-): Promise<{ page: PageReport; drafts: Draft[] }> {
+): Promise<{ page: PageReport; drafts: Draft[]; looks: { old: SheetLook; new: SheetLook } }> {
   // extract → visibility → normalize
   const [oldContent, newContent] = await Promise.all([
     older.extract(oldPage),
@@ -469,10 +470,11 @@ async function comparePage(
   };
   // What the places on the two sheets are called.
   const placesOn = (sheet: Drawing) => once(() => placesOf(sheet, params.where));
-  const places = {
-    old: placesOn({ size: oldSize, words: [...allOldTexts, ...wordsNoted(oldContent.noted)], lines: oldStrokes, tables: read.sheets.old.tables }),
-    new: placesOn({ size: newSize, words: [...allNewTexts, ...wordsNoted(newContent.noted)], lines: newStrokes, tables: read.sheets.new.tables }),
+  const sheets = {
+    old: { size: oldSize, words: [...allOldTexts, ...wordsNoted(oldContent.noted)], lines: oldStrokes, tables: read.sheets.old.tables },
+    new: { size: newSize, words: [...allNewTexts, ...wordsNoted(newContent.noted)], lines: newStrokes, tables: read.sheets.new.tables },
   };
+  const places = { old: placesOn(sheets.old), new: placesOn(sheets.new) };
   // In the order they are read, so that ids are stable and the list goes as
   // one reads the sheet: from its top down, figures and columns of notes and
   // tables side by side one after the other.
@@ -480,7 +482,47 @@ async function comparePage(
   const parts = [...figures, ...notes.places, ...read.sheets.new.tables.map((table) => table.box)];
   const letter = median(allNewTexts.map((text) => text.size));
   const ordered = inReadingOrder(drafts, parts, params.notes.column * letter);
-  return { page, drafts: withWhere(withRoom(ordered, newSize, allNewTexts, newStrokes, params.room), places, params.where) };
+  return {
+    page,
+    drafts: withWhere(withRoom(ordered, newSize, allNewTexts, newStrokes, params.room), places, params.where),
+    // What tells how each sheet is called, once every sheet of its file has been read (see sheetNames).
+    looks: {
+      old: lookAtSheet(sheets.old, wordsUnseen(oldContent, oldSize, params)),
+      new: lookAtSheet(sheets.new, wordsUnseen(newContent, newSize, params)),
+    },
+  };
+}
+
+/**
+ * What a file says is written on a sheet whose letters are drawn as shapes:
+ * text that is not painted (MicroStation puts it under its plots, so that the
+ * sheet can be searched). It is compared nowhere (see resolveVisibility),
+ * and read only for what the sheet is called. Not on a page that is a
+ * picture: there it is what a machine read off a scan, with its mistakes.
+ */
+function wordsUnseen(content: Awaited<ReturnType<ExtractionDocument['extract']>>, size: { width: number; height: number }, params: PipelineParams): Word[] {
+  if (imageShare(content.images, size) >= A_PICTURE) return [];
+  return normalizeTexts(
+    content.texts.filter((text) => text.invisible && text.layerOn),
+    params.normalize,
+  );
+}
+
+/** The same of a page that only one file has: it is one of the sheets of its file all the same. */
+async function lookAtPage(doc: ExtractionDocument, index: number, params: PipelineParams): Promise<SheetLook> {
+  const content = await doc.extract(index);
+  const visible = resolveVisibility(content, params.visibility);
+  const size = doc.pages[index]!;
+  const sheet = { page: index, size, texts: visible.texts, strokes: visible.strokes };
+  return lookAtSheet(
+    {
+      size,
+      words: [...normalizeTexts(visible.texts, params.normalize), ...wordsNoted(content.noted)],
+      lines: normalizeStrokes(visible.strokes, params.strokes),
+      tables: readSheets(sheet, sheet, params).sheets.old.tables,
+    },
+    wordsUnseen(content, size, params),
+  );
 }
 
 /** Reads something when it is first asked for, and once. */
@@ -647,6 +689,9 @@ export async function runPipeline(
     // Texts and paths per file, to tell a file that is nothing but pictures.
     const objects = { old: oldSurvey.objects, new: newSurvey.objects };
 
+    // What each sheet has by its edges, by its page in its file: the number and the title of a sheet are told by all of them together.
+    const looks = { old: oldDoc.pages.map((): SheetLook | null => null), new: newDoc.pages.map((): SheetLook | null => null) };
+
     for (const [index, pair] of pairs.entries()) {
       let page: PageReport;
       let drafts: Draft[];
@@ -661,12 +706,16 @@ export async function runPipeline(
           warnings,
         );
         ({ page, drafts } = compared);
+        looks.old[pair.old] = compared.looks.old;
+        looks.new[pair.new] = compared.looks.new;
       } else {
         // A page only one file has: the whole page is one added / removed item.
         const oldSize = pair.old !== null ? oldDoc.pages[pair.old]! : null;
         const newSize = pair.new !== null ? newDoc.pages[pair.new]! : null;
         const whole = (size: typeof oldSize) =>
           size ? { x: 0, y: 0, width: size.width, height: size.height } : null;
+        if (pair.old !== null) looks.old[pair.old] = await lookAtPage(oldDoc, pair.old, params);
+        if (pair.new !== null) looks.new[pair.new] = await lookAtPage(newDoc, pair.new, params);
         page = {
           index,
           old: pair.old,
@@ -713,6 +762,13 @@ export async function runPipeline(
       hooks.onPage?.(page, kept, repeated, absorbed);
     }
 
+    // What each sheet is called on its own paper: known only now, with every sheet of both files read.
+    const names = { old: sheetNames(looks.old, oldInfo!.name), new: sheetNames(looks.new, newInfo!.name) };
+    const named = pages.map((page): PageReport => {
+      const [was, now] = [page.old === null ? null : names.old[page.old], page.new === null ? null : names.new[page.new]];
+      return was || now ? { ...page, sheet: { ...(was ? { old: was } : {}), ...(now ? { new: now } : {}) } } : page;
+    });
+
     return {
       ...head,
       createdAt: deps.now().toISOString(),
@@ -723,7 +779,7 @@ export async function runPipeline(
         old: fileReport(oldInfo, oldDoc, objects.old === 0),
         new: fileReport(newInfo, newDoc, objects.new === 0),
       },
-      pages,
+      pages: named,
       items: withRepeats(items, repeats, params.repeat),
       warnings,
     };

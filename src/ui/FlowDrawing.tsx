@@ -6,6 +6,7 @@ import { pageSource } from '../viewer/source';
 import { SyncViewer } from '../viewer/SyncViewer';
 import { PageNumber } from './PageNumber';
 import { useMessages } from './useMessages';
+import { printedText, type Printed } from './sheetText';
 
 type Doc = PdfDocument<HTMLCanvasElement>;
 
@@ -32,6 +33,8 @@ interface Props {
   newer: Doc;
   /** The page of each file that is shown: each file is paged on its own. */
   pages: { old: number; new: number };
+  /** The number printed on each page of each file, where it has one (see FlowPageReport.printed). */
+  printed: Printed;
   onPage: (side: Side, page: number) => void;
   /** Null until the comparison is done. */
   marks: FlowMarks | null;
@@ -61,6 +64,8 @@ function FilePane(props: {
   onPick: (id: string, event: PointerEvent) => void;
   /** Said after the file's name: 単体, how to see the other one. */
   hint?: string;
+  /** The number printed on each page of this file. */
+  printed: readonly (string | undefined)[];
 }) {
   const { side, doc, page, onPage, markers, dim, selectedId, picked, focus } = props;
   const t = useMessages();
@@ -121,11 +126,14 @@ function FilePane(props: {
   });
 
   const name = side === 'old' ? t.slot.old : t.slot.new;
+  const onPaper = printedText(props.printed, shown, t);
   return (
     <section className="file-pane" data-side={side}>
       <header className="pane-bar">
         <span className="pane-name">
           {name}
+          {/* The number on the paper, where it is another than the one in the pager beside it. */}
+          {onPaper !== '' && <span className="pane-sheet">{onPaper}</span>}
           {props.hint && <span className="pane-hint">{props.hint}</span>}
         </span>
         <nav className="pager">
@@ -179,6 +187,7 @@ export function FlowDrawing(props: Props) {
       focus={focus}
       onPick={(id, event) => onPick(id, side, event)}
       hint={view === 'single' && side === 'new' ? t.view.holdSpace : undefined}
+      printed={props.printed[side]}
     />
   );
   return (

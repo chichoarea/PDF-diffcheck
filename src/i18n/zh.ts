@@ -274,6 +274,13 @@ export const zh: Messages = {
     sameContents: '（内容未变）',
     contentsApart: '（内容的改动另行列出）',
   },
+  sheet: {
+    called: (page, sheet) => `${sheet}（${page}）`,
+    printed: (page) => `纸面页码 ${page}`,
+    side: (side, sheet) => `${side}　${sheet}`,
+    several: (names, total) => `图纸：${names.join('、')}${total === null ? '' : ` 等 ${total} 张`}`,
+    printedOn: (names, total) => `纸面页码 ${names.join('、')}${total === null ? '' : ` 等 ${total} 页`}`,
+  },
   where: {
     block: (head) => (head === null ? '图签' : `图签“${head}”`),
     outside: (part) => `图框外${partOf(part, PARTS) && `（${partOf(part, PARTS)}）`}`,
@@ -407,6 +414,8 @@ export const zh: Messages = {
       moved: '仅移动',
       unexplained: '未解释',
     },
+    sheet: ['图号', '图名'],
+    printed: ['旧版纸面页码', '新版纸面页码'],
     place: '位置',
     strokes,
     page: '整页',

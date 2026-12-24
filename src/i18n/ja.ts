@@ -446,6 +446,19 @@ export const ja = {
     /** …or its cells changed as well (or the words of a note), and are items of their own. */
     contentsApart: '（内容の変更は別の項目）',
   },
+  /** Page by page: what a sheet is called on its own paper (see sheetText). */
+  sheet: {
+    /** A page of the list with what its sheet is called, which people go by: 「A-04 1階平面図（3 ページ目）」. */
+    called: (page: string, sheet: string) => `${sheet}（${page}）`,
+    /** The number printed on a page that has no title block, where it is another than the page has in its file. */
+    printed: (page: string) => `紙面のページ番号 ${page}`,
+    /** Over a picture of the old or the new sheet: which of the two, and what it is called. */
+    side: (side: string, sheet: string) => `${side}　${sheet}`,
+    /** The sheets the same change on several pages is on, by number or title; `total`: how many there are, where only the first are named. */
+    several: (names: string[], total: number | null) => `図面：${names.join('・')}${total === null ? '' : ` など ${total} 枚`}`,
+    /** The same of pages without a title block: the numbers printed on them. */
+    printedOn: (names: string[], total: number | null) => `紙面のページ番号 ${names.join('・')}${total === null ? '' : ` など ${total} ページ`}`,
+  },
   /** Page by page: where on its sheet an item is (see whereText). */
   where: {
     /** In the title block, and which word of it stands there (縮尺, DATE), if one does. */
@@ -684,6 +697,10 @@ export const ja = {
       moved: '移動のみ',
       unexplained: '未説明',
     } satisfies Record<ChangeKind, string>,
+    /** Page by page: the columns that say which sheet a change is on, there where a title block says it: its number and its title… */
+    sheet: ['図番', '図名'] satisfies CsvLabels['sheet'],
+    /** …and, of pages without a title block, the number printed on the page in each file. */
+    printed: ['旧の紙面ページ番号', '新の紙面ページ番号'] satisfies CsvLabels['printed'],
     /** Page by page: the column that says where on its sheet a change is (the words for that: see `where`). */
     place: '位置',
     strokes,

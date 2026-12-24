@@ -7,6 +7,10 @@
 // without axes, only the names of the rooms. notes: two columns of notes,
 // headings over numbered clauses. drawn: a plan whose letters AutoCAD drew as
 // lines, and noted beside them. bare: a shape and not a word.
+//
+// And two of several pages, to see what each sheet is called on its own
+// paper (src/core/where/sheets.ts): set, drawings with a strip of titles down
+// the right side; book, pages with their number at the foot.
 import { A3, Content } from './pdf-writer.mjs';
 
 const { width: W, height: H } = A3;
@@ -170,8 +174,56 @@ function bare(isNew) {
   return sheet.page;
 }
 
+/**
+ * A set of four sheets in the American way: a strip down the right side with
+ * the project, the title of the sheet and its number, neither of these under
+ * a word that says what it is. The new set has a wall more on the second sheet.
+ */
+function set(isNew) {
+  const sheets = [
+    ['A-101', ['FIRST FLOOR', 'PLAN']],
+    ['A-102', ['SECOND FLOOR', 'PLAN']],
+    ['A-201', ['BUILDING', 'ELEVATIONS']],
+    ['A-301', ['WALL SECTIONS']],
+  ];
+  return sheets.map(([number, title], i) => {
+    const sheet = new Sheet().box(30, 30, W - 60, H - 60).line(W - 190, 30, W - 190, H - 30);
+    sheet.box(120 + 40 * i, 140, 520, 380).line(120 + 40 * i, 330, 640 + 40 * i, 330).text(140 + 40 * i, 160, 8, `ROOM ${i + 1}01`);
+    if (isNew && i === 1) sheet.line(400, 140, 400, 330).line(404, 140, 404, 330);
+    for (const y of [150, 560, 640, 730]) sheet.line(W - 190, y, W - 30, y);
+    sheet.text(W - 180, 60, 11, 'HILLSIDE HOUSE').text(W - 180, 78, 8, '12 RIDGE ROAD');
+    // Small words say what the office fills in; none says which is the title and which the number.
+    [['PROJECT NO.', '26-104'], ['DATE', isNew ? '12.01.2026' : '09.14.2026'], ['DRAWN BY', 'KM']].forEach(([label, value], at) => {
+      sheet.text(W - 180, 574 + 24 * at, 6, label).text(W - 110, 574 + 24 * at, 8, value);
+      if (at > 0) sheet.line(W - 190, 562 + 24 * at, W - 30, 562 + 24 * at);
+    });
+    title.forEach((line, at) => sheet.text(W - 180, 665 + 18 * at, 13, line));
+    return sheet.text(W - 180, 770, 26, number).page;
+  });
+}
+
+/**
+ * Five pages out of a book: lines of text, and at the foot of each the number
+ * it has in the book, which is not the one it has in the file. The new one
+ * says something else in a line of its third page.
+ */
+function book(isNew) {
+  return [12, 13, 14, 15, 16].map((printed, i) => {
+    const sheet = new Sheet();
+    sheet.text(120, 90, 16, `${i + 3}. Section ${'ABCDE'[i]}`);
+    for (let line = 0; line < 24; line++) {
+      const changed = isNew && i === 2 && line === 7;
+      sheet.text(120, 130 + 22 * line, 10, changed ? 'The contractor shall submit the samples within 14 days.' : `Line ${line + 1} of section ${'ABCDE'[i]} says what is to be done, and by whom it is to be done.`);
+    }
+    return sheet.named(W / 2, H - 50, 10, `- ${printed} -`).page;
+  });
+}
+
 /** For every kind of sheet the older one and the newer one, as pages for buildPdf. */
 export function placePairs() {
   const kinds = { plans, details, circuit, rooms, notes, drawn, bare };
-  return Object.fromEntries(Object.entries(kinds).map(([name, draw]) => [name, { old: [draw(false)], new: [draw(true)] }]));
+  const one = Object.entries(kinds).map(([name, draw]) => [name, { old: [draw(false)], new: [draw(true)] }]);
+  // …and of several pages: a set of drawings, pages of a book.
+  const several = Object.entries({ set, book }).map(([name, draw]) => [name, { old: draw(false), new: draw(true) }]);
+  return Object.fromEntries([...one, ...several]);
 }

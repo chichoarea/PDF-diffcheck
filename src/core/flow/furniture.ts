@@ -32,6 +32,13 @@ export interface Furniture {
   classes: FurnitureClass[];
   /** How many page numbers were dropped. */
   pageNumbers: number;
+  /**
+   * Page by page, the number printed on it, as far as one of those dropped
+   * counts the pages on: 「14」, 「9-27」; of two pages on one sheet 「2–3」.
+   * Nothing for a page without one, or where two numbers do not agree. It is
+   * seldom the number the page has in its file, and it is the one on paper.
+   */
+  printed: (string | undefined)[];
 }
 
 export interface FurnitureChange {
@@ -145,6 +152,33 @@ function counts(lines: readonly Line[], n: number, share: number): boolean {
   return kept >= share * steps;
 }
 
+/**
+ * Does the `n`th number of these lines count the pages on, one a page, at
+ * `share` of the steps: not merely stay for pages at a time, as the number of
+ * a chapter does. (See `counts` for the steps.)
+ */
+function countsOn(lines: readonly Line[], n: number, share: number): boolean {
+  const ordered = [...lines].sort((a, b) => a.page - b.page || a.box.x - b.box.x);
+  let steps = 0;
+  let kept = 0;
+  for (let i = 1; i < ordered.length; i++) {
+    const before = ordered[i - 1]!;
+    const after = ordered[i]!;
+    if (before.page === after.page) continue;
+    steps++;
+    if (Number(after.numbers[n]) - Number(before.numbers[n]) === after.page - before.page) kept++;
+  }
+  return steps > 0 && kept >= share * steps;
+}
+
+/** The `n`th number of a line as it is printed, with the part of the book before it where it has one: 「9-27」. */
+function printedAs(line: Line, n: number): string | undefined {
+  const found = [...line.text.matchAll(NUMBER)][n];
+  if (!found) return undefined;
+  const part = /(\d+)\s?([-–.])\s?$/u.exec(line.text.slice(0, found.index));
+  return (part ? part[1]! + part[2]! : '') + found[0];
+}
+
 /** Is this nothing but a page number: a number that counts up, and at most "page", "of" and the like. */
 function isPageNumber(text: string): boolean {
   if (!text.includes('#')) return false;
@@ -167,6 +201,7 @@ export function splitFurniture(pages: readonly FlowPage[], params: FlowParams): 
   const classes: (FurnitureClass & { firstPage: number })[] = [];
   const removed = new Set<FlowRun>();
   let pageNumbers = 0;
+  const printedOn: string[][] = pages.map(() => []);
   for (const group of groups.values()) {
     // The same height on the page, give or take.
     group.sort((a, b) => a.edge - b.edge || a.page - b.page);
@@ -190,6 +225,13 @@ export function splitFurniture(pages: readonly FlowPage[], params: FlowParams): 
       for (const line of lines) for (const run of line.runs) removed.add(run);
       if (isPageNumber(text)) {
         pageNumbers += lines.length;
+        const n = varying.findIndex((differs, k) => differs && countsOn(lines, k, steadySteps));
+        if (n >= 0) {
+          for (const line of lines) {
+            const as = printedAs(line, n);
+            if (as !== undefined) printedOn[line.page]!.push(as);
+          }
+        }
         continue;
       }
       // The same words at another height are still the same header: pages
@@ -222,6 +264,13 @@ export function splitFurniture(pages: readonly FlowPage[], params: FlowParams): 
     body: pages.map((page) => page.runs.filter((run) => !removed.has(run))),
     classes: classes.map(({ firstPage: _firstPage, ...rest }) => rest),
     pageNumbers,
+    printed: printedOn.map((all) => {
+      const [first, second, ...more] = [...new Set(all)];
+      if (second === undefined) return first;
+      // Two pages on one sheet: both, where they follow one another.
+      const follow = more.length === 0 && /^\d+$/u.test(first!) && /^\d+$/u.test(second) && Math.abs(Number(second) - Number(first)) === 1;
+      return follow ? `${Math.min(Number(first), Number(second))}–${Math.max(Number(first), Number(second))}` : undefined;
+    }),
   };
 }
 

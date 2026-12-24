@@ -1,4 +1,4 @@
-import { center, containsPoint, type Rect } from '../geometry';
+import { center, containsPoint, unionRect, type Rect } from '../geometry';
 import { spelled, type Drawing, type Word } from './drawing';
 
 /** What stands in a title block beside what is filled in: 図面番号, 比例, DRAWN BY. */
@@ -31,6 +31,11 @@ const MOST_OF_THEM = 0.6;
 const IN_COLUMN = 3;
 /** It takes up no more of the sheet than this. */
 const LARGEST = 0.3;
+/** Where no rule shows it: so many different ones of its words, within this share of the sheet from its right or its lower edge. */
+const WITHOUT_RULES = 3;
+const BY_EDGE = 0.25;
+/** …each no further from the next than this share of the longer side of the sheet. */
+const TOGETHER = 0.12;
 
 /** Letters set apart to fill a cell (「縮　尺」 comes as two texts): those next to each other on a line, no further than so many letters. */
 const SET_APART = 3;
@@ -66,15 +71,26 @@ export function frameOf({ size: { width, height }, lines }: Pick<Drawing, 'size'
 /**
  * Where the title block of a sheet is: the table by its lower or its right
  * edge that has the words of one; or the strip under or beside a long rule
- * there. Null where the sheet has none that can be told.
+ * there. Null where the sheet has none that can be told. `known`: more words
+ * of title blocks than those above, in other languages; where they are given,
+ * a block whose words stand one under the other, each over what is filled in,
+ * is told from a list by what is under each word.
  */
-export function titleBlockOf({ size: { width, height }, words, lines, tables }: Drawing): Rect | null {
-  const isHead = ({ bbox: head }: Pick<Word, 'bbox'>) => {
+export function titleBlockOf({ size: { width, height }, words, lines, tables }: Drawing, known?: (text: string) => boolean): Rect | null {
+  const isWord = (text: string) => FIELD.test(text) || known?.(text) === true;
+  const overRows = ({ bbox: head }: Pick<Word, 'bbox'>) => {
     const list = tables.find(({ box }) => isIn(head, box));
     const isUnder = ({ bbox: { x, y, width: wide } }: Word) => y > head.y + 0.5 * head.height && x < head.x + head.width && x + wide > head.x;
-    return list !== undefined && words.filter((word) => isUnder(word) && isIn(word.bbox, list.box)).length >= IN_COLUMN;
+    // With more words known, those under it are no rows of a list.
+    const counts = (word: Word) => known === undefined || !isWord(word.text);
+    return list !== undefined && words.filter((word) => isUnder(word) && isIn(word.bbox, list.box) && counts(word)).length >= IN_COLUMN;
   };
-  const fields = [...words, ...spelled(words, SET_APART)].filter((word) => FIELD.test(word.text) && !isHead(word));
+  const all = [...words, ...spelled(words, SET_APART)].filter((word) => isWord(word.text));
+  // The heads of a list stand side by side. A title of three lines under SHEET TITLE is no list: nothing beside that word has as much under it.
+  const isHead = (word: Word) =>
+    overRows(word) &&
+    (known === undefined || all.some((other) => other !== word && Math.abs(other.bbox.y - word.bbox.y) < 0.5 * word.bbox.height && overRows(other)));
+  const fields = all.filter((word) => !isHead(word));
   // SCALE under each of ten figures is one word.
   const different = (some: readonly Pick<Word, 'text'>[]) => new Set(some.map(({ text }) => text.toUpperCase().replace(/\s*[:.]$/u, ''))).size;
   const of = different(fields);
@@ -98,7 +114,33 @@ export function titleBlockOf({ size: { width, height }, words, lines, tables }: 
     if (foot - y < 0.5 && right - x > 0.12 * width && y > 0.6 * height && y < 0.985 * height) strips.push({ x, y, width: right - x, height: height - y });
     if (right - x < 0.5 && foot - y > 0.4 * height && x > 0.6 * width && x < 0.985 * width) strips.push({ x, y, width: width - x, height: foot - y });
   }
-  return best(strips);
+  const strip = best(strips);
+  if (strip || known === undefined) return strip;
+  // No table and no rule tells where it is (its lines are drawn as shapes,
+  // or it has none): the words themselves, where enough of them stand
+  // together by the right edge or the lower one. Together: a word in a note
+  // or on a sign that is drawn, far from the others, is none of them.
+  const letter = [...fields].map(({ size }) => size).sort((a, b) => a - b)[fields.length >> 1] ?? 0;
+  const reach = TOGETHER * Math.max(width, height);
+  const groups: Word[][] = [];
+  for (const word of fields) {
+    const at = center(word.bbox);
+    const isBy = (other: Word) => Math.hypot(center(other.bbox).x - at.x, center(other.bbox).y - at.y) < reach;
+    const near = groups.filter((group) => group.some(isBy));
+    for (const group of near) groups.splice(groups.indexOf(group), 1);
+    groups.push([...near.flat(), word]);
+  }
+  const [most] = groups.sort((a, b) => different(b) - different(a));
+  if (!most || different(most) < WITHOUT_RULES || different(most) < MOST_OF_THEM * of) return null;
+  const from = (some: readonly Word[]) => [Math.max(0, Math.min(...some.map(({ bbox }) => bbox.x)) - 2 * letter), Math.max(0, Math.min(...some.map(({ bbox }) => bbox.y)) - 2 * letter)] as const;
+  const [left, top] = from(most);
+  // They stand down a strip by the right edge, or along a band by the lower one: the other words of that strip or band are of the block too.
+  const box = most.map(({ bbox }) => bbox).reduce(unionRect);
+  const [x, y] = from([...most, ...fields.filter(({ bbox }) => (box.height > box.width ? bbox.x >= left : bbox.y >= top))]);
+  const isByEdge = x > (1 - BY_EDGE) * width || y > (1 - BY_EDGE) * height;
+  // From the first of them to the corner of the sheet: a strip, a band, or the corner alone.
+  const found = { x, y, width: width - x, height: height - y };
+  return isByEdge && areaOf(found) < LARGEST * width * height ? found : null;
 }
 
 /** What is filled in stands no further under its head than so many letters, or on the line of it. */

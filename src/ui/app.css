@@ -1325,10 +1325,29 @@ div.list-row {
 }
 
 .page-group-name {
+  display: flex;
   min-width: 0;
   margin-right: auto;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* What the sheet is called on its own paper, before the page it has in the
+   file: that is how people speak of it, and what they look for down the list.
+   A long title gives way at its end; its number, which comes first, and the
+   page after it stay whole. */
+.page-group-sheet {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-right: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+}
+
+.page-group-page {
+  flex: none;
 }
 
 /* In place of the counts, under the pointer. */
@@ -1675,6 +1694,12 @@ div.list-row {
   border: solid var(--line);
   border-width: 0 1px 1px 0;
   border-bottom-right-radius: 4px;
+  /* With what the sheet is called: no wider than the picture. */
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .review {
@@ -2361,6 +2386,12 @@ button.review-whole[aria-expanded='true'] {
   border: 1px solid var(--line);
   border-radius: 4px;
   pointer-events: none;
+  /* With what the sheet is called: no wider than the pane. */
+  max-width: calc(100% - 16px);
+  box-sizing: border-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 単体: how to see the other file, after the name of the one shown. */
@@ -2368,6 +2399,12 @@ button.review-whole[aria-expanded='true'] {
   margin-left: 8px;
   font-weight: 400;
   color: var(--muted);
+}
+
+/* What the sheet is called on its own paper, after the file it is of. */
+.pane-sheet {
+  margin-left: 8px;
+  font-weight: 400;
 }
 
 /* 重ね: what its colours mean, a square of each. */

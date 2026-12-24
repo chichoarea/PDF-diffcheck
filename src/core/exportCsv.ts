@@ -3,9 +3,12 @@ import { numbersOf } from './notes/numbers';
 import { numberOrder } from './order';
 import { keyOf } from './tables/align';
 import {
+  countedOn,
   isRestyled,
   isWhole,
   pageRuns,
+  pagesOf,
+  sheetOf,
   sidePagesOf,
   styleChange,
   type ChangeItem,
@@ -26,6 +29,14 @@ export interface CsvLabels {
   header: readonly [string, string, string, string, string, string, string, string];
   kind: Record<ChangeKind, string>;
   status: Record<ReviewStatus, string>;
+  /**
+   * Page by page: the headings of the columns that say which sheet a change
+   * is on, there where the title block of any says it (see PageReport.sheet):
+   * its number and its title…
+   */
+  sheet: readonly [number: string, title: string];
+  /** …and, there where pages without a title block have their number printed on them, that number in each file. */
+  printed: readonly [old: string, now: string];
   /** Page by page: the heading of the column that says where on its sheet a change is, there where the report tells it of any… */
   place: string;
   /** …and what it says of one (see ChangeItem.where); empty for none. */
@@ -263,13 +274,21 @@ function flowKind(item: ChangeItem, labels: CsvLabels): string {
  * page leaves its column empty. The same change on several pages names every
  * page it is on in each file, in runs: 1–3・5.
  *
- * Page by page a column after those two says where on its sheet a change is
- * (see ChangeItem.where): whoever is handed the list has the sheet before
- * them, and no mark on it.
+ * Page by page, after those two: what the sheet is called on its own paper,
+ * there where any says it (see PageReport.sheet). A set of drawings has two
+ * columns, the number and the title of the sheet, as the new file has them,
+ * else the old one; a book whose pages have their number printed on them has
+ * that number in each file, which is seldom the one counted in the file
+ * (where every one is the one counted in the file, the columns would only
+ * repeat the pages, and there are none).
+ * Then a column that says where on its sheet a change is (see
+ * ChangeItem.where): whoever is handed the list has the sheet before them,
+ * and no mark on it.
  *
  * Flowing text has no pairs of pages: there the columns are the page of each
  * file the item is at, or where it would stand in the file that has nothing
  * of it. A header or a footer is about the whole file and names no page.
+ * The numbers printed on those pages follow in two columns, as page by page.
  * It has two columns more, after the two values: what changed in them (see
  * `changes`), and the sentence it is in. Page by page there is each of the
  * two where it says something of any of the items: text that changed only in
@@ -282,7 +301,7 @@ function flowKind(item: ChangeItem, labels: CsvLabels): string {
  * its rows, to be read as the table is.
  */
 export function reportToCsv(
-  report: Pick<Report, 'items' | 'pages'> & Partial<Pick<Report, 'mode'>>,
+  report: Pick<Report, 'items' | 'pages'> & Partial<Pick<Report, 'mode' | 'flow'>>,
   labels: CsvLabels,
   keep: (item: ChangeItem) => boolean = () => true,
 ): string {
@@ -296,12 +315,33 @@ export function reportToCsv(
   const saysWhere = flow || report.items.some((item) => item.context !== undefined);
   const tables = report.items.some((item) => item.table);
   const places = report.items.some((item) => item.where);
+  // What the sheets are called on their own paper: which of these columns there are goes by the whole report too.
+  const called = report.pages.map(sheetOf);
+  const sheets = !flow && called.some((name) => name?.number !== undefined || name?.title !== undefined);
+  // The number printed on a page says something where it is another than the page has in its file: a column of 1, 2, 3 beside the pages says nothing.
+  const differs = (printed: string | undefined, page: number | null) => printed !== undefined && printed !== String((page ?? -1) + 1);
+  const printed = flow
+    ? (['old', 'new'] as const).some((side) => report.flow?.[side].pages.some((page, index) => differs(page.printed, index)))
+    : report.pages.some((page) => differs(page.sheet?.old?.page, page.old) || differs(page.sheet?.new?.page, page.new));
+  /** Flowing text: the number printed on the page of a file an item is at. */
+  const printedAt = (side: 'old' | 'new', page: number | undefined) => (page === undefined ? '' : (report.flow?.[side].pages[page]?.printed ?? ''));
+  /** Of the pages an item is on, what each has of something, once each: one value, or all of them as the pages are joined. */
+  const ofSheets = (item: ChangeItem, what: (page: number) => string | undefined) => {
+    const all = [...new Set(pagesOf(item).sort((a, b) => a - b).map(what))].filter((value): value is string => value !== undefined);
+    return all.length > 1 ? labels.pageRuns(countedOn(all)) : (all[0] ?? '');
+  };
+  const sheetCells = (item: ChangeItem) => [
+    ...(printed ? [ofSheets(item, (page) => report.pages[page]?.sheet?.old?.page), ofSheets(item, (page) => report.pages[page]?.sheet?.new?.page)] : []),
+    ...(sheets ? [ofSheets(item, (page) => called[page]?.number), ofSheets(item, (page) => called[page]?.title)] : []),
+  ];
   /** The cells of an item in those two columns, as far as there are any. */
   const beside = (what: string, where: string) => [...(saysWhat ? [what] : []), ...(saysWhere ? [where] : [])];
   const header = [
     no,
     oldPage,
     newPage,
+    ...(printed ? labels.printed : []),
+    ...(sheets ? labels.sheet : []),
     ...(places ? [labels.place] : []),
     kind,
     oldValue,
@@ -326,6 +366,8 @@ export function reportToCsv(
     const pages = [
       flow ? number(whole ? null : item.oldSpans?.[0]?.page) : pagesIn(item, 'old'),
       flow ? number(whole ? null : item.newSpans?.[0]?.page) : pagesIn(item, 'new'),
+      ...(flow && printed ? [printedAt('old', whole ? undefined : item.oldSpans?.[0]?.page), printedAt('new', whole ? undefined : item.newSpans?.[0]?.page)] : []),
+      ...(flow ? [] : sheetCells(item)),
       ...(places ? [labels.placeOf(item)] : []),
     ];
     const review = [labels.status[item.review.status], item.review.note];

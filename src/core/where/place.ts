@@ -139,7 +139,7 @@ const MARGIN = 0.1;
 /** …and nothing drawn so near to it (in letters) but a rule over the page: a size has its line there. */
 const CLEAR = 1;
 
-function pageNumbersOf({ size, words }: Pick<Drawing, 'size' | 'words'>, around: (box: Rect) => readonly Line[]): Rect[] {
+export function pageNumbersOf({ size, words }: Pick<Drawing, 'size' | 'words'>, around: (box: Rect) => readonly Line[]): Rect[] {
   const level = words.filter(isLevel);
   const [top, foot] = [Math.min(...level.map(({ bbox }) => bbox.y + bbox.height)), Math.max(...level.map(({ bbox }) => bbox.y))];
   const isAtEdge = ({ y, height }: Rect) => (y + height < MARGIN * size.height && y < top) || (y > (1 - MARGIN) * size.height && y + height > foot);

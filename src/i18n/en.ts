@@ -287,6 +287,13 @@ export const en: Messages = {
     sameContents: ' (same contents)',
     contentsApart: ' (what changed in it is listed separately)',
   },
+  sheet: {
+    called: (page, sheet) => `${sheet} (${page})`,
+    printed: (page) => `printed page ${page}`,
+    side: (side, sheet) => `${side} · ${sheet}`,
+    several: (names, total) => `Sheets: ${names.join(', ')}${total === null ? '' : ` and others, ${total} in all`}`,
+    printedOn: (names, total) => `printed pages ${names.join(', ')}${total === null ? '' : ` and others, ${total} in all`}`,
+  },
   where: {
     block: (head) => (head === null ? 'title block' : `title block, “${head}”`),
     outside: (part) => ['outside the frame', partOf(part, PARTS)].filter(Boolean).join(', '),
@@ -432,6 +439,8 @@ export const en: Messages = {
       moved: 'Moved only',
       unexplained: 'Unexplained',
     },
+    sheet: ['Sheet no.', 'Sheet title'],
+    printed: ['Old printed page', 'New printed page'],
     place: 'Location',
     strokes,
     page: 'Page',

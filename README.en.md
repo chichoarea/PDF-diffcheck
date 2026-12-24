@@ -30,7 +30,11 @@ I made it because I wanted to find the changes right away.
 </tr>
 </table>
 
-It doesn't matter if the plan was moved on the sheet or plotted at another scale, or if a sheet was added in the middle of the set. Two editions of a 175-page set of standard drawings took about 20 seconds on my Mac.
+It doesn't matter if the plan was moved on the sheet or plotted at another scale, or if a sheet was added in the middle of the set.
+
+On drawings, each change is listed under the number and title of its sheet. In a bound book without title blocks, you get the page number printed on the paper. Where the tool cannot read them, it shows the page of the PDF only.
+
+Two editions of a 175-page set of standard drawings took about 20 seconds on my Mac.
 
 ## Contracts and reports
 
