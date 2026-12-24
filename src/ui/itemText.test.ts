@@ -50,7 +50,7 @@ describe('itemText', () => {
     expect(said({ relaid: true, ...other }, true)[0]).toBe('「注1」レイアウト変更（内容の変更は別の項目）');
     expect(said(other, true)).toEqual([
       '「注1」移動（内容の変更は別の項目）',
-      '“注1” moved (what changed in it is listed separately)',
+      '“注1” moved (changes in it listed separately)',
       '移动“注1”（内容的改动另行列出）',
     ]);
     // Its text may be cut short, what was done to it not.
@@ -109,6 +109,19 @@ describe('itemText', () => {
     const replaced = (oldCount: number) => itemText(item({ kind: 'changed', target: 'stroke', count: 6, oldCount, oldValue: null, newValue: null }));
     expect(replaced(4)).toBe('線分 4 → 6本 変更');
     expect(replaced(6)).toBe('線分 6本 変更');
+  });
+  it('writes a figure that stands elsewhere as one thing, and how large it is now', () => {
+    const figure = (scale: number, changed = false) => item({ kind: 'moved', target: 'stroke', count: 159, figure: { scale, texts: 3, ...(changed && { changed }) }, oldValue: null, newValue: null });
+    expect(itemText(figure(1))).toBe('図の移動');
+    // Put out again a hair larger: nobody made it larger.
+    expect(itemText(figure(1.002))).toBe('図の移動');
+    expect(itemText(figure(1.06))).toBe('図の移動・拡大 106%');
+    expect(itemText(figure(0.92))).toBe('図の移動・縮小 92%');
+    expect(changeText([figure(1.06)], messages.ja)).toBe('図の移動・拡大 106%（内容は同じ）');
+    expect(changeText([figure(1.06, true)], messages.ja)).toBe('図の移動・拡大 106%（内容の変更は別の項目）');
+    expect(changeText([figure(1.06), figure(0.92)], messages.ja)).toBe('図の移動');
+    expect(changeText([figure(0.92)], messages.zh)).toBe('整张图移动并缩小到 92%（内容未变）');
+    expect(changeText([figure(1)], messages.en)).toBe('Drawing moved (same contents)');
   });
   it('writes whole pages', () => {
     expect(itemText(item({ kind: 'added', target: 'page', oldValue: null, newValue: null }))).toBe('ページ追加');
@@ -408,7 +421,7 @@ describe('itemText', () => {
     expect(said(changed)[0]).toBe('表「部材リスト」移動');
     expect(said(changed, true)).toEqual([
       '表「部材リスト」移動（内容の変更は別の項目）',
-      'Table “部材リスト” moved (what changed in it is listed separately)',
+      'Table “部材リスト” moved (changes in it listed separately)',
       '移动表格“部材リスト”（内容的改动另行列出）',
     ]);
     expect(said({ ...same, oldValue: text.replace('H-300', 'H - 300') }, true)[0]).toBe('表「部材リスト」移動（内容は同じ）');

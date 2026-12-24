@@ -945,6 +945,10 @@ export function ChangeList(props: Props) {
                       title={(kind === 'changed' || kind === 'moved') && movedChanged > 0 ? t.list.movedAndChanged(movedChanged) : undefined}
                       onClick={() => toggleKind(kind)}
                     >
+                      {/* What the frames on the page mean, where it is read first;
+                          not of a kind there is none of, whose frame is nowhere.
+                          As wide with a filter as without, like the counts. */}
+                      {most.kind[kind] > 0 && <span className="swatch" data-kind={kind} aria-hidden />}
                       {kind === 'moved' ? (flow ? t.csv.movedText : t.csv.kind.moved) : t.csv.kind[kind]}
                       <span className="list-kind-count" style={digits(most.kind[kind])}>
                         {facets.kind[kind]}

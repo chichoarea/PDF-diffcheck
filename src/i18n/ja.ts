@@ -168,7 +168,7 @@ export const ja = {
     unexplainedHint: '見た目は違うのに、文字や線の変更としては説明できなかったところ。押すと、未説明だけを一覧に表示します',
     /** Under the numbers, where there is any 未説明: what it is, for whoever sees it for the first time. */
     unexplainedNote: '未説明は、見た目は違うのに、文字や線の変更としては説明できなかったところです（画像や塗りつぶしの違いなど）',
-    movedHint: '内容は同じで、位置だけが変わったもの。押すと一覧とページに表示します',
+    movedHint: '内容は同じで、位置（図では大きさも）だけが変わったもの。押すと一覧とページに表示します',
     /** Over 変更 and 移動: why their numbers add up to more than all the items. */
     movedAndChanged: (count: number) => `移動して文言も変わった ${count} 件は、「変更」と「移動」の両方に数えています`,
     /** Narrowing the list: the box for words (and numbers, as #12), and the kinds of change. */
@@ -399,6 +399,9 @@ export const ja = {
     /** Lines in the place of others, of which there were not as many. */
     strokesReplaced: (was: number, now: number) => `線分 ${was} → ${now}本 変更`,
     strokesMoved: (count: number | null) => `${strokes(count)} 移動`,
+    /** Page by page, a figure as a whole that stands elsewhere; and how large it is now, of what it was (percent; null: the same). */
+    figureMoved: (percent: number | null) =>
+      percent === null ? '図の移動' : `図の移動・${percent > 100 ? '拡大' : '縮小'} ${percent}%`,
     pageAdded: 'ページ追加',
     pageRemoved: 'ページ削除',
     unexplained: '未説明の差分',
@@ -704,6 +707,8 @@ export const ja = {
     /** Page by page: the column that says where on its sheet a change is (the words for that: see `where`). */
     place: '位置',
     strokes,
+    figure: (lines: number, texts: number) => `図（線分 ${lines}本${texts > 0 ? `、文字 ${texts}件` : ''}）`,
+    figureScaled: (percent: number) => `図の大きさ ${percent}%`,
     page: 'ページ',
     movedText: '移動',
     /** Page by page: a note or a table that moved, or is laid out otherwise, and says something else too (see item.contentsApart). */

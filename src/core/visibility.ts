@@ -1,5 +1,6 @@
 import type { PageContent, PathPiece, RawPath, RawText, Subpath } from './engine';
 import type { Point, Rect } from './geometry';
+import { letteredTexts, type Lettered, type Saying } from './lettering';
 import type { VisibilityParams } from './params';
 import {
   Grid,
@@ -24,7 +25,9 @@ import { lengthOf, redrawnTexts, type CoveredText } from './redrawn';
 // A fill that what is under it shows through hides nothing. Text under a
 // sheet that is drawn again on top of it, letter by letter, can be read and is
 // kept (see redrawn.ts); its letters are then neither lines of the drawing nor
-// masks.
+// masks. Text that is not painted, or only noted, says what the letters drawn
+// in its place are: where that is asked for it is read like that (see
+// lettering.ts).
 //
 // A thin filled rectangle is a line drawn another way (office software draws
 // table rules like that), and is passed on as one.
@@ -45,6 +48,8 @@ export interface VisibleContent {
   strokes: VisibleStroke[];
   /** How many objects were there but cannot be seen at all. */
   hidden: { texts: number; strokes: number };
+  /** Of the texts, those whose letters are drawn as lines or shapes; their letters are not among the strokes. */
+  lettered: readonly Lettered[];
 }
 
 interface Outline {
@@ -241,7 +246,15 @@ function ruleOf(
   return { piece: [from.x, from.y, to.x, to.y], width: Math.min(side, next) };
 }
 
-export function resolveVisibility(content: PageContent, params: VisibilityParams): VisibleContent {
+/**
+ * @param lettering reads text whose letters are drawn by what the file says of
+ *   it; without it there is none of it, but the lines.
+ */
+export function resolveVisibility(
+  content: PageContent,
+  params: VisibilityParams,
+  lettering?: { unread: ReadonlySet<Saying>; isPicture: boolean },
+): VisibleContent {
   // ---- Clip regions, built on first use ----
   const clipOutlines = new Map<number, Outline>();
   const clipOutline = (index: number): Outline => {
@@ -319,13 +332,19 @@ export function resolveVisibility(content: PageContent, params: VisibilityParams
     else uncovered.push(text);
   }
   const redrawn = redrawnTexts(covered, uncovered, content.paths, (path, at) => pointInClip(at, path.clip), params);
-  const shown = new Set([...uncovered, ...redrawn.texts]);
-  const texts = content.texts.filter((text) => shown.has(text));
+  const isInSight = (path: RawPath, at: Point) =>
+    pointInClip(at, path.clip) && !masksOver({ ...at, width: 0, height: 0 }, path.order).some((mask) => maskCovers(mask, at));
+  const lettered = lettering ? letteredTexts(content, lettering, isInSight, params) : [];
+  const letters = new Set([...redrawn.letters, ...lettered.flatMap((one) => one.letters)]);
+  const shown = new Map<Saying, RawText>([...uncovered, ...redrawn.texts].map((text) => [text, text]));
+  for (const { saying, text } of lettered) shown.set(saying, text);
+  const texts = content.texts.flatMap((text) => shown.get(text) ?? []);
   hidden.texts = content.texts.length - texts.length;
+  for (const { saying, text } of lettered) if (text.whole) texts.push(shown.get(saying)!);
 
   // ---- Strokes ----
   // The letters of a text that is read are no masks: text hides no line either.
-  const isLetters = ({ subpaths }: Mask) => redrawn.letters.size > 0 && subpaths.every((subpath) => redrawn.letters.has(subpath));
+  const isLetters = ({ subpaths }: Mask) => letters.size > 0 && subpaths.every((subpath) => letters.has(subpath));
   const strokeMasksOver = (bounds: Rect, order: number) => masksOver(bounds, order).filter((mask) => !isLetters(mask));
   const strokes: VisibleStroke[] = [];
   const strokePiece = (path: RawPath, piece: PathPiece, width: number, color: string): boolean => {
@@ -384,7 +403,7 @@ export function resolveVisibility(content: PageContent, params: VisibilityParams
     if (!stroke) continue;
     const drawn = path.layerOn && stroke.alpha > 0;
     for (const subpath of path.subpaths) {
-      if (redrawn.letters.has(subpath)) continue;
+      if (letters.has(subpath)) continue;
       if (!drawn) {
         hidden.strokes += subpath.length;
         continue;
@@ -404,11 +423,11 @@ export function resolveVisibility(content: PageContent, params: VisibilityParams
     const { fill } = path;
     if (!fill || path.stroke || fill.color === null || fill.alpha <= 0) continue;
     for (const subpath of path.subpaths) {
-      const rule = redrawn.letters.has(subpath) ? null : ruleOf(subpath, params.maxRuleWidth);
+      const rule = letters.has(subpath) ? null : ruleOf(subpath, params.maxRuleWidth);
       if (!rule) continue;
       if (!path.layerOn || !strokePiece(path, rule.piece, rule.width, fill.color)) hidden.strokes++;
     }
   }
 
-  return { texts, strokes, hidden };
+  return { texts, strokes, hidden, lettered };
 }

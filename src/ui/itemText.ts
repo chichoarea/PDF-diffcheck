@@ -107,6 +107,7 @@ export function changeParts(items: readonly ChangeItem[], t: Messages): LinePart
     return { body: text.charAt(0).toUpperCase() + text.slice(1), tail: '' };
   }
   // Beside how many items there are, no second number.
+  if (items.length > 1 && first.figure) return { body: t.item.figureMoved(null), tail: '' };
   if (items.length > 1 && first.target === 'stroke') return { body: strokesText(first.kind, null, t), tail: '' };
   const one = asOne(items);
   const parts = distinctParts(one);
@@ -487,6 +488,9 @@ export function withNote(own: string, item: ChangeItem): string {
   return note === '' ? own : `${own}\u0000${note}`;
 }
 
+/** How large a figure is now, of what it was, in percent; null where that is the same but for the rounding of a plot. */
+const percentOf = (scale: number): number | null => (Math.abs(scale - 1) < 0.005 ? null : Math.round(scale * 100));
+
 /** What was done to lines of a drawing, and to how many of them; null: that is not said. `was`: how many there were, where others are now. */
 function strokesText(kind: ChangeKind, count: number | null, t: Messages, was?: number): string {
   if (kind === 'added') return t.item.strokesAdded(count);
@@ -500,6 +504,10 @@ function lineOf(item: ChangeItem, t: Messages, stand: string | null, options: It
   if (item.kind === 'unexplained') return t.item.unexplained;
   if (item.target === 'page') {
     return item.kind === 'added' ? t.item.pageAdded : t.item.pageRemoved;
+  }
+  if (item.figure) {
+    const text = t.item.figureMoved(percentOf(item.figure.scale));
+    return options.room ? text + (item.figure.changed ? t.item.contentsApart : t.item.sameContents) : text;
   }
   if (item.target === 'stroke') return strokesText(item.kind, item.count, t, item.oldCount);
   if (!isWhole(item) && item.parts && item.parts.length > 1) return partsLine(item.parts, t);

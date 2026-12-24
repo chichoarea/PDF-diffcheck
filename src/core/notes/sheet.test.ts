@@ -549,6 +549,16 @@ describe('the notes of two sheets', () => {
     expect(changed).toHaveLength(1);
     expect(changed[0]).toMatchObject({ sentence: true, count: 1 });
     expect(changed[0]!.parts).toHaveLength(1);
+    // Where it changed, in all that moved: each on its own sheet.
+    const [part] = changed[0]!.parts!;
+    expect(part!.oldSpans).toHaveLength(1);
+    expect(part!.newSpans).toHaveLength(1);
+    const around = { old: changed[0]!.oldBox!, new: changed[0]!.newBox! };
+    for (const [spans, all] of [[part!.oldSpans!, around.old], [part!.newSpans!, around.new]] as const) {
+      expect(spans[0]!.box.width).toBeLessThan(100);
+      expect(spans[0]!.box.y).toBeGreaterThanOrEqual(all.y);
+      expect(spans[0]!.box.y).toBeLessThan(all.y + all.height);
+    }
     // Only moved ones are counted as such: none of them hides a change.
     expect(items.filter((item) => item.kind === 'moved' && item.parts)).toEqual([]);
   });

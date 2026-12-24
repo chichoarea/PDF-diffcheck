@@ -1098,6 +1098,15 @@ button.count:disabled {
   border-color: var(--line);
 }
 
+.list-kinds .swatch {
+  display: inline-block;
+  margin-right: 4px;
+}
+
+.list-kinds button:disabled .swatch {
+  opacity: 0.4;
+}
+
 .list-kinds button[aria-pressed='true'] {
   background: var(--desk);
   border-color: var(--muted);
@@ -1515,9 +1524,14 @@ div.list-row {
   border: 1.5px solid var(--added);
 }
 
+.swatch[data-kind='added'] {
+  background: color-mix(in srgb, var(--added) 28%, transparent);
+}
+
 .swatch[data-kind='removed'] {
   border-style: dashed;
   border-color: var(--removed);
+  background: color-mix(in srgb, var(--removed) 20%, transparent);
 }
 
 .swatch[data-kind='moved'] {
@@ -2567,19 +2581,43 @@ button.review-whole[aria-expanded='true'] {
   stroke-opacity: 0.75;
 }
 
-/* Flowing text: the words themselves are marked, as with a highlighter; the
-   frame keeps its line style, so that colour is not all that tells them apart. */
-.marker.is-tint {
+/* What only this version has is filled; what is in both and changed is an
+   empty frame. The wash goes a little beyond the frame: in that of a rail or a
+   wall, a few pixels high, there is nothing of it to be seen. */
+.marker-washes {
+  opacity: 0.2;
+}
+
+.marker-wash {
   fill: var(--added);
-  fill-opacity: 0.1;
+  stroke: var(--added);
+  stroke-width: 7;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.marker-wash[data-kind='removed'] {
+  fill: var(--removed);
+  stroke: var(--removed);
+}
+
+/* Lines round a good part of the page: what is in there is not new. */
+.marker-wash.is-round {
+  fill: none;
+}
+
+/* Not in this version: where it would be. Short dashes: a post seen from
+   afar is a few pixels wide, and must still be a frame. */
+.marker.is-absent {
+  stroke-dasharray: 3 2;
+}
+
+/* Flowing text: a thin frame, as line stands under line. */
+.marker.is-flowing {
   stroke-width: 1;
 }
 
-.marker.is-tint[data-kind='removed'] {
-  fill: var(--removed);
-}
-
-.marker.is-tint[data-kind='moved'] {
+.marker.is-flowing[data-kind='moved'] {
   fill: var(--moved);
   fill-opacity: 0.14;
   stroke-width: 1.5;
@@ -2603,8 +2641,11 @@ button.review-whole[aria-expanded='true'] {
   stroke-width: 3;
 }
 
-.marker.is-tint.is-selected {
+.marker.is-flowing.is-selected {
   stroke-width: 2.5;
+}
+
+.marker.is-flowing[data-kind='moved'].is-selected {
   fill-opacity: 0.22;
 }
 
@@ -2642,7 +2683,7 @@ button.review-whole[aria-expanded='true'] {
 }
 
 /* 重ね: the picture shows in colour what changed. The frames only say where
-   the items are, thin, and leave the colours to be seen: no hatch, no old
+   the items are, thin, and leave the colours to be seen: no hatch, no wash, no old
    value over the red it is already drawn in. */
 .panes[data-view='overlay'] .marker {
   stroke-width: 1;
@@ -2653,6 +2694,7 @@ button.review-whole[aria-expanded='true'] {
 }
 
 .panes[data-view='overlay'] .marker-hatch,
+.panes[data-view='overlay'] .marker-washes,
 .panes[data-view='overlay'] .marker-labels {
   display: none;
 }

@@ -49,8 +49,25 @@ export const unregisterRect = (r: Registration, box: Rect): Rect => ({
   height: box.height / r.scaleY,
 });
 
+/** Points of the old page, x and y in turn, on the new one. */
+export const registerPoints = (r: Registration, pts: readonly number[]): number[] => pts.map((v, i) => (i % 2 === 0 ? v * r.scaleX + r.dx : v * r.scaleY + r.dy));
+
 /** The scale to apply to a size that has no direction (text size, line width). */
 export const meanScale = (r: Registration) => Math.sqrt(r.scaleX * r.scaleY);
+
+/** Old texts expressed in the new page's coordinates; their letters larger by `size`, if that is not the scale. */
+export function textsIntoNewFrame(texts: readonly TextEntity[], r: Registration, size = meanScale(r)): TextEntity[] {
+  return texts.map((text) => ({ ...text, ...applyRegistration(r, text), bbox: registerRect(r, text.bbox), size: text.size * size }));
+}
+
+/** Old strokes expressed in the new page's coordinates; wider by `pen`, if that is not the scale. */
+export function strokesIntoNewFrame(strokes: readonly StrokeEntity[], r: Registration, pen = meanScale(r)): StrokeEntity[] {
+  return strokes.map((stroke) => ({
+    ...stroke,
+    pts: registerPoints(r, stroke.pts),
+    width: stroke.width * pen,
+  }));
+}
 
 // Bound on the work done, whatever the page holds: so many ends are asked after.
 // They are looked for among all of the other page: of a sample there too, few
@@ -81,7 +98,7 @@ function someOf(ends: Point[]): Point[] {
 }
 
 /** The line ends of a page, to find the one a point lands on: the only one within reach, or none. */
-function landing(ends: readonly Point[], radius: number): (p: Point, reach: number) => Point | null {
+export function landing(ends: readonly Point[], radius: number): (p: Point, reach: number) => Point | null {
   const grid = new Grid<Point>(radius);
   for (const q of ends) grid.insert({ x: q.x, y: q.y, width: 0, height: 0 }, q);
   return (p, reach) => {
@@ -92,6 +109,51 @@ function landing(ends: readonly Point[], radius: number): (p: Point, reach: numb
       found = q;
     }
     return found;
+  };
+}
+
+/**
+ * A registration fitted to the ends of the lines: each old one is taken to be
+ * the new one it lands nearest to, a scale and a shift per direction are fitted
+ * to those pairs by least squares, and again with a tighter notion of close.
+ */
+export function refined(from: readonly Point[], partner: ReturnType<typeof landing>, start: Registration, params: AlignParams): Registration {
+  let current = start;
+  for (const reach of [params.registerRadius, params.registerRadius / 2, params.registerRadius / 4]) {
+    const pairs: { p: Point; q: Point }[] = [];
+    for (const p of from) {
+      const q = partner(applyRegistration(current, p), reach);
+      if (q) pairs.push({ p, q });
+    }
+    if (pairs.length < params.registerMinPoints) break;
+    // One direction at a time: q = scale · p + shift, by least squares.
+    const fit = (at: (point: Point) => number, scale: number): [scale: number, shift: number] => {
+      const n = pairs.length;
+      let meanP = 0;
+      let meanQ = 0;
+      for (const { p, q } of pairs) {
+        meanP += at(p) / n;
+        meanQ += at(q) / n;
+      }
+      let spread = 0;
+      let along = 0;
+      for (const { p, q } of pairs) {
+        spread += (at(p) - meanP) ** 2;
+        along += (at(p) - meanP) * (at(q) - meanQ);
+      }
+      // Ends all in one place say nothing about the scale: keep it, move only.
+      const fitted = Math.sqrt(spread / n) >= MIN_SPREAD ? along / spread : scale;
+      return [fitted, meanQ - fitted * meanP];
+    };
+    const [scaleX, dx] = fit((point) => point.x, current.scaleX);
+    const [scaleY, dy] = fit((point) => point.y, current.scaleY);
+    current = { scaleX, scaleY, dx, dy };
+  }
+  return {
+    scaleX: roundTo(current.scaleX, 6),
+    scaleY: roundTo(current.scaleY, 6),
+    dx: roundTo(current.dx, 4),
+    dy: roundTo(current.dy, 4),
   };
 }
 
@@ -169,51 +231,11 @@ export function registerStrokes(
   };
   if (2 * inPlace(given, params.registerSame) >= from.length) return given;
 
-  const refined = (first: Registration): Registration => {
-    let current = first;
-    for (const reach of [radius, radius / 2, radius / 4]) {
-      const pairs: { p: Point; q: Point }[] = [];
-      for (const p of from) {
-        const q = partner(applyRegistration(current, p), reach);
-        if (q) pairs.push({ p, q });
-      }
-      if (pairs.length < params.registerMinPoints) break;
-      // One direction at a time: q = scale · p + shift, by least squares.
-      const fit = (at: (point: Point) => number, scale: number): [scale: number, shift: number] => {
-        const n = pairs.length;
-        let meanP = 0;
-        let meanQ = 0;
-        for (const { p, q } of pairs) {
-          meanP += at(p) / n;
-          meanQ += at(q) / n;
-        }
-        let spread = 0;
-        let along = 0;
-        for (const { p, q } of pairs) {
-          spread += (at(p) - meanP) ** 2;
-          along += (at(p) - meanP) * (at(q) - meanQ);
-        }
-        // Ends all in one place say nothing about the scale: keep it, move only.
-        const fitted = Math.sqrt(spread / n) >= MIN_SPREAD ? along / spread : scale;
-        return [fitted, meanQ - fitted * meanP];
-      };
-      const [scaleX, dx] = fit((point) => point.x, current.scaleX);
-      const [scaleY, dy] = fit((point) => point.y, current.scaleY);
-      current = { scaleX, scaleY, dx, dy };
-    }
-    return {
-      scaleX: roundTo(current.scaleX, 6),
-      scaleY: roundTo(current.scaleY, 6),
-      dx: roundTo(current.dx, 4),
-      dy: roundTo(current.dy, 4),
-    };
-  };
-
   let best = given;
   let most = inPlace(given);
   let same = inPlace(given, params.registerSame);
   const startFrom = (first: Registration) => {
-    const r = refined(first);
+    const r = refined(from, partner, first, params);
     const n = inPlace(r);
     if (n < most) return;
     const exactly = inPlace(r, params.registerSame);

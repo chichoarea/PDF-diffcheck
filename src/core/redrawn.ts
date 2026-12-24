@@ -74,7 +74,7 @@ export function lengthOf({ bbox, angle, size }: RawText): number {
 }
 
 /** Where along a text (0 to 1) each of its characters that shows anything begins and ends. */
-function placesOf({ str, edges }: RawText): [number, number][] {
+export function placesOf({ str, edges }: RawText): [number, number][] {
   const places: [number, number][] = [];
   const whole = widthOf(str);
   let at = 0;

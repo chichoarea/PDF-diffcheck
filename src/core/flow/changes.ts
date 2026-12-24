@@ -949,6 +949,12 @@ export function flowOutcome(
     const gap = gapAt(side.stream, at > 0 ? side.tokens[at - 1]!.end : 0);
     return gap ? [gap] : [];
   };
+  /** The same in text that moved: before its first word, not after the word before that, which is no part of it. */
+  const spansIn = (side: FlowSide, [first]: Range, ranges: readonly Range[], at: number): Span[] => {
+    if (ranges.length > 0 || at > first) return spans(side, ranges, at);
+    const [begins] = spansOf(side.stream, side.tokens[first]!.start, side.tokens[first]!.end);
+    return begins ? [{ page: begins.page, box: { ...begins.box, width: 0 } }] : spans(side, ranges, at);
+  };
   const lengthOf = (value: string) => [...value].length;
 
   /**
@@ -1222,7 +1228,6 @@ export function flowOutcome(
       new: hunk.new,
     };
   };
-  const shown = (hunk: Hunk, mixed: boolean): ChangePart => placed(hunk, mixed).part;
   /** Whether the words from i to i2, which are those from j to j2, are a letter or two in the middle of one run of letters. */
   const isKept = (i: number, i2: number, j: number, j2: number): boolean => {
     if (i2 <= i || i2 - i !== j2 - j || lengthOf(textOf(older.stream, A, i, i2)) > KEPT) return false;
@@ -1396,7 +1401,10 @@ export function flowOutcome(
   }
   const told: FlowOutcome['moves'] = new Map();
   for (const move of moves) {
-    const parts = together(move.inner.filter((hunk) => !sameLetters(hunk))).map((hunk) => shown(hunk, true));
+    const parts = together(move.inner.filter((hunk) => !sameLetters(hunk))).map((hunk): ChangePart => {
+      const { part, old, new: now } = placed(hunk, true);
+      return { ...part, oldSpans: spansIn(older, move.old, old, hunk.oldAt), newSpans: spansIn(newer, move.new, now, hunk.newAt) };
+    });
     const change: FlowChange = {
       kind: 'moved',
       oldValue: text(older, [move.old]),

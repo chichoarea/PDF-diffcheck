@@ -1,6 +1,7 @@
 import type { PdfDocument, RenderJob } from '../core/engine';
 import type { Rect } from '../core/geometry';
 import { unionRect } from '../core/geometry';
+import type { PlacedApart } from '../core/apart';
 import { registerRect, type Registration } from '../core/registration';
 import type { OverlayCompositor } from './OverlayCompositor';
 import { registeredRegionOnPage, type RenderWindow } from './viewMath';
@@ -46,12 +47,15 @@ function free(canvas: HTMLCanvasElement): void {
  * @param registration old page coordinates → new page coordinates, as the
  *   pages were compared: a sheet plotted a little wider than it is high
  *   lines up all over, not just in the middle.
+ * @param apart the figures that were compared by themselves: each is drawn as
+ *   that was, or all of it would be coloured and what changed in it not seen.
  */
 export function overlaySource(
   older: PageRef,
   registration: Registration,
   newer: PageRef,
   compositor: OverlayCompositor,
+  apart: readonly PlacedApart[] = [],
 ): Source {
   const oldPage = pageSource(older);
   const newPage = pageSource(newer);
@@ -67,19 +71,57 @@ export function overlaySource(
       };
       const oldCanvas = scratch();
       const newCanvas = scratch();
+      /** An area in the pixels of the picture; those side by side share none and leave none between them. */
+      const inPixels = (area: Rect): [number, number, number, number] => {
+        const [x0, x1] = [area.x, area.x + area.width].map((x) => Math.round((x - window.x) * window.scale)) as [number, number];
+        const [y0, y1] = [area.y, area.y + area.height].map((y) => Math.round((y - window.y) * window.scale)) as [number, number];
+        return [x0, y0, x1 - x0, y1 - y0];
+      };
+      const isSeen = (area: Rect) => {
+        const [x, y, w, h] = inPixels(area);
+        return x < canvas.width && y < canvas.height && x + w > 0 && y + h > 0;
+      };
+      // Only those that are to be seen.
+      const figures = apart
+        .map(({ registration: r, old }) => ({ r, areas: old.map((area) => registerRect(r, area)).filter(isSeen) }))
+        .filter(({ areas }) => areas.length > 0)
+        .map((figure) => ({ ...figure, canvas: scratch() }));
       const jobs = [
         oldPage.render(oldCanvas, registeredRegionOnPage(window, registration)),
         newPage.render(newCanvas, window),
+        ...figures.map(({ r, canvas: own }) => oldPage.render(own, registeredRegionOnPage(window, r))),
       ];
+      /** The old page, each figure where it is now and not where it was. */
+      const placed = (): HTMLCanvasElement => {
+        if (apart.length === 0) return oldCanvas;
+        const whole = scratch();
+        const context = whole.getContext('2d')!;
+        context.drawImage(oldCanvas, 0, 0);
+        context.fillStyle = '#fff';
+        for (const { old } of apart) for (const area of old) context.fillRect(...inPixels(registerRect(registration, area)));
+        // What the sheet has there itself shows through.
+        context.globalCompositeOperation = 'darken';
+        for (const { areas, canvas: own } of figures) {
+          context.save();
+          context.beginPath();
+          for (const area of areas) context.rect(...inPixels(area));
+          context.clip();
+          context.drawImage(own, 0, 0);
+          context.restore();
+        }
+        return whole;
+      };
       let cancelled = false;
 
       const compose = async (): Promise<boolean> => {
         const finished = await Promise.all(jobs.map((job) => job.done));
         if (cancelled || finished.includes(false)) return false;
+        const laid = placed();
         const [oldBitmap, newBitmap] = await Promise.all([
-          createImageBitmap(oldCanvas),
+          createImageBitmap(laid),
           createImageBitmap(newCanvas),
         ]);
+        if (laid !== oldCanvas) free(laid);
         if (cancelled) {
           oldBitmap.close();
           newBitmap.close();
@@ -96,6 +138,7 @@ export function overlaySource(
       const done = compose().finally(() => {
         free(oldCanvas);
         free(newCanvas);
+        for (const { canvas: own } of figures) free(own);
       });
       return {
         done,

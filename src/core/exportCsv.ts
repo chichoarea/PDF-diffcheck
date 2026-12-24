@@ -43,6 +43,9 @@ export interface CsvLabels {
   placeOf: (item: ChangeItem) => string;
   /** What stands in the value columns for a group of strokes. */
   strokes: (count: number) => string;
+  /** …for a figure as a whole; and how large it is now, of what it was (percent), in the column of `changes`. */
+  figure: (lines: number, texts: number) => string;
+  figureScaled: (percent: number) => string;
   /** …and for a whole page. */
   page: string;
   /** Text that moved, where it is not "only moved": all of it in flowing text; a note or a table of a sheet whose contents changed too. */
@@ -163,7 +166,7 @@ function values(item: ChangeItem, labels: CsvLabels): [old: string, now: string]
     return [item.oldValue ?? '', item.newValue ?? ''];
   }
   if (item.target === 'region') return ['', ''];
-  const what = (count: number) => (item.target === 'stroke' ? labels.strokes(count) : labels.page);
+  const what = (count: number) => (item.figure ? labels.figure(count, item.figure.texts) : item.target === 'stroke' ? labels.strokes(count) : labels.page);
   return [item.kind === 'added' ? '' : what(item.oldCount ?? item.count), item.kind === 'removed' ? '' : what(item.count)];
 }
 
@@ -174,6 +177,7 @@ function values(item: ChangeItem, labels: CsvLabels): [old: string, now: string]
  * same text twice, and only its look changed.
  */
 function changes(item: ChangeItem, labels: CsvLabels): string {
+  if (item.figure) return Math.abs(item.figure.scale - 1) < 0.005 ? '' : labels.figureScaled(Math.round(item.figure.scale * 100));
   const look = styleChange(item);
   // The words of the screen, which keep the two sizes on one line: a search of the sheet is typed with plain spaces.
   if (look) return labels.restyledTo(look).replace(/\u00a0/g, ' ');
@@ -211,6 +215,7 @@ function fixedKind(item: ChangeItem, labels: CsvLabels): string {
   const anew = numberedKind(item, labels);
   if (anew) return anew;
   let kind = isRestyled(item) ? labels.restyled : item.relaid || item.table?.relaid ? labels.relaid : labels.kind[item.kind];
+  if (item.figure?.changed) kind = labels.apart(labels.movedText);
   if (item.kind === 'moved' && item.target !== 'stroke' && keyOf(item.oldValue ?? '') !== keyOf(item.newValue ?? '')) {
     kind = labels.apart(kind === labels.relaid ? kind : labels.movedText);
   }

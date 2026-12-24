@@ -167,10 +167,11 @@ function joinRuns(entities: readonly TextEntity[], params: NormalizeParams): Tex
 
 export function normalizeTexts(raw: readonly RawText[], params: NormalizeParams): TextEntity[] {
   const runs: TextEntity[] = [];
+  const whole: TextEntity[] = [];
   for (const item of raw) {
     const text = normalizeString(item.str);
     if (text === '') continue;
-    runs.push({
+    (item.whole ? whole : runs).push({
       text,
       x: round(item.x),
       y: round(item.y),
@@ -184,7 +185,7 @@ export function normalizeTexts(raw: readonly RawText[], params: NormalizeParams)
       size: round(item.size),
     });
   }
-  const out = joinRuns(runs, params);
+  const out = [...joinRuns(runs, params), ...whole];
   // Canonical order: a re-export that only reorders the content stream must
   // give the same entities in the same order.
   out.sort(
