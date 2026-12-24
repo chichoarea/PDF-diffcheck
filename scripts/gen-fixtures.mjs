@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 
 import { A1, A3, Content, MM, buildPdf } from './lib/pdf-writer.mjs';
 import { coveredPairs } from './lib/covered-samples.mjs';
+import { figureSheet } from './lib/figure-samples.mjs';
+import { letteredSheet } from './lib/lettering-samples.mjs';
 import { housePair } from './lib/house-samples.mjs';
 import { readmeSamples } from './lib/readme-samples.mjs';
 import { notesPair, replottedPair, schedulePair } from './lib/sheet-samples.mjs';
@@ -197,6 +199,13 @@ const fixtures = {
   // its own text, and fills the text shows through.
   'covered-old.pdf': buildPdf(Object.values(coveredPairs()).flatMap((pair) => pair.old)),
   'covered-new.pdf': buildPdf(Object.values(coveredPairs()).flatMap((pair) => pair.new)),
+  // Five details, three of them put in their places anew; two changes in one.
+  'figures-old.pdf': buildPdf([figureSheet()]),
+  'figures-new.pdf': buildPdf([figureSheet(true)]),
+  // Letters drawn with the pen, and what they say: under them, as MicroStation
+  // puts it, and in notes, as AutoCAD does. The third page says it in one file only.
+  'lettering-old.pdf': buildPdf([letteredSheet('under'), letteredSheet('notes'), letteredSheet('nothing')]),
+  'lettering-new.pdf': buildPdf([letteredSheet('under', true), letteredSheet('notes', true), letteredSheet('notes', true)]),
   // The plan of a house, revised in thirteen ways.
   'house-old.pdf': buildPdf(housePair().old),
   'house-new.pdf': buildPdf(housePair().new),

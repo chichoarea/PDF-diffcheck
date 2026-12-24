@@ -173,6 +173,98 @@ describe('runPipeline', () => {
     ]);
   });
 
+  describe('with several figures on the sheet', () => {
+    /** A figure 160 wide and 120 high, like no other: a frame, spokes, labels, and something only the picture shows. */
+    const figure = (seed: number, name: string, r = { scale: 1, dx: 0, dy: 0 }, value = '910', more: number[][] = []): FakePage => {
+      const [x, y] = [120 + 300 * seed, 200];
+      const lines = [[x, y, x + 160, y], [x + 160, y, x + 160, y + 120], [x + 160, y + 120, x, y + 120], [x, y + 120, x, y]];
+      // Level and upright ones only: the stand-in draws others as boxes.
+      for (let k = 0; k < 40; k++) {
+        const [a, b] = [((k * 37 + seed * 11) % 101) / 101, ((k * 53 + seed * 29) % 97) / 97];
+        const from = [x + 6 + 120 * a, y + 6 + 100 * b] as const;
+        lines.push(k % 2 ? [...from, from[0] + 8 + 20 * b, from[1]] : [...from, from[0], from[1] + 4 + 8 * a]);
+      }
+      const at = (px: number, py: number) => [px * r.scale + r.dx, py * r.scale + r.dy] as const;
+      const texts: FakePage['texts'] = [[`${name}A`, ...at(x + 20, y - 14)], [`${name}B`, ...at(x + 100, y - 14)], [value, ...at(x + 60, y + 140)]];
+      return { ...A3, texts, lines: [...lines, ...more].map(([x0, y0, x1, y1]) => [...at(x0!, y0!), ...at(x1!, y1!)]) };
+    };
+    const sheet = (...figures: FakePage[]): FakePage => ({ ...A3, texts: [...frame, ...figures.flatMap((f) => f.texts)], lines: figures.flatMap((f) => f.lines ?? []) });
+    const compare = (older: FakePage, newer: FakePage) => runPipeline(file('old.pdf', [older]), file('new.pdf', [newer]), deps());
+    const THERE = { scale: 1.06, dx: 14, dy: 90 };
+
+    it('says one thing of a figure that was moved and made larger', async () => {
+      const { items, pages } = await compare(sheet(figure(0, 'P'), figure(1, 'Q')), sheet(figure(0, 'P'), figure(1, 'Q', THERE)));
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({ target: 'stroke', kind: 'moved', count: 44, figure: { scale: 1.06, texts: 3 } });
+      expect(items[0]!.oldBox!.y).toBeLessThan(200);
+      expect(items[0]!.newBox!.y).toBeGreaterThan(270);
+      expect(pages[0]!.apart).toHaveLength(1);
+      expect(pages[0]!.residual!.unexplained).toBe(0);
+      expect(summarize(items)).toEqual({ changes: 0, unexplained: 0, moved: 1 });
+    });
+
+    it('finds what changed in it: a value, a line, a line that went', async () => {
+      const [went, came] = [[425, 325, 475, 325], [530, 325, 575, 325]];
+      const { items } = await compare(sheet(figure(0, 'P'), figure(1, 'Q', undefined, '910', [went])), sheet(figure(0, 'P'), figure(1, 'Q', THERE, '1820', [came])));
+      expect(items.map(({ kind, target, oldValue, newValue }) => [kind, target, oldValue, newValue]).sort()).toEqual([
+        ['added', 'stroke', null, null],
+        ['changed', 'text', '910', '1820'],
+        ['moved', 'stroke', null, null],
+        ['removed', 'stroke', null, null],
+      ]);
+      // Where it was on the old page, not where the sheet as a whole would have it.
+      const box = items.find((item) => item.kind === 'removed')!.oldBox!;
+      expect(box.x).toBeCloseTo(425, 0);
+      expect(box.y).toBeCloseTo(325, 0);
+    });
+
+    it('says that nothing in it changed where a label of it only stands elsewhere', async () => {
+      const older = figure(1, 'Q');
+      const newer = figure(1, 'Q', THERE);
+      const [first, ...others] = newer.texts;
+      const { items } = await compare(sheet(figure(0, 'P'), older), sheet(figure(0, 'P'), { ...newer, texts: [[first![0], first![1] + 25, first![2]], ...others] }));
+      expect(items.map((item) => item.kind)).toEqual(['moved', 'moved']);
+      expect(items.find((item) => item.figure)!.figure!.changed).toBeUndefined();
+    });
+
+    it('is not misled by what of the sheet lies in the place of the figure', async () => {
+      // A line of the sheet right through where the figure was, and a note half in it: both stay.
+      const through = [380, 262.5, 700, 262.5];
+      const stays: FakePage = { ...A3, texts: [['据置注記', 560, 262]], lines: [through] };
+      const { items } = await compare(sheet(figure(0, 'P'), figure(1, 'Q'), stays), sheet(figure(0, 'P'), figure(1, 'Q', { ...THERE, dy: 250 }), stays));
+      expect(items.map(({ kind, target }) => [kind, target])).toEqual([['moved', 'stroke']]);
+      expect(items[0]!.figure!.changed).toBeUndefined();
+    });
+
+    it('frames the same of it on both sheets, whatever else is there on one of them', async () => {
+      const older = figure(1, 'Q');
+      const { items } = await compare(sheet(figure(0, 'P'), { ...older, texts: [...older.texts, ['注記', 440, 350]] }), sheet(figure(0, 'P'), figure(1, 'Q', THERE)));
+      const { oldBox, newBox } = items.find((item) => item.figure)!;
+      expect(newBox!.height / oldBox!.height).toBeCloseTo(1.06, 1);
+      expect(oldBox!.y + oldBox!.height).toBeLessThan(349);
+    });
+
+    it('still finds what only the picture shows, in the figure and beside it', async () => {
+      const inked = (page: FakePage, inks: number[][]): FakePage => ({ ...page, inks });
+      const older = sheet(figure(0, 'P'), figure(1, 'Q'));
+      const newer = sheet(figure(0, 'P'), figure(1, 'Q', THERE));
+      const { items } = await compare(older, inked(newer, [[470, 405, 12, 8], [700, 600, 12, 8]]));
+      const unexplained = items.filter((item) => item.kind === 'unexplained');
+      expect(unexplained.length).toBeGreaterThanOrEqual(1);
+      expect(unexplained.some(({ newBox }) => newBox!.x > 690)).toBe(true);
+      // What both have in the figure went with it.
+      const at = (x: number, y: number) => [x * THERE.scale + THERE.dx, y * THERE.scale + THERE.dy, 12 * THERE.scale, 8 * THERE.scale];
+      const same = await compare(inked(older, [[500, 325, 12, 8]]), inked(newer, [at(500, 325)]));
+      expect(same.items.filter((item) => item.kind === 'unexplained')).toEqual([]);
+    });
+
+    it('leaves a sheet alone whose figures all went the same way', async () => {
+      const { items, pages } = await compare(sheet(figure(0, 'P'), figure(1, 'Q')), sheet(figure(0, 'P'), figure(1, 'Q')));
+      expect(items).toEqual([]);
+      expect(pages[0]!.apart).toBeUndefined();
+    });
+  });
+
   describe('with a table on the sheet', () => {
     /** A table of quantities, columns 100 points wide and rows 20 high, its top left corner at (x, y). */
     const table = (rows: string[][], x = 600, y = 300): { texts: FakePage['texts']; lines: number[][] } => {

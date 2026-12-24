@@ -37,7 +37,7 @@ const isWordless = (item: ChangeItem) => item.kind === 'unexplained' || item.tar
 
 /** What changed in an item, wherever it is: the same for two items that say the same change. */
 function changeOf(item: ChangeItem): string {
-  if (isWordless(item)) return `${item.target} ${item.kind}`;
+  if (isWordless(item)) return `${item.figure ? 'figure' : item.target} ${item.kind}`;
   if (isRestyled(item)) return JSON.stringify(['look', styleChange(item)]);
   const parts = distinctParts(item);
   const moved = item.kind === 'moved';

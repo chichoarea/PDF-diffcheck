@@ -1,21 +1,24 @@
+import { cutByAreas, figuresApart, layerAt, layersOf, onBothSides, placedAreas, putApart } from './apart';
 import { imageShare } from './imageShare';
 import type { PagePair } from './align';
 import { diffStrokes, groupStrokeChanges } from './diffStrokes';
 import { diffText } from './diffText';
 import { compareFlow } from './flow/compare';
-import type { ExtractionDocument, ExtractionEngine, FileDates } from './engine';
-import { IDENTITY, unionRect, type Rect, type Similarity } from './geometry';
+import type { ExtractionDocument, ExtractionEngine, FileDates, PageContent } from './engine';
+import { IDENTITY, unionRect, type Rect, type Similarity, type Size } from './geometry';
 import { sha256Hex } from './ingest';
 import { kindOfPage, pagesToLookAt, recognize, type FileLook } from './kind';
+import { mistaken, type Saying } from './lettering';
 import { normalizeTexts, type TextEntity } from './normalize';
 import { compareSheetNotes } from './notes/sheet';
 import { pageSignature, pairPagesByContent, type PageSignature } from './pagePairing';
 import { DEFAULT_PARAMS, type PipelineParams } from './params';
 import {
-  applyRegistration,
   meanScale,
+  registerPoints,
   registerRect,
   registerSheets,
+  strokesIntoNewFrame,
   uniform,
   unregisterRect,
   type Registration,
@@ -28,7 +31,7 @@ import { normalizeStrokes, type StrokeEntity } from './strokes';
 import { placeOf } from './tables/place';
 import { compareSheetTables, linesBeside, linesOfTables, readSheets, tablesOfSheets, textBeside, untold, withTitles } from './tables/sheet';
 import { withoutUnderlines, type ToldText } from './underline';
-import { resolveVisibility } from './visibility';
+import { resolveVisibility, type VisibleContent } from './visibility';
 import { wordsNoted, type Drawing, type Word } from './where/drawing';
 import { placesOf, withWhere } from './where/place';
 import { A_PICTURE, lookAtSheet, sheetNames, type SheetLook } from './where/sheets';
@@ -93,27 +96,6 @@ export interface PipelineHooks {
 const unreviewed = () => ({ status: 'unreviewed' as const, note: '' });
 const attrs = (t: TextEntity) => ({ size: t.size, angle: t.angle });
 
-/** Old entities expressed in the new page's coordinates. */
-function intoNewFrame(items: readonly TextEntity[], r: Registration): TextEntity[] {
-  const scale = meanScale(r);
-  return items.map((item) => ({
-    ...item,
-    ...applyRegistration(r, item),
-    bbox: registerRect(r, item.bbox),
-    size: item.size * scale,
-  }));
-}
-
-/** Old strokes expressed in the new page's coordinates. */
-function strokesIntoNewFrame(strokes: readonly StrokeEntity[], r: Registration): StrokeEntity[] {
-  const scale = meanScale(r);
-  return strokes.map((stroke) => ({
-    ...stroke,
-    pts: stroke.pts.map((v, i) => (i % 2 === 0 ? v * r.scaleX + r.dx : v * r.scaleY + r.dy)),
-    width: stroke.width * scale,
-  }));
-}
-
 /**
  * The rules of the tables set anew, each old one as it lies on the new sheet
  * with the one it is there. A table need not be at the scale the drawing
@@ -174,43 +156,71 @@ async function comparePage(
       );
     }
   }
-  const oldVisible = resolveVisibility(oldContent, params.visibility);
-  const newVisible = resolveVisibility(newContent, params.visibility);
-  const allOldTexts = normalizeTexts(oldVisible.texts, params.normalize);
-  const allNewTexts = normalizeTexts(newVisible.texts, params.normalize);
-  const oldStrokes = normalizeStrokes(oldVisible.strokes, params.strokes);
-  const newStrokes = normalizeStrokes(newVisible.strokes, params.strokes);
-
-  // the tables on the sheets, and which of them both have
   const oldSize = older.pages[oldPage]!;
   const newSize = newer.pages[newPage]!;
-  const read = readSheets(
-    { page: oldPage, size: oldSize, texts: oldVisible.texts, strokes: oldVisible.strokes },
-    { page: newPage, size: newSize, texts: newVisible.texts, strokes: newVisible.strokes },
+  const see = (content: PageContent, size: Size, unread: ReadonlySet<Saying>) =>
+    resolveVisibility(content, params.visibility, { unread, isPicture: imageShare(content.images, size) >= A_PICTURE });
+  const lay = (unread: { old: ReadonlySet<Saying>; new: ReadonlySet<Saying> }) => {
+    const oldVisible = see(oldContent, oldSize, unread.old);
+    const newVisible = see(newContent, newSize, unread.new);
+    const allOldTexts = normalizeTexts(oldVisible.texts, params.normalize);
+    const allNewTexts = normalizeTexts(newVisible.texts, params.normalize);
+    const oldStrokes = normalizeStrokes(oldVisible.strokes, params.strokes);
+    const newStrokes = normalizeStrokes(newVisible.strokes, params.strokes);
+
+    // the tables on the sheets, and which of them both have
+    const read = readSheets(
+      { page: oldPage, size: oldSize, texts: oldVisible.texts, strokes: oldVisible.strokes },
+      { page: newPage, size: newSize, texts: newVisible.texts, strokes: newVisible.strokes },
+      params,
+    );
+    // As the tables read them: a text over two cells of one is two.
+    const { sheet: oldSheet } = read.sheets.old;
+    const { sheet: newSheet } = read.sheets.new;
+
+    // align: how the old sheet lies on the new one, whatever the rows of a table did
+    const texts = textBeside(read);
+    const apart = {
+      old: { texts: normalizeTexts(texts.old, params.normalize), strokes: linesBeside(read, 'old', oldStrokes, params.tables) },
+      new: { texts: normalizeTexts(texts.new, params.normalize), strokes: linesBeside(read, 'new', newStrokes, params.tables) },
+    };
+    const { alignment, registration } = registerSheets(
+      { texts: allOldTexts, strokes: oldStrokes },
+      { texts: allNewTexts, strokes: newStrokes },
+      read.pairs.length > 0 ? apart : null,
+      params.align,
+    );
+    return { oldVisible, newVisible, allOldTexts, allNewTexts, oldStrokes, newStrokes, read, oldSheet, newSheet, apart, alignment, registration };
+  };
+  // Text whose letters are drawn is read by what the files say it is, and once
+  // more without what the letters on the two sheets say against it.
+  const first = lay({ old: new Set(), new: new Set() });
+  const unread = mistaken(
+    { content: oldContent, ...first.oldVisible },
+    { content: newContent, ...first.newVisible },
+    first.registration,
     params,
   );
-  // As the tables read them: a text over two cells of one is two.
-  const { sheet: oldSheet } = read.sheets.old;
-  const { sheet: newSheet } = read.sheets.new;
-
-  // align: how the old sheet lies on the new one, whatever the rows of a table did
-  const texts = textBeside(read);
-  const apart = {
-    old: { texts: normalizeTexts(texts.old, params.normalize), strokes: linesBeside(read, 'old', oldStrokes, params.tables) },
-    new: { texts: normalizeTexts(texts.new, params.normalize), strokes: linesBeside(read, 'new', newStrokes, params.tables) },
-  };
-  const { alignment, registration } = registerSheets(
-    { texts: allOldTexts, strokes: oldStrokes },
-    { texts: allNewTexts, strokes: newStrokes },
-    read.pairs.length > 0 ? apart : null,
-    params.align,
-  );
+  const laid = unread.old.size + unread.new.size > 0 ? lay(unread) : first;
+  const { oldVisible, newVisible, allOldTexts, allNewTexts, oldStrokes, newStrokes, read, oldSheet, newSheet, apart, alignment, registration } = laid;
   const refined =
     registration.scaleX !== alignment.transform.scale ||
     registration.scaleY !== alignment.transform.scale ||
     registration.dx !== alignment.transform.dx ||
     registration.dy !== alignment.transform.dy;
   const transform = refined ? shownUnder(registration, oldSize) : alignment.transform;
+  // The figures that lie elsewhere on it than it does: each by itself.
+  const apartFrom = figuresApart(apart.old, apart.new, registration, params);
+  const areasOf = (side: 'old' | 'new') =>
+    placedAreas(
+      apartFrom.map((figure) => figure[side]),
+      side === 'old' ? { strokes: oldStrokes, texts: allOldTexts } : { strokes: newStrokes, texts: allNewTexts },
+      side === 'old' ? oldSize : newSize,
+      params.align,
+    );
+  const areas = apartFrom.length > 0 ? { old: areasOf('old'), new: areasOf('new') } : { old: [], new: [] };
+  const placedApart = apartFrom.map(({ registration: r }, n) => ({ registration: r, old: areas.old[n]!, new: areas.new[n]! }));
+  const layers = layersOf(apartFrom, registration);
 
   // diff. The tables both sheets have, cell by cell; the notes, by what they
   // say; everything else where it lies.
@@ -222,10 +232,11 @@ async function comparePage(
   const placed = { old: without(beside.old, notes.aside.old), new: without(beside.new, notes.aside.new) };
   const oldTexts = placed.old === oldVisible.texts ? allOldTexts : normalizeTexts(placed.old, params.normalize);
   const newTexts = placed.new === newVisible.texts ? allNewTexts : normalizeTexts(placed.new, params.normalize);
-  const oldInNew = intoNewFrame(oldTexts, registration);
+  const oldInNew = layers.texts(oldTexts);
   // Where the alignment moved the old page, both it and the page as it was
   // are compared: not everything on a sheet moves with the drawing.
   const transformed =
+    apartFrom.length > 0 ||
     registration.scaleX !== 1 || registration.scaleY !== 1 || registration.dx !== 0 || registration.dy !== 0;
   const diff = diffText(
     oldInNew,
@@ -243,7 +254,7 @@ async function comparePage(
 
   const ruled = linesOfTables(cells.ruledAnew, tables, oldStrokes, newStrokes, registration, params);
   const { old: oldLines, new: newLines } = ruled.left;
-  const oldStrokesInNew = strokesIntoNewFrame(oldLines, registration);
+  const oldStrokesInNew = layers.strokes(oldLines);
   const strokeDiff = diffStrokes(
     oldStrokesInNew,
     newLines,
@@ -252,7 +263,7 @@ async function comparePage(
     {
       original: transformed ? oldLines : oldStrokesInNew,
       known: rulesIntoNewFrame(ruled.rules, registration),
-      texts: { old: transformed ? intoNewFrame(allOldTexts, registration) : allOldTexts, new: allNewTexts },
+      texts: { old: transformed ? layers.texts(allOldTexts) : allOldTexts, new: allNewTexts },
     },
   );
   if (strokeDiff.gate !== null) {
@@ -274,7 +285,17 @@ async function comparePage(
   const base = { page: pageIndex, target: 'text' as const, count: 1 };
   const titled = withTitles(cells, diff, notes.items, { old: oldTexts, new: newTexts }, registration);
   const drafts: Draft[] = titled.items.map((item) => ({ page: pageIndex, ...item, review: unreviewed() }));
-  for (const item of titled.notes) drafts.push({ page: pageIndex, ...item, review: unreviewed(), ...tableOf(item.oldBox, item.newBox) });
+  // A figure that stands elsewhere is one item, whatever is in it: that has
+  // items of its own only where it changed. Framed is what both sheets have of
+  // it, so that the two frames are round the same thing.
+  for (const { registration: r, same } of apartFrom) {
+    const { old: oldBox, new: newBox } = same;
+    const scale = Math.round(meanScale(r) * 1000) / 1000;
+    drafts.push({ ...base, target: 'stroke', kind: 'moved', count: same.lines, figure: { scale, texts: same.texts.length }, oldValue: null, newValue: null, oldBox, newBox, oldAttrs: null, newAttrs: null, review: unreviewed(), at: newBox });
+  }
+  const wentAlong = (item: (typeof titled.notes)[number]) =>
+    item.kind === 'moved' && !item.relaid && !item.parts && item.oldBox && item.newBox && apartFrom.some((figure, n) => onBothSides(figure.registration, placedApart[n]!, item.oldBox!, item.newBox!, 2 * params.align.inlierTolerance));
+  for (const item of titled.notes) if (!wentAlong(item)) drafts.push({ page: pageIndex, ...item, review: unreviewed(), ...tableOf(item.oldBox, item.newBox) });
   for (const [i, j] of diff.changed) {
     drafts.push({
       ...base,
@@ -347,6 +368,7 @@ async function comparePage(
     moved: [...notes.told.moved, ...diff.moved.map(([i, j]) => [oldInNew[i]!, newTexts[j]!] as const)],
   };
   const lines = withoutUnderlines(untold(strokeDiff.changes, cells.put, params), told, { old: oldStrokesInNew, new: newLines }, params);
+  const backFrom = layers.back(oldLines, oldStrokesInNew);
   for (const group of groupStrokeChanges(lines, params.strokes)) {
     drafts.push({
       page: pageIndex,
@@ -356,7 +378,7 @@ async function comparePage(
       ...(group.oldCount === undefined ? {} : { oldCount: group.oldCount }),
       oldValue: null,
       newValue: null,
-      oldBox: group.was && unregisterRect(registration, group.was),
+      oldBox: group.was && unregisterRect(backFrom(group.was), group.was),
       newBox: group.now,
       oldAttrs: null,
       newAttrs: null,
@@ -373,24 +395,30 @@ async function comparePage(
     registerRect(registration, { x: 0, y: 0, ...oldSize }),
   );
   const grid = { ...rasterGrid(bounds, params.residual), x: bounds.x, y: bounds.y };
-  const [oldPixels, newPixels] = await Promise.all([
+  const oldAs = (r: Registration) =>
     older.rasterize(
       {
         pageIndex: oldPage,
-        scale: grid.scale * registration.scaleX,
-        scaleY: grid.scale * registration.scaleY,
-        x: (bounds.x - registration.dx) / registration.scaleX,
-        y: (bounds.y - registration.dy) / registration.scaleY,
+        scale: grid.scale * r.scaleX,
+        scaleY: grid.scale * r.scaleY,
+        x: (bounds.x - r.dx) / r.scaleX,
+        y: (bounds.y - r.dy) / r.scaleY,
       },
       grid.width,
       grid.height,
-    ),
+    );
+  const [oldAll, newPixels] = await Promise.all([
+    oldAs(registration),
     newer.rasterize(
       { pageIndex: newPage, scale: grid.scale, x: bounds.x, y: bounds.y },
       grid.width,
       grid.height,
     ),
   ]);
+  // …and each figure that lies elsewhere as that was.
+  const oldPixels = apartFrom.length > 0 ? new Uint8ClampedArray(oldAll) : oldAll;
+  putApart(oldPixels, grid, registration, placedApart, 'cut');
+  for (const figure of placedApart) putApart(oldPixels, grid, registration, [figure], await oldAs(figure.registration));
   const rects: Rect[] = [...cells.rects, ...notes.rects];
   // What stayed on the sheet is drawn elsewhere in the aligned old picture:
   // that difference is accounted for as well.
@@ -427,6 +455,27 @@ async function comparePage(
   if (registration.scaleX !== 1 || registration.scaleY !== 1) {
     for (const { pts, width } of [...oldStrokesInNew, ...newLines]) if (width * grid.scale <= 1) strokes.push({ pts, width, margin: pixel });
   }
+  // The letters that are drawn as lines: where they are the same they lie about
+  // as well as lines do (see lettering.ts), and where not, that is told.
+  const layered = { registration, apart: placedApart };
+  for (const { letters, pen, text } of oldVisible.lettered) {
+    if (pen === null) continue;
+    const by = layerAt(layered, 'old', text.bbox);
+    for (const pts of letters.flat()) strokes.push({ pts: registerPoints(by, pts), width: pen.width * meanScale(by), margin: pixel });
+  }
+  for (const { letters, pen } of newVisible.lettered) if (pen !== null) for (const pts of letters.flat()) strokes.push({ pts, width: pen.width, margin: pixel });
+  // Notes are compared as the sheet lies; in a figure they are drawn as that does.
+  for (const { oldBox, newBox } of notes.items) {
+    const by = oldBox && layerAt({ registration, apart: placedApart }, 'old', oldBox);
+    if (by && by !== registration) rects.push(registerRect(by, oldBox), ...(newBox ? [newBox] : []));
+  }
+  // The lines of a figure that lies elsewhere fall on other pixels, too.
+  for (const { registration: r, old, new: now } of apartFrom) {
+    for (const { pts, width } of [...strokesIntoNewFrame([...old.strokes], r), ...now.strokes]) if (width * grid.scale <= 1) strokes.push({ pts, width, margin: pixel });
+  }
+  const cut = cutByAreas(apartFrom, placedApart, registration, { texts: allOldTexts, strokes: oldStrokes });
+  rects.push(...cut.rects);
+  for (const { pts, width } of cut.strokes) strokes.push({ pts, width, margin: pixel });
   const residual = findResidual(oldPixels, newPixels, grid, { rects, strokes, shifted }, params);
   for (const region of residual.regions) {
     drafts.push({
@@ -436,7 +485,7 @@ async function comparePage(
       count: 1,
       oldValue: null,
       newValue: null,
-      oldBox: unregisterRect(registration, region.box),
+      oldBox: unregisterRect(layerAt({ registration, apart: placedApart }, 'new', region.box), region.box),
       newBox: region.box,
       oldAttrs: null,
       newAttrs: null,
@@ -444,6 +493,15 @@ async function comparePage(
       at: region.box,
     });
   }
+
+  // Whether anything in a figure that went is told to have changed.
+  const layOf = ({ oldBox, newBox }: Draft) => {
+    const laid = { registration, apart: placedApart };
+    return newBox ? layerAt(laid, 'new', newBox) : oldBox && layerAt(laid, 'old', oldBox);
+  };
+  const lays = new Set(drafts.filter((item) => item.kind !== 'moved').map(layOf));
+  let n = 0;
+  for (const item of drafts) if (item.figure && lays.has(apartFrom[n++]!.registration)) item.figure.changed = true;
 
   const page: PageReport = {
     index: pageIndex,
@@ -453,11 +511,12 @@ async function comparePage(
     newSize,
     transform,
     registration,
+    ...(placedApart.length > 0 ? { apart: placedApart } : {}),
     alignment: { method: alignment.method, anchors: alignment.anchors, inliers: alignment.inliers },
     textCount: { old: allOldTexts.length, new: allNewTexts.length },
     strokeCount: { old: oldStrokes.length, new: newStrokes.length },
     imageShare: { old: imageShare(oldContent.images, oldSize), new: imageShare(newContent.images, newSize) },
-    pens: strokeDiff.pens,
+    pens: { ...strokeDiff.pens, widths: strokeDiff.pens.widths || unread.widths },
     throughText: strokeDiff.throughText,
     hidden: { old: oldVisible.hidden, new: newVisible.hidden },
     residual: {
@@ -471,8 +530,8 @@ async function comparePage(
   // What the places on the two sheets are called.
   const placesOn = (sheet: Drawing) => once(() => placesOf(sheet, params.where));
   const sheets = {
-    old: { size: oldSize, words: [...allOldTexts, ...wordsNoted(oldContent.noted)], lines: oldStrokes, tables: read.sheets.old.tables },
-    new: { size: newSize, words: [...allNewTexts, ...wordsNoted(newContent.noted)], lines: newStrokes, tables: read.sheets.new.tables },
+    old: { size: oldSize, words: [...allOldTexts, ...wordsNoted(notRead(oldContent, oldVisible))], lines: oldStrokes, tables: read.sheets.old.tables },
+    new: { size: newSize, words: [...allNewTexts, ...wordsNoted(notRead(newContent, newVisible))], lines: newStrokes, tables: read.sheets.new.tables },
   };
   const places = { old: placesOn(sheets.old), new: placesOn(sheets.new) };
   // In the order they are read, so that ids are stable and the list goes as
@@ -487,17 +546,29 @@ async function comparePage(
     drafts: withWhere(withRoom(ordered, newSize, allNewTexts, newStrokes, params.room), places, params.where),
     // What tells how each sheet is called, once every sheet of its file has been read (see sheetNames).
     looks: {
-      old: lookAtSheet(sheets.old, wordsUnseen(oldContent, oldSize, params)),
-      new: lookAtSheet(sheets.new, wordsUnseen(newContent, newSize, params)),
+      old: lookAtSheet({ ...sheets.old, words: wordsWritten(oldContent, oldVisible, params) }, wordsUnseen(oldContent, oldSize, params)),
+      new: lookAtSheet({ ...sheets.new, words: wordsWritten(newContent, newVisible, params) }, wordsUnseen(newContent, newSize, params)),
     },
   };
+}
+
+/** What AutoCAD noted of the letters on a sheet that was not taken for text. */
+const notRead = ({ noted }: PageContent, { lettered }: VisibleContent) => {
+  const read = new Set(lettered.map(({ saying }) => saying));
+  return noted?.filter((note) => !read.has(note));
+};
+
+/** The words of a sheet as its file has them, each kind by itself: what a sheet is called does not hang on what the other one says. */
+function wordsWritten(content: PageContent, { texts, lettered }: VisibleContent, params: PipelineParams): Word[] {
+  const drawn = new Set(lettered.map(({ text }) => text));
+  return [...normalizeTexts(texts.filter((text) => !drawn.has(text)), params.normalize), ...wordsNoted(content.noted)];
 }
 
 /**
  * What a file says is written on a sheet whose letters are drawn as shapes:
  * text that is not painted (MicroStation puts it under its plots, so that the
- * sheet can be searched). It is compared nowhere (see resolveVisibility),
- * and read only for what the sheet is called. Not on a page that is a
+ * sheet can be searched). Here it is read for what the sheet is called; for
+ * how it is compared see lettering.ts. Not on a page that is a
  * picture: there it is what a machine read off a scan, with its mistakes.
  */
 function wordsUnseen(content: Awaited<ReturnType<ExtractionDocument['extract']>>, size: { width: number; height: number }, params: PipelineParams): Word[] {

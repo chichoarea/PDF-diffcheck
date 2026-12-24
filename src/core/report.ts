@@ -1,6 +1,7 @@
 import type { FileDates } from './engine';
 import type { Rect, Similarity, Size } from './geometry';
 import { lettersOf } from './letters';
+import type { PlacedApart } from './apart';
 import type { Registration } from './registration';
 import { DEFAULT_PARAMS, type PipelineParams, type TextDiffParams } from './params';
 import { reflowOf, type Reflow } from './reflow';
@@ -71,6 +72,13 @@ export interface ChangePart {
    * nothing of it is on the new page: words that were only taken out.
    */
   span?: number;
+  /**
+   * Text that moved and was changed a little on the way: where the words of
+   * this change are in each file (the spans of the item are all of the text).
+   * The side that has none has one box of no width, where they would stand.
+   */
+  oldSpans?: PageSpan[];
+  newSpans?: PageSpan[];
 }
 
 /**
@@ -217,7 +225,8 @@ export interface ChangeItem {
    * more than one of them.
    * - A sentence that changed in several places (`count` > 1): each place.
    *   `oldValue` and `newValue` are those of the first, unless `sentence`.
-   * - Text that moved and was changed a little on the way: what changed in it.
+   * - Text that moved and was changed a little on the way: what changed in it,
+   *   each with its own `oldSpans` and `newSpans`.
    * - A list that was numbered anew (`renumbered`): each number.
    * - Several cells of a row of a table, or of its header: each cell. A row or
    *   a column put in or taken out: each of its cells that has text.
@@ -250,6 +259,14 @@ export interface ChangeItem {
    */
   relaid?: true;
   /**
+   * Page by page, a figure as a whole (target 'stroke', `kind` 'moved'): it
+   * stands elsewhere on its sheet than the rest of it does, or was made larger
+   * or smaller by `scale`. It was compared with itself, as it lies now, so what
+   * changed in it has items of its own (`changed`: there are any). `count` is
+   * how many lines of it are the same, `texts` how many texts.
+   */
+  figure?: { scale: number; texts: number; changed?: true };
+  /**
    * Where in a table the change is. A change to a table both files have
    * (target 'table'): the cells of one row are one item, like the changes of
    * one sentence, each a part with its column. Page by page also text of a
@@ -268,8 +285,8 @@ export interface ChangeItem {
   /**
    * Page by page, text or cells of a table that say something else now: where
    * on the new page the old value can stand beside the new one without
-   * covering anything. One for each of `newSpans`; without those, one for
-   * `newBox`. See room.ts.
+   * covering anything. One for each of `newSpans`, or of `parts` where these
+   * have their own places; without those, one for `newBox`. See room.ts.
    */
   room?: Room[];
   /**
@@ -302,6 +319,12 @@ export interface PageReport {
    * lines showed that the two directions were scaled a little differently.
    */
   registration: Registration;
+  /**
+   * Figures that were compared under a registration of their own, each with
+   * the areas it takes up on the old page and on the new one (see apart.ts).
+   * Not there where all of the page was compared under the one.
+   */
+  apart?: PlacedApart[];
   /**
    * How the transform was found: from `anchors` labels that occur once on
    * both pages, of which `inliers` agree with it. Where far fewer agree than
@@ -544,6 +567,16 @@ export function styleChange(
  */
 export const movedAndChanged = (item: Pick<ChangeItem, 'kind' | 'parts'>): boolean =>
   item.kind === 'moved' && item.parts !== undefined && item.parts.length > 0;
+
+/** A change with its places (see ChangePart.oldSpans). */
+export type PlacedPart = ChangePart & Required<Pick<ChangePart, 'oldSpans' | 'newSpans'>>;
+
+/**
+ * What changed in text that moved, each change with its places. None for any
+ * other item, whose own spans are the places of its changes.
+ */
+export const changesInMoved = (item: Pick<ChangeItem, 'parts'>): PlacedPart[] =>
+  (item.parts ?? []).filter((part): part is PlacedPart => part.oldSpans !== undefined && part.newSpans !== undefined);
 
 export interface Summary {
   /** 変更: added + removed + changed; for flowing text, moved as well. */

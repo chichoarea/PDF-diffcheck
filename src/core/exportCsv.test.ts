@@ -11,6 +11,8 @@ const labels: CsvLabels = {
   place: '位置',
   placeOf: ({ where }) => where?.figure ?? (where ? 'ページ右上' : ''),
   strokes: (count) => `線分 ${count}`,
+  figure: (lines, texts) => `図（線分 ${lines}本、文字 ${texts}件）`,
+  figureScaled: (percent) => `図の大きさ ${percent}%`,
   page: 'ページ',
   movedText: '移動',
   apart: (kind) => `${kind}（内容は別）`,
@@ -547,6 +549,15 @@ describe('reportToCsv', () => {
       ],
     }, labels);
     expect(lines(csv).slice(1, 3)).toEqual(['1,,,追加,,第1章 総則…3,,,未確認,', '2,,,変更,1.1 適用…2,1.1 適用範囲…2,,,未確認,']);
+  });
+
+  it('describes a figure that stands elsewhere, and how large it is now', () => {
+    const figure = (changed?: true) => item({ target: 'stroke', kind: 'moved', count: 159, figure: { scale: 1.06, texts: 3, ...(changed && { changed }) }, oldValue: null, newValue: null });
+    const csv = reportToCsv({ pages: same, items: [figure(), figure(true)] }, labels);
+    expect(lines(csv)[1]).toContain('移動のみ,図（線分 159本、文字 3件）,図（線分 159本、文字 3件）');
+    expect(lines(csv)[1]).toContain('図の大きさ 106%');
+    // Not "only": what changed in it has rows of its own.
+    expect(lines(csv)[2]).toContain('移動（内容は別）,図（');
   });
 
   it('describes strokes, pages and unexplained regions on the side they are on, 未説明 first as in the list, 移動のみ last as numbered', () => {

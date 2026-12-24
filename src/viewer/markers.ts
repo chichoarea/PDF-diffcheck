@@ -6,8 +6,9 @@ import {
   type Point,
   type Rect,
 } from '../core/geometry';
+import { layerAt } from '../core/apart';
 import { registerRect, unregisterRect } from '../core/registration';
-import { isOnPage, type ChangeItem, type ChangeKind, type ChangePart, type PageReport } from '../core/report';
+import { changesInMoved, isOnPage, type ChangeItem, type ChangeKind, type ChangePart, type PageReport } from '../core/report';
 import type { Room } from '../core/room';
 import { lineBlocks } from './lineBlocks';
 
@@ -36,8 +37,24 @@ export interface Marker {
    * be. Drawn as a caret.
    */
   caret?: boolean;
-  /** Flowing text: the box is filled lightly, like words marked with a highlighter. */
-  tint?: boolean;
+  /**
+   * Only this version has what is in the box. It is filled, and the box of a
+   * change is not: both are framed in the colour of their version, and lines
+   * that changed have no old value beside them to tell them from new ones.
+   */
+  alone?: boolean;
+  /**
+   * …which are lines that go round a good part of the page, such as the border
+   * of a sheet: only the edge is coloured, as what is in there is not new.
+   */
+  round?: boolean;
+  /**
+   * Only the other version has it: the box is where it would be. Its line is
+   * broken, or on the old page what comes there looks like what changes there.
+   */
+  absent?: boolean;
+  /** Flowing text: a thinner frame, as line stands under line. */
+  flowing?: boolean;
   /** The box is a cell of a table, with another cell right above it, not the text itself. */
   cell?: boolean;
 }
@@ -49,6 +66,19 @@ export type Side = 'old' | 'new';
 
 export const overlaps = (a: Rect, b: Rect) =>
   a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+/** Lines whose box is more of the page than this go round other things (Marker.round). */
+const ROUND_OF_PAGE = 0.05;
+
+/** The class names of a marker's frame (app.css). */
+export const frameClass = ({ flowing, absent }: Marker): string => `marker${flowing ? ' is-flowing' : ''}${absent ? ' is-absent' : ''}`;
+
+/** Whether what a frame of this kind has in it, on this side, is in this version only. */
+export const isAlone = (kind: ChangeKind, side: Side): boolean => kind === (side === 'new' ? 'added' : 'removed');
+
+/** What one of the changes in a text that moved is: words for others, put in, or taken out. */
+export const kindOfPart = ({ oldValue, newValue }: Pick<ChangePart, 'oldValue' | 'newValue'>): ChangeKind =>
+  oldValue === null ? 'added' : newValue === null ? 'removed' : 'changed';
 
 /** Where the line from the middle of a box to a point leaves the box. */
 function edgeTowards(box: Rect, { x, y }: Point): Point {
@@ -74,10 +104,15 @@ export function standsAt(item: ChangeItem, side: Side): Rect | null {
   return spans.map((span) => span.box).reduce(unionRect);
 }
 
-/** Where the box that an item has on the other side is on this one, as the pages were compared. */
-function carriedTo(side: Side, item: ChangeItem, { registration }: PageReport): Rect | null {
-  if (side === 'new') return item.oldBox && registerRect(registration, item.oldBox);
-  return item.newBox && unregisterRect(registration, item.newBox);
+/**
+ * Where the box that an item has on the other side is on this one, as the
+ * pages were compared: in a figure that was compared by itself, as that lies.
+ * The figure as a whole is shown to have gone from where it was on the sheet.
+ */
+function carriedTo(side: Side, item: ChangeItem, page: PageReport): Rect | null {
+  const by = (from: Side, box: Rect) => (item.figure ? page.registration : layerAt(page, from, box));
+  if (side === 'new') return item.oldBox && registerRect(by('old', item.oldBox), item.oldBox);
+  return item.newBox && unregisterRect(by('new', item.newBox), item.newBox);
 }
 
 /**
@@ -130,7 +165,8 @@ function placesOf(item: ChangeItem, spans: readonly { box: Rect }[], side: Side)
  * where an item has no box on this side (an addition seen on the old page, a
  * removal seen on the new page), the other side's box is carried over as the
  * pages were compared: by the registration, each direction scaled on its own.
- * A change in a table is marked cell by cell, one in a note word by word;
+ * A change in a table is marked cell by cell, one in a note word by word, and
+ * where the note went elsewhere as well, inside a frame of all of it;
  * what the other side has none of, where it would stand (see standsAt). `part`
  * gives what of an old value is not in the new one, where that is less than
  * all of it.
@@ -149,16 +185,37 @@ export function markersFor(
     return { label: oldValue, ...(short ? { short } : {}), ...(room ? { room } : {}) };
   };
 
+  const size = side === 'new' ? page.newSize : page.oldSize;
   const markers: Marker[] = [];
   for (const item of items) {
     // The same change on several pages stands at the same place on each of them.
     if (!isOnPage(item, page.index)) continue;
     if (item.kind === 'moved' && !options.showMoved) continue;
     const spans = side === 'new' ? item.newSpans : item.oldSpans;
+    const inMoved = changesInMoved(item);
+    if (spans && inMoved.length > 0) {
+      // All of the note that moved, and in it what changed.
+      const base = { id: item.id, label: null, link: null, ghost: null };
+      for (const { box } of lineBlocks(spans.map((span) => span.box), true)) markers.push({ ...base, kind: 'moved', box });
+      inMoved.forEach((part, n) => {
+        const kind = kindOfPart(part);
+        lineBlocks((side === 'new' ? part.newSpans : part.oldSpans).map((span) => span.box), true).forEach(({ box }, line) => {
+          const label = side === 'new' && kind === 'changed' && line === 0 ? labelOf(part, item.room?.[n]) : {};
+          const shape = box.width === 0 ? { caret: true } : isAlone(kind, side) ? { alone: true } : {};
+          markers.push({ ...base, kind, box, ...label, ...shape });
+        });
+      });
+      continue;
+    }
+    const where: Pick<Marker, 'alone' | 'absent'> = isAlone(item.kind, side)
+      ? { alone: true }
+      : isAlone(item.kind, side === 'new' ? 'old' : 'new')
+        ? { absent: true }
+        : {};
     if (spans && spans.length > 0) {
       for (const { box, change, at } of placesOf(item, spans, side)) {
         const label = side === 'new' && item.kind === 'changed' && change ? labelOf(change, item.room?.[at]) : { label: null };
-        const shape = box.width === 0 ? { caret: true } : isOfCells(item) ? { cell: true } : {};
+        const shape = box.width === 0 ? { caret: true } : { ...where, ...(isOfCells(item) ? { cell: true } : {}) };
         markers.push({ id: item.id, kind: item.kind, box, ...label, link: null, ghost: null, ...shape });
       }
       continue;
@@ -175,6 +232,8 @@ export function markersFor(
       // A table or a note laid out otherwise did not go from one place to the other.
       link: other && !item.table?.relaid && !item.relaid ? (side === 'new' ? linkBetween(other, box) : linkBetween(box, other)) : null,
       ghost: other,
+      ...where,
+      ...(where.alone && item.target === 'stroke' && size && box.width * box.height > ROUND_OF_PAGE * size.width * size.height ? { round: true } : {}),
     });
   }
   return markers;
@@ -201,7 +260,9 @@ export function referenceBox(item: ChangeItem, page: PageReport): Rect | null {
   const there = item.newBox ? placeOn(item, page, 'new') : page.new === null ? null : standsAt(item, 'new');
   if (there) return there;
   if (!item.oldBox) return null;
-  return page.new === null ? item.oldBox : applyToRect(page.transform, item.oldBox);
+  if (page.new === null) return item.oldBox;
+  const by = layerAt(page, 'old', item.oldBox);
+  return by === page.registration ? applyToRect(page.transform, item.oldBox) : registerRect(by, item.oldBox);
 }
 
 /** The marker at `point` (page coordinates); the smallest one if several. */

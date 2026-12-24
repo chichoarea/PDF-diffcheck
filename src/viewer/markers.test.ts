@@ -17,6 +17,12 @@ const page = (transform = { scale: 1, dx: 0, dy: 0 }): PageReport => ({
   residual: null,
 });
 
+/** A page with a figure at the bottom that was compared by itself: 100 down and half as large again. */
+const withFigure = (): PageReport => ({
+  ...page(),
+  apart: [{ registration: { scaleX: 1.5, scaleY: 1.5, dx: 0, dy: 100 }, old: [box(0, 200, 400, 200)], new: [box(0, 400, 600, 300)] }],
+});
+
 const box = (x: number, y: number, width = 30, height = 10) => ({ x, y, width, height });
 
 const item = (over: Partial<ChangeItem>): ChangeItem => ({
@@ -119,6 +125,41 @@ describe('markersFor', () => {
     expect(m!.box).toEqual({ x: 100, y: 150, width: 15, height: 5 });
   });
 
+  it('says of what only one version has that it does, on the page that has it', () => {
+    const added = item({ kind: 'added', oldValue: null, oldBox: null });
+    const removed = item({ kind: 'removed', newValue: null, newBox: null });
+    const alone = (of: ChangeItem, side: 'old' | 'new') => markersFor([of], page(), side, { showMoved: true }).map((m) => m.alone ?? false);
+    expect(alone(added, 'new')).toEqual([true]);
+    expect(alone(removed, 'old')).toEqual([true]);
+    // Where it is not, the frame is of a place, with other things in it or none.
+    expect(alone(added, 'old')).toEqual([false]);
+    expect(alone(removed, 'new')).toEqual([false]);
+    const absent = (of: ChangeItem, side: 'old' | 'new') => markersFor([of], page(), side, { showMoved: true }).map((m) => m.absent ?? false);
+    expect(absent(added, 'old')).toEqual([true]);
+    expect(absent(removed, 'new')).toEqual([true]);
+    expect(absent(added, 'new')).toEqual([false]);
+    expect(absent(removed, 'old')).toEqual([false]);
+    // What changed or moved is in both.
+    for (const side of ['old', 'new'] as const) {
+      expect(absent(item({}), side)).toEqual([false]);
+      expect(alone(item({}), side)).toEqual([false]);
+      expect(alone(item({ kind: 'moved' }), side)).toEqual([false]);
+      expect(alone(item({ kind: 'unexplained' }), side)).toEqual([false]);
+    }
+  });
+
+  it('says of lines that go round much of the page that they do, for they have not all that is in there', () => {
+    const lines = (newBox: ChangeItem['newBox'], over: Partial<ChangeItem> = {}) =>
+      markersFor([item({ kind: 'added', target: 'stroke', oldValue: null, oldBox: null, newBox, ...over })], page(), 'new', show)[0];
+    expect(lines(box(10, 10, 980, 780))).toMatchObject({ alone: true, round: true });
+    expect(lines(box(10, 10, 100, 80))).not.toHaveProperty('round');
+    // Long, but with nothing in it.
+    expect(lines(box(10, 10, 980, 4))).not.toHaveProperty('round');
+    // Text is all there is in its box, however large; and the lines of a change are not filled anyway.
+    expect(lines(box(10, 10, 980, 780), { target: 'text' })).not.toHaveProperty('round');
+    expect(lines(box(10, 10, 980, 780), { kind: 'changed' })).not.toHaveProperty('round');
+  });
+
   it('marks the same change on several pages on each of them, and on no other', () => {
     const repeated = item({ repeats: [2] });
     const on = (index: number) => ({ ...page(), index, old: index, new: index });
@@ -191,7 +232,7 @@ describe('markersFor', () => {
     it('marks where a row or a column would stand in the other file, not where it is in its own', () => {
       expect(markersFor([row], page(), 'new', show).map((marker) => marker.box)).toEqual([box(100, 140, 300, 20)]);
       expect(markersFor([row], page(), 'old', show)).toEqual([
-        { id: 'p1-1', kind: 'added', box: box(100, 120, 200, 0), label: null, link: null, ghost: null },
+        { id: 'p1-1', kind: 'added', box: box(100, 120, 200, 0), label: null, link: null, ghost: null, absent: true },
       ]);
       const column = { ...row, oldSpans: [span(box(180, 100, 0, 80))], table: { ...row.table!, part: 'column' as const } };
       expect(markersFor([column], page(), 'old', show)).toMatchObject([{ box: box(180, 100, 0, 80), caret: true }]);
@@ -297,6 +338,34 @@ describe('markersFor', () => {
         newSpans: [span(box(50, 100, 200)), span(box(50, 114, 200)), span(box(50, 128, 200))],
       });
       expect(markersFor([words], page(), 'new', show).map(({ box: { y, height }, label }) => [y, height, label])).toEqual([[100, 24, 'a'], [128, 10, 'c']]);
+    });
+
+    it('frames what changed in one that moved, inside the frame of all of it', () => {
+      const all = (y: number) => [span(box(50, y, 330)), span(box(50, y + 14, 330))];
+      const went = item({
+        sentence: true,
+        oldValue: '… 125は最小1/150 …',
+        newValue: '… 125は最小1/125 …',
+        oldBox: box(50, 100, 330, 24),
+        newBox: box(50, 300, 330, 24),
+        oldSpans: all(100),
+        newSpans: all(300),
+        parts: [
+          { oldValue: '1/150', newValue: '1/125', oldSpans: [span(box(90, 100))], newSpans: [span(box(90, 300))] },
+          { oldValue: null, newValue: '原則として', oldSpans: [span(box(120, 114, 0))], newSpans: [span(box(120, 314))] },
+        ],
+      });
+      const room = [90, 120].map((x) => ({ box: box(x, 300), free: [] }));
+      expect(markersFor([{ ...went, room }], page(), 'new', show)).toEqual([
+        { id: 'p1-1', kind: 'moved', box: box(50, 300, 330, 24), label: null, link: null, ghost: null },
+        { id: 'p1-1', kind: 'changed', box: box(90, 300), label: '1/150', room: room[0], link: null, ghost: null },
+        { id: 'p1-1', kind: 'added', box: box(120, 314), label: null, link: null, ghost: null, alone: true },
+      ]);
+      expect(markersFor([went], page(), 'old', show)).toEqual([
+        { id: 'p1-1', kind: 'moved', box: box(50, 100, 330, 24), label: null, link: null, ghost: null },
+        { id: 'p1-1', kind: 'changed', box: box(90, 100), label: null, link: null, ghost: null },
+        { id: 'p1-1', kind: 'added', box: box(120, 114, 0), label: null, link: null, ghost: null, caret: true },
+      ]);
     });
 
     it('draws no line to a note that is only broken into lines otherwise', () => {
@@ -414,5 +483,23 @@ describe('referenceBox', () => {
     const lone: PageReport = { ...page(), new: null, newSize: null };
     const removed = item({ kind: 'removed', target: 'page', newBox: null, oldBox: box(0, 0, 1000, 800) });
     expect(referenceBox(removed, lone)).toEqual(box(0, 0, 1000, 800));
+  });
+});
+
+describe('in a figure that was compared by itself', () => {
+  it('carries what only one side has over as the figure went, not as the page did', () => {
+    const added = item({ kind: 'added', oldValue: null, oldBox: null, newBox: box(150, 550, 30, 15) });
+    expect(markersFor([added], withFigure(), 'old', { showMoved: false })[0]!.box).toEqual(box(100, 300, 20, 10));
+    const removed = item({ kind: 'removed', newValue: null, oldBox: box(100, 300, 20, 10), newBox: null });
+    expect(markersFor([removed], withFigure(), 'new', { showMoved: false })[0]!.box).toEqual(box(150, 550, 30, 15));
+    expect(referenceBox(removed, withFigure())).toEqual(box(150, 550, 30, 15));
+    // Beside it, as before.
+    const beside = item({ kind: 'removed', newValue: null, oldBox: box(700, 300), newBox: null });
+    expect(markersFor([beside], withFigure(), 'new', { showMoved: false })[0]!.box).toEqual(box(700, 300));
+  });
+
+  it('shows from where the figure itself came, as the page lies', () => {
+    const whole = item({ kind: 'moved', target: 'stroke', count: 80, figure: { scale: 1.5, texts: 4 }, oldValue: null, newValue: null, oldBox: box(0, 200, 400, 200), newBox: box(0, 400, 600, 300) });
+    expect(markersFor([whole], withFigure(), 'new', { showMoved: true })[0]).toMatchObject({ kind: 'moved', box: box(0, 400, 600, 300), ghost: box(0, 200, 400, 200) });
   });
 });

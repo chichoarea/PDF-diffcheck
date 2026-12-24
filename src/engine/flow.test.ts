@@ -64,7 +64,12 @@ describe('flowing text, real PDFs', () => {
       { oldValue: 'invoice', newValue: 'statement' },
     ]);
     // …and what changed in the text that moved.
-    expect(report.items.at(-1)!.parts).toEqual([{ oldValue: 'three', newValue: 'six' }]);
+    const [part, ...others] = report.items.at(-1)!.parts!;
+    expect(others).toEqual([]);
+    expect(part).toMatchObject({ oldValue: 'three', newValue: 'six' });
+    // Its own place, in letters of 6 points: the word, not the sentences around it.
+    expect(part!.oldSpans!.map(({ page, box }) => [page, Math.round(box.width)])).toEqual([[1, 30]]);
+    expect(part!.newSpans!.map(({ page, box }) => [page, Math.round(box.width)])).toEqual([[2, 18]]);
     expect(report.items.filter((item) => item.parts)).toHaveLength(2);
     // Headers, the company's name at the foot and the page numbers are no part of the text.
     expect(report.flow!.old).toMatchObject({ headers: 2, footers: 1, pageNumbers: pair.old.length });

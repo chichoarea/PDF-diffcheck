@@ -54,6 +54,27 @@ export interface AlignParams {
    * than this share: past it, the rows of a page were set further apart.
    */
   registerStretch: number;
+  /**
+   * A figure that lies elsewhere than the sheet does (see apart): so many lines
+   * of it are the same on both sheets…
+   */
+  figureLines: number;
+  /** …both ends no further off than this (points) under its own registration… */
+  figureExact: number;
+  /** …which are at least this share of all lines in its place, on either sheet… */
+  figureShare: number;
+  /** …at least so many going another way than the rest: the rules of a table all go one way, and dashed ones are many… */
+  figureOther: number;
+  /** …all of them in one piece, nothing further than this (points) from the rest: what is strewn over a sheet is no figure… */
+  figureGap: number;
+  /** …and it is no smaller than this (points): a figure, not a letter drawn as lines. */
+  figureSize: number;
+  /** It was made no larger or smaller than so many times. */
+  figureScale: number;
+  /** What is no further from its ink than this (points) can be of it. */
+  figureReach: number;
+  /** How finely the sheet is divided among its figures (points). */
+  figureCell: number;
 }
 
 export interface TextDiffParams {
@@ -120,6 +141,15 @@ export interface VisibilityParams {
   redrawnShare: number;
   /** …each no further out of its place than this, in units of the text's size. */
   redrawnReach: number;
+  /**
+   * Text that is not painted says what the letters drawn in its place are, if
+   * at least this share of the ones on its page have letters (see lettering.ts).
+   */
+  letteredShare: number;
+  /** Its letters are no further out of its place than this, in units of its size: programs do not put it exactly there. */
+  letteredReach: number;
+  /** Letters are drawn alike if no end of a line is further off than this (points), nor than a twentieth of their size. */
+  letteredTolerance: number;
 }
 
 export interface StrokeParams {
@@ -721,6 +751,15 @@ export const DEFAULT_PARAMS: PipelineParams = {
     registerSame: 0.01,
     registerMinPoints: 12,
     registerStretch: 0.05,
+    figureLines: 24,
+    figureOther: 6,
+    figureGap: 14,
+    figureExact: 0.25,
+    figureShare: 0.7,
+    figureSize: 40,
+    figureScale: 2.5,
+    figureReach: 20,
+    figureCell: 4,
   },
   text: {
     positionTolerance: 0.5,
@@ -741,6 +780,9 @@ export const DEFAULT_PARAMS: PipelineParams = {
     sheetShare: 0.9,
     redrawnShare: 0.5,
     redrawnReach: 0.15,
+    letteredShare: 0.5,
+    letteredReach: 0.35,
+    letteredTolerance: 0.25,
   },
   strokes: {
     positionTolerance: 0.25,

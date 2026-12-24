@@ -1,6 +1,6 @@
 import { center, containsPoint, unionRect, type Rect, type Size } from './geometry';
 import type { RoomParams } from './params';
-import { isRestyled, type ChangeItem } from './report';
+import { changesInMoved, isRestyled, type ChangeItem } from './report';
 import { strokeBounds, type StrokeEntity } from './strokes';
 
 /**
@@ -101,7 +101,7 @@ const INSET = 2;
  * is for it (see ChangeItem.room). A cell has it around its text, up to its
  * rules; one with no text any more has all of it.
  */
-export function withRoom<T extends Pick<ChangeItem, 'kind' | 'target' | 'oldValue' | 'newValue' | 'newBox' | 'newSpans' | 'table'>>(
+export function withRoom<T extends Pick<ChangeItem, 'kind' | 'target' | 'oldValue' | 'newValue' | 'newBox' | 'newSpans' | 'parts' | 'table'>>(
   items: readonly T[],
   page: Size,
   texts: readonly { bbox: Rect }[],
@@ -120,6 +120,8 @@ export function withRoom<T extends Pick<ChangeItem, 'kind' | 'target' | 'oldValu
     if (kind !== 'changed') return item;
     // A note has several places, words in the lines of it (see ChangeItem.newSpans).
     if (target === 'text' && newBox && !isRestyled(item)) {
+      const inMoved = changesInMoved(item);
+      if (inMoved.length > 0) return { ...item, room: inMoved.map((part) => roomOf(part.newSpans[0]?.box ?? newBox)) };
       return { ...item, room: newSpans ? newSpans.map(({ box }) => roomOf(box)) : [roomOf(newBox)] };
     }
     const cells = target === 'table' && (table?.part === 'cell' || table?.part === 'head');

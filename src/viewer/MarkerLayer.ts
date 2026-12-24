@@ -1,6 +1,6 @@
 import type { Rect, Size } from '../core/geometry';
 import { labelSpots } from './labels';
-import { mergeOverlapping, overlaps, type Marker } from './markers';
+import { frameClass, mergeOverlapping, overlaps, type Marker } from './markers';
 import type { ViewTransform } from './viewMath';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -187,6 +187,9 @@ export class MarkerLayer {
     this.#labelsOf = [];
     const shapes: SVGElement[] = [];
     const labels: HTMLDivElement[] = [];
+    // All in one group, which is what is see-through: where two meet, or one
+    // is over the other, it is no darker.
+    const washes = svg('g', { class: 'marker-washes' });
     const page = this.#page;
 
     this.#greyGroup.replaceChildren();
@@ -202,7 +205,17 @@ export class MarkerLayer {
     }
 
     if (page) {
+      shapes.push(washes);
       for (const marker of this.#markers) {
+        if (marker.alone) {
+          washes.append(
+            svg('rect', {
+              class: marker.round ? 'marker-wash is-round' : 'marker-wash',
+              'data-kind': marker.kind,
+              ...rectAttrs(pad(marker.box)),
+            }),
+          );
+        }
         if (marker.ghost) {
           shapes.push(svg('rect', { class: 'marker-ghost', ...rectAttrs(pad(marker.ghost)) }));
         }
@@ -224,7 +237,7 @@ export class MarkerLayer {
         const frame = marker.caret
           ? svg('path', { class: 'marker-caret', 'data-kind': marker.kind, d: caretPath(marker.box) })
           : svg('rect', {
-              class: marker.tint ? 'marker is-tint' : 'marker',
+              class: frameClass(marker),
               'data-kind': marker.kind,
               ...rectAttrs(pad(marker.box)),
             });

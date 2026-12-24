@@ -1,7 +1,7 @@
 import type { Rect } from '../core/geometry';
-import type { ChangeItem, PageSpan } from '../core/report';
+import { changesInMoved, type ChangeItem, type ChangeKind, type PageSpan } from '../core/report';
 import { lineBlocks } from './lineBlocks';
-import { isOfCells, type Marker, type Side } from './markers';
+import { isAlone, isOfCells, kindOfPart, type Marker, type Side } from './markers';
 
 // What to draw on the pages of each file for the items of a flowing-text
 // Report. Pure, like markers.ts; the two files have no pages in common, so
@@ -10,7 +10,9 @@ import { isOfCells, type Marker, type Side } from './markers';
 /**
  * The markers of one file, by page (0-based). On the old pages the words
  * that were taken out are framed as removed, on the new pages the words that
- * were put in as added; moved text is marked as moved on both. Where a file
+ * were put in as added; moved text is marked as moved on both, and what
+ * changed in it on the way like any other change, inside that. Words that
+ * only one file has, and no others in their place, are `alone`. Where a file
  * has nothing of an item, a caret stands at the place: on an old page for
  * something put in there, on a new page for something taken out.
  *
@@ -24,17 +26,23 @@ export function flowMarkers(
 ): Map<number, Marker[]> {
   const pages = new Map<number, Marker[]>();
   for (const item of items) {
-    const spans = (side === 'old' ? item.oldSpans : item.newSpans) ?? [];
+    // What was there before, at the first place: of a sentence given whole,
+    // or of a list numbered anew, what its first change was.
+    const before = item.sentence || item.renumbered ? (item.parts?.[0]?.oldValue ?? null) : item.oldValue;
+    mark(item, item.kind, (side === 'old' ? item.oldSpans : item.newSpans) ?? [], before);
+    for (const part of changesInMoved(item)) mark(item, kindOfPart(part), side === 'old' ? part.oldSpans : part.newSpans, part.oldValue);
+  }
+  return pages;
+
+  /** One change, or all of a text that moved: `before` is what was there. */
+  function mark(item: ChangeItem, of: ChangeKind, spans: readonly PageSpan[], before: string | null): void {
     const byPage = new Map<number, Rect[]>();
     for (const span of spans) {
       const lines = byPage.get(span.page);
       if (lines) lines.push(span.box);
       else byPage.set(span.page, [span.box]);
     }
-    let labelled = !(options.labels && side === 'new' && item.kind === 'changed');
-    // What was there before, at the first place: of a sentence given whole,
-    // or of a list numbered anew, what its first change was.
-    const before = item.sentence || item.renumbered ? (item.parts?.[0]?.oldValue ?? null) : item.oldValue;
+    let labelled = !(options.labels && side === 'new' && of === 'changed');
     for (const [page, lines] of byPage) {
       let markers = pages.get(page);
       if (!markers) pages.set(page, (markers = []));
@@ -44,17 +52,26 @@ export function flowMarkers(
           markers.push({ ...base, kind: side === 'old' ? 'added' : 'removed', caret: true });
           continue;
         }
-        const kind =
-          item.kind === 'moved' ? 'moved' : side === 'old' ? 'removed' : item.kind === 'changed' ? 'changed' : 'added';
-        markers.push({ ...base, kind, label: labelled ? null : before, tint: true, ...(isOfCells(item) ? { cell: true } : {}) });
+        const kind = of === 'moved' ? 'moved' : side === 'old' ? 'removed' : of === 'changed' ? 'changed' : 'added';
+        markers.push({
+          ...base,
+          kind,
+          label: labelled ? null : before,
+          flowing: true,
+          ...(isAlone(of, side) ? { alone: true } : {}),
+          ...(isOfCells(item) ? { cell: true } : {}),
+        });
         labelled = true;
       }
     }
   }
-  return pages;
 }
 
-/** Where to go to see an item: its first place in each file, if it has one there. */
+/**
+ * Where to go to see an item: its first place in each file, if it has one
+ * there; of text that moved and changed, where it changed first.
+ */
 export function flowFocus(item: ChangeItem): { old: PageSpan | null; new: PageSpan | null } {
-  return { old: item.oldSpans?.[0] ?? null, new: item.newSpans?.[0] ?? null };
+  const [first] = changesInMoved(item);
+  return { old: first?.oldSpans[0] ?? item.oldSpans?.[0] ?? null, new: first?.newSpans[0] ?? item.newSpans?.[0] ?? null };
 }

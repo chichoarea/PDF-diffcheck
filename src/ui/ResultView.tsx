@@ -220,6 +220,7 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, back, o
         new: report.new,
         transform: report.transform,
         registration: report.registration,
+        apart: report.apart,
       }
     : { index: shown, ...pairs[shown]!, transform: IDENTITY, registration: uniform(IDENTITY) };
 

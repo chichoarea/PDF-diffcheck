@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import type { PdfDocument } from '../core/engine';
 import { IDENTITY, type Rect, type Similarity } from '../core/geometry';
 import { DEFAULT_PARAMS } from '../core/params';
+import type { PlacedApart } from '../core/apart';
 import type { Registration } from '../core/registration';
 import type { Marker } from '../viewer/markers';
 import { OverlayCompositor } from '../viewer/OverlayCompositor';
@@ -23,6 +24,8 @@ export interface PagePair {
   transform: Similarity;
   /** How they were compared (a scale for each direction): 重ね draws the old page so. */
   registration: Registration;
+  /** The figures that were compared by themselves (see apart.ts). */
+  apart?: readonly PlacedApart[] | undefined;
 }
 
 export interface PageMarks {
@@ -74,7 +77,7 @@ function contentsFor(
   if (mode === 'side') return [[oldLayer], [newLayer]];
   // 重ね: both pages composed into one picture, in the new page's frame.
   if (mode === 'overlay' && both && compositor) {
-    return [[{ source: overlaySource(oldRef, page.registration, newRef, compositor), frame: IDENTITY }]];
+    return [[{ source: overlaySource(oldRef, page.registration, newRef, compositor, page.apart), frame: IDENTITY }]];
   }
   // 単体: the new page, with the old one underneath for the Space key. A
   // page only one file has is shown as it is, in every mode.
@@ -127,7 +130,7 @@ export function Drawing(props: Props) {
 
   const { scale, dx, dy } = page.transform;
   const r = page.registration;
-  const pageKey = [mode, older, newer, page.index, page.old, page.new, scale, dx, dy, r.scaleX, r.scaleY, r.dx, r.dy];
+  const pageKey = [mode, older, newer, page.index, page.old, page.new, scale, dx, dy, r.scaleX, r.scaleY, r.dx, r.dy, page.apart];
 
   useEffect(() => {
     const viewer = viewerRef.current!;

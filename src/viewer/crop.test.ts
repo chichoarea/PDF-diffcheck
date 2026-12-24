@@ -297,4 +297,32 @@ describe('flowCropRegions', () => {
     expect(old).toBeNull();
     expect(now).toEqual({ pageIndex: 3, scale: 1, x: 56, y: 84 });
   });
+
+  it('shows where a long passage that moved changed, on the page that is on', () => {
+    const lines = (page: number) => Array.from({ length: 20 }, (_, n) => line(page, 72, 100 + 14 * n, 450));
+    const passage = item({
+      kind: 'moved',
+      oldSpans: lines(2),
+      newSpans: [...lines(3), line(4, 72, 72, 450)],
+      parts: [{ oldValue: 'three', newValue: 'six', oldSpans: [line(2, 200, 366, 30)], newSpans: [line(4, 200, 72, 20)] }],
+    });
+    const { old, new: now } = flowCropRegions(passage, PANE);
+    expect(old).toMatchObject({ pageIndex: 2, scale: 1 });
+    expect(old!.y).toBeLessThan(366);
+    expect(old!.y + PANE.height).toBeGreaterThan(376);
+    expect(now).toMatchObject({ pageIndex: 4 });
+  });
+});
+
+describe('in a figure that was compared by itself', () => {
+  it('shows the same piece of it on both sides, equally large', () => {
+    const at = page({ apart: [{ registration: { scaleX: 1.5, scaleY: 1.5, dx: 0, dy: 100 }, old: [{ x: 0, y: 200, width: 400, height: 200 }], new: [{ x: 0, y: 400, width: 600, height: 300 }] }] });
+    const pane = { width: 300, height: 150 };
+    const shown = cropRegions(item({ kind: 'added', target: 'stroke', oldValue: null, newBox: { x: 150, y: 550, width: 30, height: 15 } }), at, pane);
+    const middle = (r: { x: number; y: number; scale: number }) => [r.x + pane.width / r.scale / 2, r.y + pane.height / r.scale / 2];
+    expect(middle(shown.new!)[0]).toBeCloseTo(165);
+    expect(middle(shown.old!)[0]).toBeCloseTo(110);
+    expect(middle(shown.old!)[1]).toBeCloseTo(305);
+    expect(shown.old!.scale / shown.new!.scale).toBeCloseTo(1.5);
+  });
 });

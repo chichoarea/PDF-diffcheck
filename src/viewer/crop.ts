@@ -1,7 +1,8 @@
 import type { RenderRegion } from '../core/engine';
 import { center, unionRect, type Rect, type Size } from '../core/geometry';
-import { registerRect, unregisterRect } from '../core/registration';
-import type { ChangeItem, PageReport, PageSpan } from '../core/report';
+import { layerAt } from '../core/apart';
+import { meanScale, registerRect, unregisterRect } from '../core/registration';
+import { changesInMoved, type ChangeItem, type PageReport, type PageSpan } from '../core/report';
 import { placeOn, standsAt } from './markers';
 
 // Where the detail bar looks: a crop of the old page and one of the new page
@@ -37,7 +38,7 @@ export function cropRegions(
   // The item's place on each page; where it has none on one side, where it
   // would stand there (a row of a table), or the place of the other side
   // carried over as the pages were compared.
-  const r = page.registration;
+  const r = item.newBox ? layerAt(page, 'new', item.newBox) : item.oldBox ? layerAt(page, 'old', item.oldBox) : page.registration;
   const oldBox = standsAt(item, 'old') ?? (item.oldBox || paired ? placeOn(item, page, 'old') : null);
   const newBox = standsAt(item, 'new') ?? (item.newBox || paired ? placeOn(item, page, 'new') : null);
   const oldRect = page.old !== null ? oldBox : null;
@@ -45,7 +46,7 @@ export function cropRegions(
   if (!oldRect && !newRect) return { old: null, new: null };
 
   // One scale for both, measured in the new page's points.
-  const oldToNew = paired ? t.scale : 1;
+  const oldToNew = !paired ? 1 : r === page.registration ? t.scale : meanScale(r);
   const width = Math.max(newRect?.width ?? 0, (oldRect?.width ?? 0) * oldToNew);
   const height = Math.max(newRect?.height ?? 0, (oldRect?.height ?? 0) * oldToNew);
   const context =
@@ -74,8 +75,9 @@ export function cropRegions(
       y: startOf([rect.y, rect.height], [first.y, first.height], shownHeight),
     };
   };
-  const old = oldRect && around(oldRect, item.oldSpans, page.old!, scale * oldToNew);
-  const now = newRect && around(newRect, item.newSpans, page.new!, scale);
+  const [inMoved] = changesInMoved(item);
+  const old = oldRect && around(oldRect, inMoved?.oldSpans ?? item.oldSpans, page.old!, scale * oldToNew);
+  const now = newRect && around(newRect, inMoved?.newSpans ?? item.newSpans, page.new!, scale);
   if (isNote && old && now) {
     // Of words that are not there: the same part of the page as where they are.
     if (!item.newBox) now.x = near(registerRect(r, { ...oldRect, x: old.x }).x, newRect.x, pane.width / now.scale);
@@ -106,28 +108,39 @@ const TEXT_MIN_SCALE = 1;
 const TEXT_MAX_SCALE = 2;
 const TEXT_CONTEXT = 16;
 
-/** An item's lines on the first page it is on in a file. */
-function firstPage(spans: readonly PageSpan[] | undefined): { page: number; rect: Rect } | null {
-  const first = spans?.[0];
+/** An item's lines on one page of a file; of text that moved and changed, what changed first in it. */
+interface OnPage {
+  page: number;
+  rect: Rect;
+  changed: Rect | null;
+}
+
+/**
+ * …on the first page it is on; of text that moved and changed, on the page
+ * where `changed`, its first change, is.
+ */
+function firstPage(spans: readonly PageSpan[] | undefined, changed: PageSpan | undefined): OnPage | null {
+  const first = changed ?? spans?.[0];
   if (!first) return null;
-  const rect = spans!
+  const rect = (spans ?? [])
     .filter((span) => span.page === first.page)
     .reduce((all, span) => unionRect(all, span.box), first.box);
-  return { page: first.page, rect };
+  return { page: first.page, rect, changed: changed?.box ?? null };
 }
 
 /**
  * The same for an item of flowing text: where it is in each file, on the
  * first page it is on there; where a file has nothing of it, the place it
  * would stand at. Both at one scale. A passage that does not fit is shown
- * from its beginning.
+ * from its beginning, or as far on as it takes to see where it changed.
  */
 export function flowCropRegions(
   item: ChangeItem,
   pane: Size,
 ): { old: RenderRegion | null; new: RenderRegion | null } {
-  const older = firstPage(item.oldSpans);
-  const newer = firstPage(item.newSpans);
+  const [inMoved] = changesInMoved(item);
+  const older = firstPage(item.oldSpans, inMoved?.oldSpans[0]);
+  const newer = firstPage(item.newSpans, inMoved?.newSpans[0]);
   const width = Math.max(older?.rect.width ?? 0, newer?.rect.width ?? 0);
   const height = Math.max(older?.rect.height ?? 0, newer?.rect.height ?? 0);
   const scale = Math.min(
@@ -139,15 +152,17 @@ export function flowCropRegions(
   );
   const shownWidth = pane.width / scale;
   const shownHeight = pane.height / scale;
-  const around = (at: { page: number; rect: Rect } | null): RenderRegion | null => {
+  const around = (at: OnPage | null): RenderRegion | null => {
     if (!at) return null;
-    const { rect } = at;
+    const { rect, changed } = at;
     const c = center(rect);
+    const beginning = (from: 'x' | 'y', along: 'width' | 'height', shown: number) =>
+      changed ? startOf([rect[from], rect[along]], [changed[from], changed[along]], shown) : rect[from] - TEXT_CONTEXT;
     return {
       pageIndex: at.page,
       scale,
-      x: rect.width + 2 * TEXT_CONTEXT <= shownWidth ? c.x - shownWidth / 2 : rect.x - TEXT_CONTEXT,
-      y: rect.height + 2 * TEXT_CONTEXT <= shownHeight ? c.y - shownHeight / 2 : rect.y - TEXT_CONTEXT,
+      x: rect.width + 2 * TEXT_CONTEXT <= shownWidth ? c.x - shownWidth / 2 : beginning('x', 'width', shownWidth),
+      y: rect.height + 2 * TEXT_CONTEXT <= shownHeight ? c.y - shownHeight / 2 : beginning('y', 'height', shownHeight),
     };
   };
   return { old: around(older), new: around(newer) };

@@ -762,6 +762,60 @@ describe('flowChanges', () => {
       });
     });
 
+    describe('says where each of the changes in it is, on both sides', () => {
+      const at = (text: string, words: string, from = 0) => {
+        const start = text.indexOf(words, from);
+        return partOf(side(text).stream.runs[0]!, start, start + words.length);
+      };
+      const partOfMove = (was: string, is: string) => {
+        const now = newer.replace(moving, moving.replace(was, is));
+        const moved = changes(older, now).filter((item) => item.kind === 'moved');
+        expect(moved).toHaveLength(1);
+        expect(moved[0]!.parts).toHaveLength(1);
+        return { part: moved[0]!.parts![0]!, now };
+      };
+
+      it('words for others', () => {
+        const { part, now } = partOfMove('moves away', 'moved away');
+        expect(part.oldSpans).toEqual([{ page: 0, box: at(older, 'moves') }]);
+        expect(part.newSpans).toEqual([{ page: 0, box: at(now, 'moved') }]);
+      });
+
+      it('words put in: on the old side, the place after the word before it', () => {
+        const { part, now } = partOfMove('moves away', 'moves (as tested) away');
+        expect(part).toMatchObject({ oldValue: null, newValue: '(as tested)' });
+        expect(part.newSpans).toEqual([{ page: 0, box: at(now, '(as tested)') }]);
+        const before = at(older, 'moves');
+        expect(part.oldSpans).toHaveLength(1);
+        expect(part.oldSpans![0]!.box.width).toBe(0);
+        expect(part.oldSpans![0]!.box.x).toBeCloseTo(before.x + before.width);
+      });
+
+      it('words taken out: on the new side, the place after the word before it', () => {
+        const had = older.replace(moving, moving.replace('moves away', 'moves (as tested) away'));
+        const [moved] = changes(had, newer).filter((item) => item.kind === 'moved');
+        const [part, ...others] = moved!.parts!;
+        expect(others).toEqual([]);
+        expect(part).toMatchObject({ oldValue: '(as tested)', newValue: null });
+        expect(part!.oldSpans).toEqual([{ page: 0, box: at(had, '(as tested)') }]);
+        const before = at(newer, 'moves');
+        expect(part!.newSpans).toHaveLength(1);
+        expect(part!.newSpans![0]!.box.width).toBe(0);
+        expect(part!.newSpans![0]!.box.x).toBeCloseTo(before.x + before.width);
+      });
+
+      it('…but before its first word where they were the first, not after the text it stands behind now', () => {
+        const longer = `(as tested) ${moving}`;
+        const start = (text: string) => ({ page: 0, box: { ...at(text, moving), width: 0 } });
+        const partsOf = (was: string, is: string) => changes(was, is).find((item) => item.kind === 'moved')!.parts!;
+        const [gone, ...rest] = partsOf(older.replace(moving, longer), newer);
+        expect(rest).toEqual([]);
+        expect(gone).toMatchObject({ oldValue: '(as tested)', newValue: null, newSpans: [start(newer)] });
+        const [come] = partsOf(older, newer.replace(moving, longer));
+        expect(come).toMatchObject({ oldValue: null, newValue: '(as tested)', oldSpans: [start(older)] });
+      });
+    });
+
     // A footnote set on another page in the other edition: short, but its
     // words stand nowhere else in either file.
     describe('that is short', () => {
@@ -818,20 +872,21 @@ describe('flowChanges', () => {
         const moved = items.filter((item) => item.kind === 'moved');
         expect(moved).toHaveLength(1);
         // What was put in is written as in any sentence: on its own, as it says enough…
-        expect(moved[0]!.parts).toEqual([{ oldValue: null, newValue: '(as tested)' }]);
+        expect(moved[0]!.parts).toMatchObject([{ oldValue: null, newValue: '(as tested)' }]);
         // …or with the word it stands before, if it is a word or two.
         const tested = changes(
           list(`(ア)${alpha}`, `(イ)${panel}`, `(ウ)${bravo}`, `(エ)${delta}`),
           list(`(ア)${alpha}`, `(イ)${bravo}`, `(ウ)${delta}`, `(エ)${panel.replace('on every runner', 'tested on every runner')}`),
         ).filter((item) => item.kind === 'moved');
-        expect(tested[0]!.parts).toEqual([{ oldValue: 'on', newValue: 'tested on' }]);
+        expect(tested[0]!.parts).toMatchObject([{ oldValue: 'on', newValue: 'tested on' }]);
       });
     });
 
     it('goes together with the sentence after it that moved along unchanged', () => {
       const two = `${moving} And this one moves along.`;
       const items = changes(`Start here. ${two} ${staying} End.`, `Start here. ${staying} ${two.replace('moves away', 'moved away')} End.`);
-      expect(items.map(({ kind, parts }) => ({ kind, parts }))).toEqual([
+      expect(items).toHaveLength(1);
+      expect(items).toMatchObject([
         { kind: 'moved', parts: [{ oldValue: 'moves', newValue: 'moved' }] },
       ]);
     });

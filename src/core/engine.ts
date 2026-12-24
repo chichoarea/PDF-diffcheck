@@ -110,6 +110,8 @@ export interface RawText extends PaintContext {
    * reaches, from 0 to 1, and its clip. `clip` is that of the first.
    */
   clips?: { from: number; to: number; clip: number }[];
+  /** It is a text by itself, and no run of a longer one: nothing beside it goes on with it. */
+  whole?: true;
 }
 
 /**
@@ -188,9 +190,9 @@ export interface PageContent {
    */
   images: Rect[];
   /**
-   * What the file says of text that is drawn as lines, where it does. It only
-   * serves to name places by (see where/place.ts); what is compared of such
-   * text is its lines.
+   * What the file says of text that is drawn as lines, where it does. Where
+   * the lines bear it out, the text is compared by it (see lettering.ts); the
+   * rest of it serves to name places by (see where/place.ts).
    */
   noted?: NotedText[];
 }
