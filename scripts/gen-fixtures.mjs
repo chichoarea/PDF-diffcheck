@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { A1, A3, Content, MM, buildPdf } from './lib/pdf-writer.mjs';
+import { coveredPairs } from './lib/covered-samples.mjs';
 import { housePair } from './lib/house-samples.mjs';
 import { readmeSamples } from './lib/readme-samples.mjs';
 import { notesPair, replottedPair, schedulePair } from './lib/sheet-samples.mjs';
@@ -192,6 +193,10 @@ const fixtures = {
   // Printed again with other pens and dashes, the tables set a little otherwise.
   'replot-old.pdf': buildPdf(replottedPair().old),
   'replot-new.pdf': buildPdf(replottedPair().new),
+  // Text under a fill that can be read all the same: a sheet drawn again over
+  // its own text, and fills the text shows through.
+  'covered-old.pdf': buildPdf(Object.values(coveredPairs()).flatMap((pair) => pair.old)),
+  'covered-new.pdf': buildPdf(Object.values(coveredPairs()).flatMap((pair) => pair.new)),
   // The plan of a house, revised in thirteen ways.
   'house-old.pdf': buildPdf(housePair().old),
   'house-new.pdf': buildPdf(housePair().new),

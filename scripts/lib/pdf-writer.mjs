@@ -22,6 +22,8 @@ const utf16Hex = (s) => {
 /** Content-stream builder. Coordinates are PDF user space: origin bottom-left, y up. */
 export class Content {
   ops = [];
+  /** The blend modes that are used, each a graphics state of the page by its name. */
+  blends = new Set();
 
   raw(op) {
     this.ops.push(op);
@@ -53,6 +55,18 @@ export class Content {
    */
   mask(x, y, w, h, [r, g, b] = [1, 1, 1]) {
     return this.raw(`q ${n(r)} ${n(g)} ${n(b)} rg ${n(x)} ${n(y)} ${n(w)} ${n(h)} re f Q`);
+  }
+  /**
+   * Draws `draw(this)` in a blend mode, "Darken" or "Multiply": what is under
+   * it shows through, as under a highlighter.
+   * @param {string} mode
+   * @param {(c: Content) => void} draw
+   */
+  blended(mode, draw) {
+    this.blends.add(mode);
+    this.raw(`q /${mode} gs`);
+    draw(this);
+    return this.raw('Q');
   }
   /**
    * A gray raster image, written into the content stream itself. `gray` holds
@@ -238,13 +252,15 @@ export function buildPdf(pages, { layers = [], userPassword, ownerPassword, info
   pages.forEach((page, i) => {
     const plain = page.content.toString();
     const stream = lock ? binary(lock.apply(firstPage + i * 2 + 1, bytesOf(plain))) : plain;
+    const blends = [...(page.content.blends ?? [])].map((mode) => `/${mode} << /BM /${mode} >>`);
+    const states = blends.length > 0 ? ` /ExtGState << ${blends.join(' ')} >>` : '';
     const rotate = page.rotate ? ` /Rotate ${page.rotate}` : '';
     const own = str(firstPage + i * 2);
     const noted = page.notes?.map(({ title, says, box }) => `<< /Type /Annot /Subtype /Square /F 64 /Rect [${box.map(n).join(' ')}] /T ${own(title)} /Contents ${own(says)} >>`);
     const annotations = noted ? ` /Annots [${noted.join(' ')}]` : '';
     objects.push(
       `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${n(page.width)} ${n(page.height)}]${rotate}${annotations} ` +
-        `/Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 7 0 R /F4 8 0 R >>${properties} >> /Contents ${firstPage + i * 2 + 1} 0 R >>`,
+        `/Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 7 0 R /F4 8 0 R >>${properties}${states} >> /Contents ${firstPage + i * 2 + 1} 0 R >>`,
     );
     objects.push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
   });

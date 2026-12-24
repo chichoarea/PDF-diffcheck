@@ -75,6 +75,11 @@ interface State {
   dashPhase: number;
   textMode: number;
   clip: number;
+  /** What is painted lets what is under it show: a blend mode, a soft mask. */
+  blended: boolean;
+  masked: boolean;
+  /** Where in the painting order the group began that lets what is under it show; 0 outside of one. */
+  groupFrom: number;
   /** Where text goes on, as pdf.js has it (canvas.js, 6.5): in the space of this matrix… */
   textMatrix: Matrix;
   /** …where its line begins, and where the next character does. */
@@ -140,6 +145,9 @@ export function interpretOperators(
     dashPhase: 0,
     textMode: 0,
     clip: -1,
+    blended: false,
+    masked: false,
+    groupFrom: 0,
     textMatrix: IDENTITY,
     lineX: 0,
     lineY: 0,
@@ -376,6 +384,7 @@ export function interpretOperators(
     const filled = fills.has(paint) && state.fill !== TRANSPARENT;
     if (subpaths.length > 0 && (stroked || filled)) {
       const scale = lengthScale();
+      const hidesFrom = state.blended || state.masked ? order : state.groupFrom;
       paths.push({
         subpaths,
         stroke: stroked
@@ -388,7 +397,7 @@ export function interpretOperators(
             }
           : null,
         fill: filled
-          ? { color: state.fill, alpha: state.fillAlpha, evenOdd: evenOddFills.has(paint) }
+          ? { color: state.fill, alpha: state.fillAlpha, evenOdd: evenOddFills.has(paint), ...(hidesFrom > 0 && { hidesFrom }) }
           : null,
         ...context(),
       });
@@ -403,6 +412,8 @@ export function interpretOperators(
       if (key === 'LW') state.lineWidth = value as number;
       else if (key === 'CA') state.strokeAlpha = value as number;
       else if (key === 'ca') state.fillAlpha = value as number;
+      else if (key === 'BM') state.blended = value !== 'source-over';
+      else if (key === 'SMask') state.masked = Boolean(value);
       else if (key === 'D') {
         const [dash, phase] = value as [number[], number];
         state.dash = dash;
@@ -571,7 +582,12 @@ export function interpretOperators(
         break;
       case ops.beginGroup: {
         save();
-        const group = args[0] as { bbox?: ArrayLike<number> | null; matrix?: ArrayLike<number> | null };
+        const group = args[0] as { bbox?: ArrayLike<number> | null; matrix?: ArrayLike<number> | null; smask?: unknown };
+        // It is laid over the page as one: what lets the page show through is
+        // said before it, and starts anew inside (PDF 11.6.6). A group that is
+        // itself a soft mask is not painted at all.
+        if (state.blended || state.masked || state.fillAlpha < 1 || group?.smask) state.groupFrom = order;
+        state.blended = state.masked = false;
         if (group?.bbox) clipToBox(group.bbox, group.matrix);
         break;
       }

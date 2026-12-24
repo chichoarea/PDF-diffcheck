@@ -109,6 +109,15 @@ describe('text visibility', () => {
     expect(run({ texts: [text('910', 50, 50, { order: 1 })], paths: [glass, hatch] }).texts).toHaveLength(1);
   });
 
+  it('does not hide what shows through a fill, but for what is in the same group with it', () => {
+    const through = fill(rectPath(40, 30, 60, 40), 4);
+    through.fill = { color: '#ffffb0', alpha: 1, evenOdd: false, hidesFrom: 2 };
+    const texts = [text('910', 50, 50, { order: 1 }), text('455', 50, 50, { order: 3 })];
+    const out = run({ texts, paths: [stroke([[30, 45, 110, 45]], { order: 0 }), through] });
+    expect(out.texts.map((t) => t.str)).toEqual(['910']);
+    expect(out.strokes.map((s) => s.pts)).toEqual([[30, 45, 110, 45]]);
+  });
+
   it('ignores a mask on a layer that is off, and one clipped away from the text', () => {
     const off = fill(rectPath(40, 30, 60, 40), 2, { layerOn: false });
     const clipped = fill(rectPath(40, 30, 60, 40), 3, { clip: 0 });
