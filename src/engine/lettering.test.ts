@@ -1,5 +1,5 @@
 import { OPS, PDFDateString, getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { letteredSheet } from '../../scripts/lib/lettering-samples.mjs';
 import { buildPdf } from '../../scripts/lib/pdf-writer.mjs';
 import { runPipeline } from '../core/pipeline';
@@ -34,14 +34,12 @@ const PLATE = `text|changed|PL 1/2"X 22" SQ.|PL 5/8"X 22" SQ.`;
 const isLine = (one: string) => one.startsWith('stroke|');
 
 describe('a sheet whose letters are drawn with the pen, real PDFs', () => {
-  it('reads them by what is said of them, and takes none of them for lines', async () => {
-    for (const how of ['notes', 'under'] as const) {
-      const { told, page } = await compare(letteredSheet(how), letteredSheet(how));
-      expect(told).toEqual([]);
-      expect(page.textCount).toEqual({ old: 11, new: 11 });
-      expect(page.strokeCount.old).toBeLessThan(60);
-      expect(page.residual!.unexplained).toBe(0);
-    }
+  it.each(['notes', 'under'] as const)('reads them by what is said of them, and takes none of them for lines: %s', async (how) => {
+    const { told, page } = await compare(letteredSheet(how), letteredSheet(how));
+    expect(told).toEqual([]);
+    expect(page.textCount).toEqual({ old: 11, new: 11 });
+    expect(page.strokeCount.old).toBeLessThan(60);
+    expect(page.residual!.unexplained).toBe(0);
   });
 
   it('says what changed in text that is not painted under its letters', async () => {
@@ -60,12 +58,16 @@ describe('a sheet whose letters are drawn with the pen, real PDFs', () => {
     expect(lines.every(({ newBox, oldBox }) => { const { x, y } = (newBox ?? oldBox)!; return x > 614 && x < 670 && y > 330 && y < 350; })).toBe(true);
   });
 
-  it('compares the lines where only one of the two files says what they are', async () => {
-    for (const [one, other] of [['notes', 'nothing'], ['nothing', 'notes'], ['nothing', 'under'], ['under', 'nothing']] as const) {
+  describe('where only one of the two files says what they are', () => {
+    let lines: string[] = [];
+    beforeAll(async () => {
+      lines = (await compare(letteredSheet('nothing'), letteredSheet('nothing', true))).told;
+    });
+
+    it.each([['notes', 'nothing'], ['nothing', 'notes'], ['nothing', 'under'], ['under', 'nothing']] as const)('compares the lines: %s, %s', async (one, other) => {
       expect((await compare(letteredSheet(one), letteredSheet(other))).told).toEqual([]);
-      const lines = await compare(letteredSheet('nothing'), letteredSheet('nothing', true));
-      expect((await compare(letteredSheet(one), letteredSheet(other, true))).told).toEqual(lines.told);
-    }
+      expect((await compare(letteredSheet(one), letteredSheet(other, true))).told).toEqual(lines);
+    });
   });
 
   it('reads both alike, whichever way they are said', async () => {
