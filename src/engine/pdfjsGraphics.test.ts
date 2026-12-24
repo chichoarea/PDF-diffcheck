@@ -275,6 +275,37 @@ describe('interpretOperators: clipping', () => {
   });
 });
 
+describe('interpretOperators: fills that what is under them shows through', () => {
+  const box = () => path(OPS.fill, M, 0, 0, L, 9, 0, L, 9, 9, L, 0, 9, Z);
+  const from = (list: Op[]) => run(list).paths.map((p) => p.fill!.hidesFrom);
+
+  it('says of one in a blend mode or under a soft mask that it hides nothing, until that ends', () => {
+    expect(
+      from([
+        box(),
+        [OPS.save],
+        [OPS.setGState, [['BM', 'darken']]],
+        box(),
+        [OPS.restore],
+        box(),
+        [OPS.setGState, [['SMask', { subtype: 'Alpha' }]]],
+        box(),
+        [OPS.setGState, [['SMask', false], ['BM', 'source-over']]],
+        box(),
+      ]),
+    ).toEqual([undefined, 1, undefined, 3, undefined]);
+  });
+
+  it('lets one in such a group hide only what is in the group', () => {
+    const group = (...inside: Op[]): Op[] => [[OPS.beginGroup, {}], ...inside, [OPS.endGroup]];
+    const [multiply, normal]: Op[] = [[OPS.setGState, [['BM', 'multiply']]], [OPS.setGState, [['BM', 'source-over']]]];
+    expect(from([box(), multiply!, ...group(box(), box()), normal!, ...group(box()), box()])).toEqual([undefined, 1, 1, undefined, undefined]);
+    // A group that is laid over the page half transparent; and one that is a soft mask and not painted at all.
+    expect(from([box(), [OPS.setGState, [['ca', 0.5]]], ...group([OPS.setGState, [['ca', 1]]], box())])).toEqual([undefined, 1]);
+    expect(from([box(), [OPS.beginGroup, { smask: { subtype: 'Luminosity' } }], box(), [OPS.endGroup], box()])).toEqual([undefined, 1, undefined]);
+  });
+});
+
 describe('interpretOperators: layers and text', () => {
   const layer = (id: string): Op => [OPS.beginMarkedContentProps, 'OC', { type: 'OCG', id }];
 

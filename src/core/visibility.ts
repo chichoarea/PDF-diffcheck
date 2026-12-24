@@ -11,6 +11,7 @@ import {
   type Interval,
   type Polygon,
 } from './planar';
+import { lengthOf, redrawnTexts, type CoveredText } from './redrawn';
 
 // Pipeline step 3: what can really be seen. The engine reports how each
 // object was painted; here that is judged:
@@ -19,6 +20,11 @@ import {
 //   - anything on a layer that is switched off       → not there
 //   - anything outside its clip region               → cut away
 //   - anything under an opaque fill painted later    → cut away (white masks)
+//
+// A fill that what is under it shows through hides nothing. Text under a
+// sheet that is drawn again on top of it, letter by letter, can be read and is
+// kept (see redrawn.ts); its letters are then neither lines of the drawing nor
+// masks.
 //
 // A thin filled rectangle is a line drawn another way (office software draws
 // table rules like that), and is passed on as one.
@@ -49,19 +55,19 @@ interface Outline {
 
 interface Mask extends Outline {
   order: number;
+  /** It hides nothing that was painted before this. */
+  from: number;
   clip: number;
+  subpaths: readonly Subpath[];
 }
 
 const GRID_CELL = 64;
 
 /** The place this far along a text (0 to 1), in the middle of its height. */
-function placeAlong({ bbox, angle, size }: RawText, share: number): Point {
+function placeAlong(text: RawText, share: number): Point {
+  const { bbox, angle } = text;
   const [cos, sin] = [Math.cos((angle * Math.PI) / 180), Math.sin((angle * Math.PI) / 180)];
-  const length =
-    Math.abs(cos) >= Math.abs(sin)
-      ? (bbox.width - size * Math.abs(sin)) / Math.abs(cos)
-      : (bbox.height - size * Math.abs(cos)) / Math.abs(sin);
-  const off = (share - 0.5) * length;
+  const off = (share - 0.5) * lengthOf(text);
   return { x: bbox.x + bbox.width / 2 + off * cos, y: bbox.y + bbox.height / 2 + off * sin };
 }
 
@@ -275,46 +281,52 @@ export function resolveVisibility(content: PageContent, params: VisibilityParams
       : path.subpaths.filter((subpath) => !ruleOf(subpath, params.maxRuleWidth));
     const outline = outlineOf(areas, fill.evenOdd, params.flatness);
     if (outline.polygons.length === 0) continue;
-    masks.insert(outline.bounds, { ...outline, order: path.order, clip: path.clip });
+    masks.insert(outline.bounds, { ...outline, order: path.order, from: fill.hidesFrom ?? 0, clip: path.clip, subpaths: path.subpaths });
     maskCount++;
   }
   const masksOver = (bounds: Rect, order: number): Mask[] =>
     maskCount === 0
       ? []
-      : masks.query(bounds).filter((mask) => mask.order > order && overlap(mask.bounds, bounds));
+      : masks.query(bounds).filter((mask) => mask.order > order && mask.from <= order && overlap(mask.bounds, bounds));
   const maskCovers = (mask: Mask, p: Point) =>
     pointInPolygons(p, mask.polygons, mask.evenOdd) && pointInClip(p, mask.clip);
 
   const hidden = { texts: 0, strokes: 0 };
 
   // ---- Text: kept or dropped whole ----
-  const texts: RawText[] = [];
+  const covered: CoveredText<Mask>[] = [];
+  const uncovered: RawText[] = [];
   for (const text of content.texts) {
     const { bbox } = text;
     const centre = { x: bbox.x + bbox.width / 2, y: bbox.y + bbox.height / 2 };
     const within = text.clips
       ? text.clips.some(({ from, to, clip }) => pointInClip(placeAlong(text, (from + to) / 2), clip))
       : pointInClip(centre, text.clip);
-    let visible = !text.invisible && text.layerOn && within;
-    if (visible) {
-      // Hidden only if one mask covers all of it: the middle and, a little
-      // way in, the four corners.
-      const ix = bbox.width * 0.1;
-      const iy = bbox.height * 0.1;
-      const probes = [
-        centre,
-        { x: bbox.x + ix, y: bbox.y + iy },
-        { x: bbox.x + bbox.width - ix, y: bbox.y + iy },
-        { x: bbox.x + ix, y: bbox.y + bbox.height - iy },
-        { x: bbox.x + bbox.width - ix, y: bbox.y + bbox.height - iy },
-      ];
-      visible = !masksOver(bbox, text.order).some((mask) => probes.every((p) => maskCovers(mask, p)));
-    }
-    if (visible) texts.push(text);
-    else hidden.texts++;
+    if (text.invisible || !text.layerOn || !within) continue;
+    // Hidden only if one mask covers all of it: the middle and, a little
+    // way in, the four corners.
+    const ix = bbox.width * 0.1;
+    const iy = bbox.height * 0.1;
+    const probes = [
+      centre,
+      { x: bbox.x + ix, y: bbox.y + iy },
+      { x: bbox.x + bbox.width - ix, y: bbox.y + iy },
+      { x: bbox.x + ix, y: bbox.y + bbox.height - iy },
+      { x: bbox.x + bbox.width - ix, y: bbox.y + bbox.height - iy },
+    ];
+    const covers = masksOver(bbox, text.order).filter((mask) => probes.every((p) => maskCovers(mask, p)));
+    if (covers.length > 0) covered.push({ text, covers });
+    else uncovered.push(text);
   }
+  const redrawn = redrawnTexts(covered, uncovered, content.paths, (path, at) => pointInClip(at, path.clip), params);
+  const shown = new Set([...uncovered, ...redrawn.texts]);
+  const texts = content.texts.filter((text) => shown.has(text));
+  hidden.texts = content.texts.length - texts.length;
 
   // ---- Strokes ----
+  // The letters of a text that is read are no masks: text hides no line either.
+  const isLetters = ({ subpaths }: Mask) => redrawn.letters.size > 0 && subpaths.every((subpath) => redrawn.letters.has(subpath));
+  const strokeMasksOver = (bounds: Rect, order: number) => masksOver(bounds, order).filter((mask) => !isLetters(mask));
   const strokes: VisibleStroke[] = [];
   const strokePiece = (path: RawPath, piece: PathPiece, width: number, color: string): boolean => {
     if (piece.length === 8) {
@@ -327,7 +339,7 @@ export function resolveVisibility(content: PageContent, params: VisibilityParams
         width: Math.max(...xs) - Math.min(...xs),
         height: Math.max(...ys) - Math.min(...ys),
       };
-      const over = masksOver(bounds, path.order);
+      const over = strokeMasksOver(bounds, path.order);
       const seen = samples.some(
         (p) => pointInClip(p, path.clip) && !over.some((mask) => maskCovers(mask, p)),
       );
@@ -340,7 +352,7 @@ export function resolveVisibility(content: PageContent, params: VisibilityParams
     const length = Math.hypot(b.x - a.x, b.y - a.y);
     if (length === 0) return false;
     let kept = lineInClip(a, b, path.clip, [[0, 1]]);
-    for (const mask of kept.length > 0 ? masksOver(boundsOfLine(a, b), path.order) : []) {
+    for (const mask of kept.length > 0 ? strokeMasksOver(boundsOfLine(a, b), path.order) : []) {
       const covered = lineInClip(a, b, mask.clip, insideIntervals(a, b, mask.polygons, mask.evenOdd));
       kept = subtractIntervals(kept, covered);
       if (kept.length === 0) break;
@@ -372,6 +384,7 @@ export function resolveVisibility(content: PageContent, params: VisibilityParams
     if (!stroke) continue;
     const drawn = path.layerOn && stroke.alpha > 0;
     for (const subpath of path.subpaths) {
+      if (redrawn.letters.has(subpath)) continue;
       if (!drawn) {
         hidden.strokes += subpath.length;
         continue;
@@ -391,7 +404,7 @@ export function resolveVisibility(content: PageContent, params: VisibilityParams
     const { fill } = path;
     if (!fill || path.stroke || fill.color === null || fill.alpha <= 0) continue;
     for (const subpath of path.subpaths) {
-      const rule = ruleOf(subpath, params.maxRuleWidth);
+      const rule = redrawn.letters.has(subpath) ? null : ruleOf(subpath, params.maxRuleWidth);
       if (!rule) continue;
       if (!path.layerOn || !strokePiece(path, rule.piece, rule.width, fill.color)) hidden.strokes++;
     }

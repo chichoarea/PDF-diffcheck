@@ -138,6 +138,14 @@ export interface FillStyle {
   color: string | null;
   alpha: number;
   evenOdd: boolean;
+  /**
+   * Where what is under it shows through (a blend mode, a soft mask, a group
+   * that is laid over the page like that): from which place in the painting
+   * order on it hides things all the same, which are those of its own group;
+   * its own place where it hides nothing. Undefined: it hides whatever was
+   * painted before it.
+   */
+  hidesFrom?: number;
 }
 
 /** One painted path. It may be stroked, filled, or both. */

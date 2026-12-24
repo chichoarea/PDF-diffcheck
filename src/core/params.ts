@@ -109,6 +109,17 @@ export interface VisibilityParams {
    * office software draws table rules that way.
    */
   maxRuleWidth: number;
+  /**
+   * A fill is a sheet laid over all that was written before, if it covers at
+   * least this share of it; and what is written on it is the same again, if at
+   * least this share of what it covers is drawn once more over it (see
+   * redrawn.ts).
+   */
+  sheetShare: number;
+  /** A text is drawn once more if at least this share of its characters is: where a view cuts it off, not all are. */
+  redrawnShare: number;
+  /** …each no further out of its place than this, in units of the text's size. */
+  redrawnReach: number;
 }
 
 export interface StrokeParams {
@@ -727,6 +738,9 @@ export const DEFAULT_PARAMS: PipelineParams = {
     flatness: 0.05,
     minLength: 0.05,
     maxRuleWidth: 3,
+    sheetShare: 0.9,
+    redrawnShare: 0.5,
+    redrawnReach: 0.15,
   },
   strokes: {
     positionTolerance: 0.25,
