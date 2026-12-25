@@ -14,6 +14,7 @@ import {
   type ChangeItem,
   type ChangeKind,
   type ChangePart,
+  type HistoryText,
   type Report,
   type ReviewStatus,
   type StyleChange,
@@ -75,6 +76,10 @@ export interface CsvLabels {
    * its row, its column. There where any change is in a table.
    */
   tableNames: readonly [table: string, row: string, column: string];
+  /** The headings of the columns of the change history, there where any is written (see ChangeItem.history)… */
+  history: readonly [what: string, before: string, after: string, by: string];
+  /** …and who wrote it, in the last of them. */
+  writtenBy: Record<HistoryText['by'], string>;
   /** …and what stands in that of the row for a cell of its header. */
   tableHead: string;
   /** Flowing text, and the notes of a sheet: a sentence that changed in several places; the values list each of them. */
@@ -304,6 +309,9 @@ function flowKind(item: ChangeItem, labels: CsvLabels): string {
  * cells of a table has a row for each of them, each with the number of the
  * item (see cellLines); a whole table put in or taken out has one for each of
  * its rows, to be read as the table is.
+ *
+ * Where anything is written for the change history, four columns more, right
+ * before the review: what it is, before, after, and who wrote it.
  */
 export function reportToCsv(
   report: Pick<Report, 'items' | 'pages'> & Partial<Pick<Report, 'mode' | 'flow'>>,
@@ -320,6 +328,7 @@ export function reportToCsv(
   const saysWhere = flow || report.items.some((item) => item.context !== undefined);
   const tables = report.items.some((item) => item.table);
   const places = report.items.some((item) => item.where);
+  const told = report.items.some((item) => item.history);
   // What the sheets are called on their own paper: which of these columns there are goes by the whole report too.
   const called = report.pages.map(sheetOf);
   const sheets = !flow && called.some((name) => name?.number !== undefined || name?.title !== undefined);
@@ -353,6 +362,7 @@ export function reportToCsv(
     newValue,
     ...beside(labels.changes, labels.context),
     ...(tables ? labels.tableNames : []),
+    ...(told ? labels.history : []),
     ...rest,
   ];
   const rows = [header.map(csvCell).join(',')];
@@ -375,7 +385,12 @@ export function reportToCsv(
       ...(flow ? [] : sheetCells(item)),
       ...(places ? [labels.placeOf(item)] : []),
     ];
-    const review = [labels.status[item.review.status], item.review.note];
+    const { history } = item;
+    const review = [
+      ...(history ? [history.what, history.before, history.after, labels.writtenBy[history.by]] : told ? ['', '', '', ''] : []),
+      labels.status[item.review.status],
+      item.review.note,
+    ];
     if (item.target === 'table' && item.table && (item.table.part !== 'table' || item.kind === 'added' || item.kind === 'removed')) {
       // The values say it all: the columns after them stay empty. A table of
       // contents' row of dots is written as one (see shortenLeaders).

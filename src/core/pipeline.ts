@@ -1,14 +1,18 @@
 import { cutByAreas, figuresApart, layerAt, layersOf, onBothSides, placedAreas, putApart } from './apart';
 import { imageShare } from './imageShare';
 import type { PagePair } from './align';
-import { diffStrokes, groupStrokeChanges } from './diffStrokes';
+import { diffStrokes, groupStrokeChanges, type StrokeGroup } from './diffStrokes';
 import { diffText } from './diffText';
 import { compareFlow } from './flow/compare';
 import type { ExtractionDocument, ExtractionEngine, FileDates, PageContent } from './engine';
 import { IDENTITY, unionRect, type Rect, type Similarity, type Size } from './geometry';
 import { sha256Hex } from './ingest';
 import { kindOfPage, pagesToLookAt, recognize, type FileLook } from './kind';
+import { languageOf, noLetters, tallyLetters } from './language';
 import { mistaken, type Saying } from './lettering';
+import { knownOf, readSheet, type NoteThere } from './marks/known';
+import { fillsOf } from './marks/fills';
+import { changedBefore, type ChangedIndex } from './marks/again';
 import { normalizeTexts, type TextEntity } from './normalize';
 import { compareSheetNotes } from './notes/sheet';
 import { pageSignature, pairPagesByContent, type PageSignature } from './pagePairing';
@@ -128,7 +132,8 @@ function shownUnder(r: Registration, page: { width: number; height: number }): S
   };
 }
 
-type Draft = Omit<ChangeItem, 'id'> & { at: Rect };
+/** `at`: where it is on the new page, to put them in order; `lines`: those that changed, to find the same change again. */
+type Draft = Omit<ChangeItem, 'id'> & { at: Rect; lines?: StrokeGroup['lines'] };
 
 /** How many texts and paths a page holds, seen or not. */
 const objectCount = (content: { texts: unknown[]; paths: unknown[] }) =>
@@ -142,7 +147,7 @@ async function comparePage(
   newPage: number,
   params: PipelineParams,
   warnings: string[],
-): Promise<{ page: PageReport; drafts: Draft[]; looks: { old: SheetLook; new: SheetLook } }> {
+): Promise<{ page: PageReport; drafts: Draft[]; looks: { old: SheetLook; new: SheetLook }; texts: readonly TextEntity[] }> {
   // extract → visibility → normalize
   const [oldContent, newContent] = await Promise.all([
     older.extract(oldPage),
@@ -369,7 +374,25 @@ async function comparePage(
   };
   const lines = withoutUnderlines(untold(strokeDiff.changes, cells.put, params), told, { old: oldStrokesInNew, new: newLines }, params);
   const backFrom = layers.back(oldLines, oldStrokesInNew);
+  // What the tool can say of them by itself, by the marks the sheets explain
+  // and by the notes that went (see marks/known.ts). The old sheet's marks are
+  // read as it lies in its own file, and found as it lies on the new one.
+  const oldFills = fillsOf(oldContent, params.marks);
+  const oldMarks = { lines: oldStrokes, texts: allOldTexts, fills: oldFills };
+  const marked = {
+    old: transformed
+      ? readSheet({ lines: layers.strokes(oldStrokes), texts: layers.texts(allOldTexts), fills: oldFills.map((fill) => ({ ...fill, box: registerRect(registration, fill.box) })) }, params.marks, oldMarks)
+      : readSheet(oldMarks, params.marks),
+    new: readSheet({ lines: newStrokes, texts: allNewTexts, fills: fillsOf(newContent, params.marks) }, params.marks),
+  };
+  const notesThere = drafts.flatMap(({ target, kind, oldValue, newValue, oldBox, newBox, relaid, oldAttrs, newAttrs }): NoteThere[] => {
+    if (target !== 'text' || kind === 'unexplained' || relaid) return [];
+    const old = oldBox && registerRect(layerAt({ registration, apart: placedApart }, 'old', oldBox), oldBox);
+    const size = newAttrs?.size ?? oldAttrs?.size;
+    return size === undefined ? [] : [{ kind, text: (newValue ?? oldValue)!, old, new: newBox, size }];
+  });
   for (const group of groupStrokeChanges(lines, params.strokes)) {
+    const known = knownOf({ kind: group.kind, ...group.lines }, marked, notesThere, params.marks);
     drafts.push({
       page: pageIndex,
       target: 'stroke',
@@ -382,8 +405,10 @@ async function comparePage(
       newBox: group.now,
       oldAttrs: null,
       newAttrs: null,
+      ...(known ? { known } : {}),
       review: unreviewed(),
       at: (group.now ?? group.was)!,
+      lines: group.lines,
     });
   }
 
@@ -549,6 +574,7 @@ async function comparePage(
       old: lookAtSheet({ ...sheets.old, words: wordsWritten(oldContent, oldVisible, params) }, wordsUnseen(oldContent, oldSize, params)),
       new: lookAtSheet({ ...sheets.new, words: wordsWritten(newContent, newVisible, params) }, wordsUnseen(newContent, newSize, params)),
     },
+    texts: allNewTexts,
   };
 }
 
@@ -757,6 +783,9 @@ export async function runPipeline(
     const items: ChangeItem[] = [];
     // The same change at the same place on several pages is one item (see repeats.ts).
     const repeats: RepeatIndex = new Map();
+    // Lines that changed just as others did, on any page (see marks/again.ts).
+    const changed: ChangedIndex = new Map();
+    const letters = noLetters();
     // Texts and paths per file, to tell a file that is nothing but pictures.
     const objects = { old: oldSurvey.objects, new: newSurvey.objects };
 
@@ -779,6 +808,7 @@ export async function runPipeline(
         ({ page, drafts } = compared);
         looks.old[pair.old] = compared.looks.old;
         looks.new[pair.new] = compared.looks.new;
+        tallyLetters(letters, compared.texts);
       } else {
         // A page only one file has: the whole page is one added / removed item.
         const oldSize = pair.old !== null ? oldDoc.pages[pair.old]! : null;
@@ -822,10 +852,11 @@ export async function runPipeline(
 
       // Every change of the page has its id, also one that turns out to be
       // the same change as on the pages before: ids do not depend on that.
-      const numbered = drafts.map(({ at: _at, ...item }, n) => ({
-        id: `p${index + 1}-${n + 1}`,
-        ...item,
-      }));
+      const numbered = drafts.map(({ at: _at, lines, ...item }, n) => {
+        const id = `p${index + 1}-${n + 1}`;
+        const first = lines && changedBefore(changed, id, item.kind, lines, params.marks);
+        return { id, ...item, ...(first ? { alike: first } : {}) };
+      });
       const { kept, repeated, absorbed } = takeRepeats(repeats, index, numbered, params.repeat);
 
       pages.push(page);
@@ -840,6 +871,7 @@ export async function runPipeline(
       return was || now ? { ...page, sheet: { ...(was ? { old: was } : {}), ...(now ? { new: now } : {}) } } : page;
     });
 
+    const language = languageOf(letters);
     return {
       ...head,
       createdAt: deps.now().toISOString(),
@@ -851,6 +883,7 @@ export async function runPipeline(
         new: fileReport(newInfo, newDoc, objects.new === 0),
       },
       pages: named,
+      ...(language ? { language } : {}),
       items: withRepeats(items, repeats, params.repeat),
       warnings,
     };

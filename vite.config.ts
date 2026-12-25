@@ -5,7 +5,9 @@ import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 
 // No external connections at all: everything is same-origin, and the page may
-// not talk to anything else. 'wasm-unsafe-eval' only lets pdf.js instantiate
+// not talk to anything else. The one frame it can have is public/ai.html, the
+// way out to an AI service for whoever fills one in; that has a policy of its
+// own. 'wasm-unsafe-eval' only lets pdf.js instantiate
 // its own (same-origin) image/colour decoders; it does not allow eval().
 // Workers are started from blob: URLs, which is what puts them under this
 // policy too (see src/worker/spawn.ts); the scripts they import are 'self'.
@@ -17,6 +19,7 @@ const CSP = [
   "img-src 'self' blob: data:",
   "font-src 'self' blob: data:",
   "connect-src 'self'",
+  "frame-src 'self'",
   "base-uri 'none'",
   "form-action 'none'",
 ].join('; ');

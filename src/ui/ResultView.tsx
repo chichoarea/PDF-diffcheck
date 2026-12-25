@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { pairPages } from '../core/align';
 import { countParts, sameChange, tallyChanges } from '../core/alike';
+import { draftOf } from '../core/draft';
 import type { PdfDocument } from '../core/engine';
 import { IDENTITY } from '../core/geometry';
 import { reportToCsv } from '../core/exportCsv';
@@ -23,6 +24,7 @@ import {
   type ReviewStatus,
 } from '../core/report';
 import { matchRecord } from '../core/resume';
+import { draftLanguage, languageShown, messages } from '../i18n';
 import { markedCount, type Comparison } from '../state/comparison';
 import { NO_FILTER, filterItems, isFiltered, type ListFilter, type Searchable } from '../state/listFilter';
 import { listedItems, nextUnreviewed, stepFromPage, stepItem } from '../state/navigation';
@@ -49,6 +51,8 @@ import { markersFor, referenceBox, type Side } from '../viewer/markers';
 import { EmptyBar } from './BarParts';
 import { ChangeList } from './ChangeList';
 import { DetailBar } from './DetailBar';
+import { AiDialog } from './AiDialog';
+import { drawClipping } from './clipping';
 import { downloadText } from './download';
 import { tellApart } from './fileNames';
 import { itemText, searchText, withNote } from './itemText';
@@ -58,8 +62,9 @@ import { FlowDrawing, type FlowFocusRequest, type FlowMarks } from './FlowDrawin
 import { NOT_HELD, heldIn, type Held } from './keys';
 import { PageNumber } from './PageNumber';
 import { PickedBar, SummaryBar } from './SeveralBar';
+import { useAi, type AiSettings } from './useAi';
 import { useMessages } from './useMessages';
-import { printedOf, sheetText, sheetsOfPages } from './sheetText';
+import { printedOf, sheetOfPair, sheetText, sheetsOfPages } from './sheetText';
 import { whereText } from './whereText';
 
 export interface LoadedPdf {
@@ -93,6 +98,9 @@ interface Props {
   resume: Resume | null;
   /** It was put back, or is of other files, or was said why not: it is done with. */
   onResumed: (resume: Resume) => void;
+  /** The AI service its user filled in. */
+  aiSettings: AiSettings;
+  onAiSettings: (settings: AiSettings) => void;
 }
 
 const isTyping = (target: EventTarget | null) =>
@@ -148,9 +156,23 @@ function FileName({ name, parts: [head, tail] }: { name: string; parts: [string,
 }
 
 /** States 2 and 3: the drawing right away, the list filling in page by page. */
-export function ResultView({ older, newer, ordered, mode: asked, onMode, back, other, onSwap, onNew, resume, onResumed }: Props) {
+export function ResultView({
+  older,
+  newer,
+  ordered,
+  mode: asked,
+  onMode,
+  back,
+  other,
+  onSwap,
+  onNew,
+  resume,
+  onResumed,
+  aiSettings,
+  onAiSettings,
+}: Props) {
   const t = useMessages();
-  const { comparison, review, reviewAll, exported, restore } = useComparison(older.doc.file, newer.doc.file, asked, back?.comparison);
+  const { comparison, review, reviewAll, exported, restore, take, write } = useComparison(older.doc.file, newer.doc.file, asked, back?.comparison);
   // What the tool took the files for, where it was left to find out.
   const recognized = comparison.report?.recognized ?? comparison.recognized;
   /** The tool cannot tell how to compare the files: its user is asked, and nothing is compared until then. */
@@ -823,8 +845,8 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, back, o
     const { name } = resume;
     const outcome = matchRecord(finished, resume.record);
     if (outcome.kind === 'applied') {
-      restore(outcome.reviews);
-      setResumed({ kind: 'applied', name, applied: outcome.reviews.size, missing: outcome.missing, switched: resume.switched });
+      restore(outcome.reviews, outcome.histories);
+      setResumed({ kind: 'applied', name, applied: outcome.reviews.size, written: outcome.histories.size, missing: outcome.missing, switched: resume.switched });
     } else {
       setResumed(outcome.kind === 'otherMode' ? { kind: 'otherMode', name, mode: outcome.mode } : { kind: outcome.kind, name });
     }
@@ -843,6 +865,50 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, back, o
     if (next) goTo(next);
     // Once for each record, with what this render has: not again as the list changes.
   }, [resumed]);
+
+  // AI: a service its user has a key for writes what each change is (see
+  // core/ai). Nothing of it is loaded, and nothing sent, until it is started.
+  const [aiOpen, setAiOpen] = useState(false);
+  /** How many pictures of each page are still to be drawn for it. */
+  const toDraw = useRef(new Map<number, number>());
+  const ai = useAi({
+    numberOf: (item) => numbers?.get(item.id) ?? 0,
+    language: new Intl.DisplayNames(['en'], { type: 'language' }).of(document.documentElement.lang) ?? 'English',
+    onWritten: take,
+    subjectOf: async (item, no) => {
+      const { kind, oldValue, newValue, context = null, page: at } = item;
+      const itemPage = comparison.pages[at];
+      // One that cannot be drawn is asked about in words, and the rest go on.
+      const picture = flow || !itemPage ? null : await drawClipping(item, itemPage, older.doc.display, newer.doc.display).catch(() => null);
+      const left = (toDraw.current.get(at) ?? 1) - 1;
+      toDraw.current.set(at, left);
+      // A page that is not on screen is let go of once the last of its pictures is drawn.
+      if (itemPage && left === 0 && at !== shownPage.current) {
+        if (itemPage.old !== null) older.doc.display.release(itemPage.old);
+        if (itemPage.new !== null) newer.doc.display.release(itemPage.new);
+      }
+      return { no, kind, said: itemText(item, t), place: whereText(item, t), sheet: flow ? '' : sheetOfPair(itemPage, t), oldValue, newValue, context, picture };
+    },
+  });
+  // What the tool can write by itself, in the language of the sheets; of running text it writes nothing.
+  const { pages } = comparison;
+  const written = comparison.report?.language;
+  const draft = useMemo(() => {
+    if (flow) return null;
+    const words = messages[draftLanguage(written, languageShown(t))].draft;
+    return (item: ChangeItem) => draftOf(item, pages[item.page], words);
+  }, [flow, pages, written, t]);
+  const aiEnd = ai.state.kind === 'ended' ? ai.state.end : null;
+  /** How it ended was read: in the window, or where it was said over the drawing. */
+  const [aiRead, setAiRead] = useState<typeof aiEnd>(null);
+  useEffect(() => {
+    if (aiOpen && aiEnd) setAiRead(aiEnd);
+  }, [aiOpen, aiEnd]);
+  // Once something is written, the bar has a place for it; also where that is emptied again by hand.
+  const [told, setTold] = useState(false);
+  useEffect(() => {
+    if (!told && comparison.items.some((item) => item.history)) setTold(true);
+  }, [told, comparison.items]);
 
   // The files look as if they were made for the other way of comparing: said
   // beside the list, with a way to do so. Never switched on its own. Not
@@ -902,7 +968,7 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, back, o
   const names = tellApart(older.name, newer.name);
 
   return (
-    <div className="result">
+    <div className="result" data-told={told || undefined}>
       <header className="top-bar">
         <div className="files">
           <span className="file-tag">{t.slot.old}</span>
@@ -991,6 +1057,16 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, back, o
               </button>
             ))}
           </div>
+          <button
+            type="button"
+            className="ai-button"
+            title={t.ai.hint}
+            disabled={!finished || finished.items.length === 0}
+            aria-haspopup="dialog"
+            onClick={() => setAiOpen(true)}
+          >
+            {ai.state.kind === 'running' ? t.ai.working(ai.state.done, ai.state.total) : t.ai.button}
+          </button>
           <div className="export" ref={exportRef}>
             <button
               type="button"
@@ -1077,6 +1153,19 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, back, o
             <button type="button" onClick={undo}>
               {t.list.undo}
               <kbd>{UNDO_KEYS}</kbd>
+            </button>
+          </p>
+        )}
+        {aiEnd && aiEnd !== aiRead && !aiOpen && !said && (
+          <p className="said" role="status">
+            {aiEnd.aborted ? t.ai.aborted(aiEnd.written) : t.ai.ended(aiEnd.written, aiEnd.unsure, aiEnd.failed)}
+            {aiEnd.stopped && (
+              <button type="button" onClick={() => setAiOpen(true)}>
+                {t.ai.details}
+              </button>
+            )}
+            <button type="button" onClick={() => setAiRead(aiEnd)}>
+              {t.ai.close}
             </button>
           </p>
         )}
@@ -1188,6 +1277,12 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, back, o
           older={older.doc.display}
           newer={newer.doc.display}
           onReview={annotate}
+          told={told}
+          onWrite={(id, patch) => {
+            // It stays in a list narrowed to words it no longer has.
+            setMarking({ ids: new Set([id]), filter });
+            write(id, patch);
+          }}
           onStatus={mark}
           askNote={askNote}
           onNext={goNext}
@@ -1206,6 +1301,26 @@ export function ResultView({ older, newer, ordered, mode: asked, onMode, back, o
             ) : null
           }
           onSummary={summary ? backToSummary : null}
+        />
+      )}
+      {finished && (
+        <AiDialog
+          open={aiOpen}
+          onClose={() => setAiOpen(false)}
+          settings={aiSettings}
+          onSettings={onAiSettings}
+          listed={listed}
+          narrowed={filtered}
+          pictures={!flow}
+          draft={draft}
+          onWrite={(texts) => take(texts, listed)}
+          state={ai.state}
+          onStart={(service, settings, plan) => {
+            toDraw.current = new Map();
+            for (const { page: at } of plan.ask) toDraw.current.set(at, (toDraw.current.get(at) ?? 0) + 1);
+            ai.start(service, settings, plan);
+          }}
+          onStop={ai.stop}
         />
       )}
     </div>

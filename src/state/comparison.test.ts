@@ -10,6 +10,8 @@ import {
   restoreReviews,
   setReview,
   setReviews,
+  takeHistory,
+  writeHistory,
 } from './comparison';
 
 const page = (index: number): PageReport => ({
@@ -419,5 +421,59 @@ describe('markedCount', () => {
     expect(markedCount(state)).toBe(0);
     state = setReview(setReview(state, 'p1-1', { status: 'approved' }), 'p1-3', { note: '後で' });
     expect(markedCount(state)).toBe(2);
+  });
+});
+
+describe('the change history', () => {
+  const text = { what: '柱を追加', before: 'なし', after: '柱', by: 'ai' as const };
+  const done = () => {
+    let state = applyEvent(EMPTY_COMPARISON, { type: 'page', page: page(0), items: [item('p1-1', 0), item('p1-2', 0)], repeated: [], absorbed: [] });
+    state = applyEvent(state, { type: 'page', page: page(1), items: [item('p2-1', 1)], repeated: [], absorbed: [] });
+    return applyEvent(state, { type: 'done', report: report([page(0), page(1)], [item('p1-1', 0), item('p1-2', 0), item('p2-1', 1)]) });
+  };
+
+  it('goes into the Report, and would be lost with the page', () => {
+    const before = done();
+    const state = takeHistory(before, new Map([['p1-1', text]]), before.items);
+    expect(state.report!.items[0]!.history).toEqual(text);
+    expect(state.items[0]).toBe(state.report!.items[0]);
+    expect(state.itemsByPage[0]![0]).toBe(state.items[0]);
+    expect(state.itemsByPage[1]).toBe(before.itemsByPage[1]);
+    expect(state.unsaved).toBe(true);
+    expect(markExported(state).unsaved).toBe(false);
+  });
+
+  it('stays unsaved whatever becomes of the marks', () => {
+    const before = done();
+    let state = takeHistory(before, new Map([['p1-1', text]]), before.items);
+    state = setReview(setReview(state, 'p1-2', { status: 'approved' }), 'p1-2', { status: 'unreviewed' });
+    expect(state.unsaved).toBe(true);
+  });
+
+  it('does not write over what a person wrote while the service was asked', () => {
+    const asked = done();
+    const state = writeHistory(asked, 'p1-1', { what: '自分で' });
+    const next = takeHistory(state, new Map([['p1-1', text], ['p1-2', text]]), asked.items);
+    expect(next.items[0]!.history).toEqual({ what: '自分で', before: '', after: '', by: 'person' });
+    expect(next.items[1]!.history).toEqual(text);
+    // Asked to write it again: then it does.
+    expect(takeHistory(state, new Map([['p1-1', text]]), state.items).items[0]!.history).toEqual(text);
+  });
+
+  it('is a person\'s once changed by one, and gone once emptied', () => {
+    const before = done();
+    let state = takeHistory(before, new Map([['p1-1', text]]), before.items);
+    state = writeHistory(state, 'p1-1', { after: '柱 105×105' });
+    expect(state.items[0]!.history).toEqual({ what: '柱を追加', before: 'なし', after: '柱 105×105', by: 'person' });
+    state = writeHistory(state, 'p1-1', { what: '', before: '', after: ' ' });
+    expect(state.items[0]).not.toHaveProperty('history');
+  });
+
+  it('comes back from a record as saved', () => {
+    const state = restoreReviews(done(), new Map(), new Map([['p2-1', text]]));
+    expect(state.report!.items[2]!.history).toEqual(text);
+    expect(state).toMatchObject({ unsaved: false, exported: true });
+    const written = writeHistory(done(), 'p1-1', { what: 'x' });
+    expect(restoreReviews(written, new Map(), new Map([['p2-1', text]])).unsaved).toBe(true);
   });
 });

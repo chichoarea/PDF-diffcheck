@@ -35,6 +35,8 @@ const labels: CsvLabels = {
   changes: '変更箇所',
   context: '前後の文',
   pageRuns: (runs) => runs.join('・'),
+  history: ['変更内容', '変更前', '変更後', '記入'],
+  writtenBy: { tool: 'ツール', ai: 'AI', unsure: 'AI（要確認）', person: '手入力' },
   part: {
     changed: (oldValue, newValue) => `${oldValue} → ${newValue}`,
     added: (value) => `「${value}」追加`,
@@ -700,5 +702,40 @@ describe('what the sheets are called', () => {
   it('has none of these columns where no sheet says what it is called, nor in flowing text', () => {
     expect(lines(reportToCsv({ items: [item({})], pages: same }, labels))[0]).toBe('番号,旧ページ,新ページ,種別,旧,新,状態,メモ');
     expect(lines(reportToCsv({ items: [item({})], pages: sheets, mode: 'flow' }, labels))[0]).toBe('番号,旧ページ,新ページ,種別,旧,新,変更箇所,前後の文,状態,メモ');
+  });
+});
+
+describe('the change history', () => {
+  const same: PageReport[] = [{ old: 0, new: 0 } as PageReport];
+  const text = { what: '柱を追加', before: 'なし', after: '柱 105×105', by: 'ai' as const };
+
+  it('has columns of its own once anything is written, before the review', () => {
+    const items = [
+      item({ history: text, review: { status: 'approved', note: 'ok' } }),
+      item({ id: 'p1-2', history: { ...text, what: '=1+1', by: 'unsure' } }),
+      item({ id: 'p1-3', history: { ...text, by: 'person' } }),
+      item({ id: 'p1-4' }),
+      item({ id: 'p1-5', history: { ...text, by: 'tool' } }),
+    ];
+    const csv = lines(reportToCsv({ items, pages: same }, labels));
+    expect(csv[0]).toBe('番号,旧ページ,新ページ,種別,旧,新,変更内容,変更前,変更後,記入,状態,メモ');
+    expect(csv[1]).toBe('1,1,1,変更,910,1820,柱を追加,なし,柱 105×105,AI,問題なし,ok');
+    // What a model wrote is not run by Excel either.
+    expect(csv[2]).toBe("2,1,1,変更,910,1820,'=1+1,なし,柱 105×105,AI（要確認）,未確認,");
+    expect(csv[3]).toContain(',手入力,');
+    expect(csv[4]).toBe('4,1,1,変更,910,1820,,,,,未確認,');
+    expect(csv[5]).toContain(',ツール,');
+  });
+
+  it('has them for each cell of a table too, and none where nothing is written', () => {
+    const table = { caption: '柱リスト', part: 'row' as const, row: ['C1'], column: [] };
+    const parts = [
+      { oldValue: 'a', newValue: 'b', column: ['寸法'] },
+      { oldValue: 'c', newValue: 'd', column: ['主筋'] },
+    ];
+    const csv = lines(reportToCsv({ items: [item({ target: 'table', table, parts, history: text })], pages: same }, labels));
+    expect(csv[0]).toBe('番号,旧ページ,新ページ,種別,旧,新,表,行,列,変更内容,変更前,変更後,記入,状態,メモ');
+    expect(csv.slice(1, 3).every((line) => line.endsWith('柱を追加,なし,柱 105×105,AI,未確認,'))).toBe(true);
+    expect(lines(reportToCsv({ items: [item({})], pages: same }, labels))[0]).toBe('番号,旧ページ,新ページ,種別,旧,新,状態,メモ');
   });
 });

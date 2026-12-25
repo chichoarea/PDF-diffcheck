@@ -1,5 +1,6 @@
 import type { FileDates } from './engine';
 import type { Rect, Similarity, Size } from './geometry';
+import type { SheetLanguage } from './language';
 import { lettersOf } from './letters';
 import type { PlacedApart } from './apart';
 import type { Registration } from './registration';
@@ -178,6 +179,42 @@ export interface Where {
   part: { x?: 0 | 1 | 2; y?: 0 | 1 | 2 };
 }
 
+/**
+ * What a change is, in the words of a change history: what was done to what,
+ * how it was before and how it is after. Written by the tool itself where it
+ * knows (see draft.ts), by an AI service its user has asked to (see core/ai),
+ * which is sure of it or not, or by a person, who may have begun with what
+ * either of them wrote.
+ */
+export interface HistoryText {
+  what: string;
+  before: string;
+  after: string;
+  by: 'tool' | 'ai' | 'unsure' | 'person';
+}
+
+/**
+ * Page by page, of lines that changed: what there is no doubt of, told
+ * without anyone looking at the pictures (see marks/known.ts). At least one
+ * of `mark`, `shift`, `pen` and `leader` is there.
+ */
+export interface Known {
+  /**
+   * The mark there was and the mark there is, each by what the sheet itself
+   * says it is, in a table of its marks or a legend: the cells of its row.
+   * Null for the side that has none.
+   */
+  mark?: { old: string[] | null; new: string[] | null };
+  /** With `mark`: other lines inside of it changed as well. */
+  rest?: true;
+  /** The same lines, so far to the right and so far down from where they were, in points on the paper. */
+  shift?: [right: number, down: number];
+  /** The same lines at the same place, drawn with another pen: dashed now or no more, so wide before and now (points), in another colour. */
+  pen?: { dashed?: boolean; width?: [old: number, now: number]; colour?: true };
+  /** The leader of a note that was put in, taken out or moved, and what that note says. */
+  leader?: { note: string; kind: 'added' | 'removed' | 'moved' | 'changed' };
+}
+
 export interface ChangeItem {
   id: string;
   /**
@@ -294,6 +331,15 @@ export interface ChangeItem {
    * missing from a Report written before it was recorded.
    */
   where?: Where;
+  /** Of changed lines: what the tool can say of them by itself. */
+  known?: Known;
+  /**
+   * Of changed lines: the id of an item before it, on this page or another,
+   * whose lines changed just so: the same shape for the same shape.
+   */
+  alike?: string;
+  /** What it is, for the change history. Not there until it is written. */
+  history?: HistoryText;
   review: { status: ReviewStatus; note: string };
 }
 
@@ -496,6 +542,8 @@ export interface Report {
   files: { old: FileReport; new: FileReport };
   /** The pairs of pages that were compared. Empty for flowing text. */
   pages: PageReport[];
+  /** Page by page: what the sheets of the new file are written in, as far as their letters tell (see language.ts). */
+  language?: SheetLanguage;
   /** Flowing text only. */
   flow?: FlowReport;
   items: ChangeItem[];

@@ -1,9 +1,12 @@
+import type { AddressFault, FailReason } from '../core/ai/service';
+import { wayText, type DraftWords } from '../core/draft';
 import type { OpenFailure } from '../core/engine';
 import type { CsvLabels } from '../core/exportCsv';
 import {
   pageRuns,
   type ChangeKind,
   type CompareMode,
+  type HistoryText,
   type ReviewStatus,
   type SidePages,
   type StyleChange,
@@ -115,7 +118,7 @@ export const ja = {
     new: '新',
     swap: '旧版と新版を入れ替える',
     /** Asked before swapping when there are marks not saved in a record (JSON). */
-    swapDiscards: '確認の記録（JSON）に保存していない確認状態とメモは失われます。入れ替えますか？',
+    swapDiscards: '確認の記録（JSON）に保存していない確認状態やメモなどは失われます。入れ替えますか？',
     loading: '読み込み中…',
     pageCount: (n: number) => `${n} ページ`,
     /** An empty slot, once the other one has a file: what goes in it. */
@@ -661,6 +664,149 @@ export const ja = {
     /** After the name of a CSV of what is shown only: narrowed, or only without 移動のみ, as the list is to begin with. */
     shownSuffix: (narrowed: boolean): string => (narrowed ? '_絞り込み' : '_移動のみを除く'),
   },
+  /** What the tool writes of a change by itself (see core/draft.ts), in Japanese whatever the page is in where the sheets are. */
+  draft: {
+    none: 'なし',
+    there: 'あり',
+    valueChanged: '数値を変更',
+    textChanged: '文字を変更',
+    noteChanged: '注記を変更',
+    cellChanged: (row, column) => (row === '' && column === '' ? '表の内容を変更' : `表の「${[row, column].filter(Boolean).join('・')}」を変更`),
+    headChanged: '表の見出しを変更',
+    renumbered: '番号を変更',
+    added: (text) => (text === null ? '注記を追加' : `「${text}」を追加`),
+    removed: (text) => (text === null ? '注記を削除' : `「${text}」を削除`),
+    moved: (text) => (text === null ? '注記の位置を変更' : `「${text}」の位置を変更`),
+    movedChanged: '注記の位置と文言を変更',
+    relaid: (text) => `${text === null ? '注記' : `「${text}」`}の改行・字間を変更`,
+    sameWords: '（文言は同じ）',
+    resized: (text) => `${text === null ? '注記' : `「${text}」`}の文字サイズを変更`,
+    turned: (text) => `${text === null ? '注記' : `「${text}」`}の向きを変更`,
+    points: (size) => `${size} pt`,
+    degrees: (turn) => `${turn > 0 ? '右' : '左'}に ${Math.abs(turn)}° 回転`,
+    asBefore: '元の向き',
+    table: {
+      added: (name) => `表${name && `「${name}」`}を追加`,
+      removed: (name) => `表${name && `「${name}」`}を削除`,
+      moved: (name) => `表${name && `「${name}」`}の位置を変更`,
+      relaid: (name) => `表${name && `「${name}」`}のレイアウトを変更`,
+      changed: (name) => `表${name && `「${name}」`}の文字の大きさ・向きを変更`,
+    },
+    row: { added: (name) => `表の行${name && `「${name}」`}を追加`, removed: (name) => `表の行${name && `「${name}」`}を削除`, moved: (name) => `表の行${name && `「${name}」`}の位置を変更` },
+    column: { added: (name) => `表の列${name && `「${name}」`}を追加`, removed: (name) => `表の列${name && `「${name}」`}を削除`, moved: (name) => `表の列${name && `「${name}」`}の位置を変更` },
+    sheetAdded: (name) => `図面${name && `「${name}」`}を追加`,
+    sheetRemoved: (name) => `図面${name && `「${name}」`}を削除`,
+    figureMoved: '図の配置を変更',
+    figureResized: '図の大きさを変更',
+    percent: (scale) => `${Math.round(scale * 100)}%`,
+    oldPlace: '元の位置',
+    away: (way) => `元の位置から${wayText(way, ['右へ', '左へ', '下へ', '上へ'], '、')}（紙面上）`,
+    markChanged: '記号を変更',
+    markAdded: '記号を追加',
+    markRemoved: '記号を削除',
+    markMoved: (mark) => `「${mark}」の記号の位置を変更`,
+    andInside: (text) => `${text}（記号の中の線も変更）`,
+    shapeMoved: '図形の位置を変更',
+    leaderMoved: (note) => `注記「${note}」の引出線を変更`,
+    leaderAdded: (note) => `注記「${note}」の引出線を追加`,
+    leaderRemoved: (note) => `注記「${note}」の引出線を削除`,
+    toOldNote: '注記の元の位置から引き出し',
+    toNewNote: '注記の移動先から引き出し',
+    dashed: '破線',
+    solid: '実線',
+    dashesChanged: '線種を変更',
+    widthChanged: '線の太さを変更',
+    width: (mm) => `${mm.toFixed(2)} mm`,
+    cells: '／',
+    separator: ' ／ ',
+    cell: (column, value) => `${column}：${value}`,
+  } satisfies DraftWords as DraftWords,
+  /** Letting an AI service, with a key of one's own, say in words what each change is. */
+  ai: {
+    /** In the top bar; and while it is at work. */
+    button: '文を下書き',
+    working: (done: number, total: number) => `AI ${done}/${total}`,
+    hint: '変更ごとに「変更内容」「変更前」「変更後」の文を下書きします（任意）',
+    title: '変更内容の文を下書きする',
+    lead: '変更ごとに「変更内容」「変更前」「変更後」の文を作ります。文は後から直せます。この機能を使わなくても、比較や出力はすべて使えます。',
+    /** What the tool writes by itself, page by page; `shown`: only what the list shows of all there are. */
+    own: {
+      title: 'ツールで下書き',
+      what: '文字や数値の変更、位置の移動、図面の凡例にある記号の変更は、ツールだけで書けます。何も送信せず、料金もかかりません。',
+      write: (count: number, shown: boolean) => `${shown ? '表示中の ' : ''}${count} 件を書く`,
+      wrote: (count: number) => `${count} 件の文を書きました`,
+      nothing: 'ツールだけで書ける変更はありません',
+      done: 'ツールだけで書ける変更は、もう残っていません',
+    },
+    /** …and what is left to an AI, or all of it. */
+    rest: {
+      title: '残りを AI で下書き（任意）',
+      nothing: 'AI に頼む変更は残っていません。',
+      all: 'ツールで書ける分も AI に書かせる',
+    },
+    url: 'AI サービスの URL',
+    /** The end of an example, and that there is a list. */
+    urlHint: '候補から選ぶか、サービスの説明にある API の URL を貼り付けてください',
+    key: 'API キー',
+    keyHint: '保存しません。ページを閉じるか再読み込みすると消えます',
+    model: 'モデル',
+    modelHint: '画像を読めるモデルを指定してください',
+    load: '一覧を読み込む',
+    loading: '読み込み中…',
+    loaded: (count: number, pictures: boolean) => `${count} 件の候補から選べます${pictures ? '。画像を読めるモデルを選んでください' : ''}`,
+    /** What goes out, and where to (`host`; null until an address is there); of running text, no pictures. */
+    sends: (host: string | null, pictures: boolean) =>
+      `「開始」を押すと、${pictures ? '変更箇所の画像（旧・新）と文字、位置、図番・図名' : '変更箇所の文字、その前後の文、位置'}を${host === null ? '上の URL のサービス' : ` ${host} `}に送信します。PDF ファイルそのものは送信しません。料金は、そのサービスとの契約に応じてかかります。`,
+    /** How many will be written: all there are, those a narrowed list shows, those not written yet, or those the tool cannot write. */
+    scope: (count: number, which: 'all' | 'shown' | 'rest' | 'left') =>
+      count === 0
+        ? '対象の変更がありません'
+        : `${{ all: '', shown: '一覧に表示中の ', rest: 'まだ文のない ', left: 'ツールで書けない ' }[which]}${count} 件が対象です（「誤検出」は除きます）`,
+    /** Changes that are the same are asked about once. */
+    once: (count: number) => `。同じ変更はまとめるので、AI に聞くのは ${count} 件分です`,
+    again: (count: number) => `すでに文のある ${count} 件も書き直す（手で直した文も上書きします）`,
+    left: (most: number, left: number) => `1 回に ${most} 件までです。残りの ${left} 件は、終わった後にもう一度「開始」を押すと続けられます`,
+    start: '開始',
+    stop: '中止',
+    close: '閉じる',
+    progress: (done: number, total: number) => `${total} 件中 ${done} 件が終わりました。このウィンドウを閉じても続きます`,
+    ended: (written: number, unsure: number, failed: number) =>
+      written === 0
+        ? '文を作成できませんでした'
+        : `${written} 件の文を下書きしました` +
+          (unsure > 0 ? `。うち ${unsure} 件は要確認です（一覧で「?」が付いています）` : '') +
+          (failed > 0 ? `。残りの ${failed} 件は作成できませんでした` : ''),
+    aborted: (written: number) => (written === 0 ? '中止しました' : `中止しました。作成済みの ${written} 件は残っています`),
+    /** What is said over the drawing where the window is closed by then, and the button to open it. */
+    details: '詳細',
+    /** What is wrong with the address. */
+    faults: {
+      empty: 'URL を入力してください',
+      invalid: 'URL の形式が正しくありません',
+      insecure: 'http:// ではキーが暗号化されずに送られるため使えません（このパソコンの localhost は使えます）',
+    } satisfies Record<AddressFault, string>,
+    needsKey: 'API キーを入力してください',
+    needsModel: 'モデルを入力してください',
+    /** Why it was not answered… */
+    failures: {
+      key: 'API キーが認められませんでした。キーと、その権限を確認してください',
+      credit: '残高または利用枠が足りません。サービス側の契約を確認してください',
+      missing: 'URL またはモデル名が見つかりません。両方を確認してください',
+      network: '接続できませんでした。URL とネットワークを確認してください。ブラウザからの利用を許可していないサービスでは使えません',
+      busy: 'サービスが混み合っているか、回数の制限に達しました。しばらくしてからもう一度お試しください',
+      timeout: '時間内に回答がありませんでした',
+      refused: 'サービスが回答を断りました',
+      cut: '回答が途中で切れました。別のモデルをお試しください',
+      other: 'サービスがエラーを返しました。画像を読めるモデルかどうかも確認してください',
+    } satisfies Record<FailReason, string>,
+    /** …and what the service itself says of it. */
+    says: (detail: string) => `サービスからの説明：${detail}`,
+    noModels: 'モデルの一覧を読み込めませんでした。モデル名を直接入力してください',
+    /** Under the pictures of a change: the three, each beside its box, and who wrote them. */
+    fields: { what: '変更内容', before: '変更前', after: '変更後' },
+    by: { tool: 'ツールの下書き', ai: 'AI の下書き', unsure: 'AI の下書き・要確認', person: '手入力' } satisfies Record<HistoryText['by'], string>,
+    byHint: '出力した CSV の「記入」の列にも出ます',
+  },
   /**
    * Going on with a review: the data (JSON) exported last time, put in with
    * the same two PDFs. `name` is the name of that file.
@@ -669,11 +815,13 @@ export const ja = {
     /** On the empty page, once it is read: what to put in with it. */
     waiting: (name: string, old: string, now: string) =>
       `${name} を読み込みました。同じ2つのPDF（旧 ${old}、新 ${now}）を入れると、比べ終わったところで確認状態とメモが戻ります`,
-    /** `applied` items got their marks back; the changes of `missing` more were not found. */
-    applied: (name: string, applied: number, missing: number) =>
-      (applied === 0 && missing === 0
+    /** `applied` items got their marks back, `written` their text for the change history; the changes of `missing` more were not found. */
+    applied: (name: string, applied: number, written: number, missing: number) =>
+      (applied === 0 && written === 0 && missing === 0
         ? `${name} には、確認状態もメモもありませんでした`
-        : `${name} から ${applied} 件の確認状態とメモを戻しました`) +
+        : applied === 0 && written > 0
+          ? `${name} から ${written} 件の変更内容の文を戻しました`
+          : `${name} から ${applied} 件の確認状態とメモ${written > 0 ? `、${written} 件の変更内容の文` : ''}を戻しました`) +
       (missing > 0 ? `。${missing} 件は、同じ変更が見つからないため戻していません` : ''),
     /** …and the files were compared as in the record, not as they look (short name of the option). */
     switched: (way: string) => `記録に合わせて「${way}」で比べています`,
@@ -689,7 +837,7 @@ export const ja = {
   newComparison: {
     button: '新しい比較',
     /** Asked first when there are marks not saved in a record (JSON). */
-    discards: '確認の記録（JSON）に保存していない確認状態とメモは失われます。新しい比較を始めますか？',
+    discards: '確認の記録（JSON）に保存していない確認状態やメモなどは失われます。新しい比較を始めますか？',
   },
   csv: {
     header: ['番号', '旧ページ', '新ページ', '種別', '旧', '新', '状態', 'メモ'] satisfies CsvLabels['header'],
@@ -732,6 +880,9 @@ export const ja = {
     /** The headings of the columns of where in a table a change is, and what the row's says for a cell of its header. */
     tableNames: ['表', '行', '列'] satisfies CsvLabels['tableNames'],
     tableHead: '見出し',
+    /** The columns of the change history (see `ai`), and who wrote it. */
+    history: ['変更内容', '変更前', '変更後', '記入'] satisfies CsvLabels['history'],
+    writtenBy: { tool: 'ツール', ai: 'AI', unsure: 'AI（要確認）', person: '手入力' } satisfies CsvLabels['writtenBy'],
     several: (kind: string, count: number) => `${kind}（${count}か所）`,
     /** The column that says what changed in a whole sentence, in text that moved, or in the look of text that reads the same. */
     changes: '変更箇所',

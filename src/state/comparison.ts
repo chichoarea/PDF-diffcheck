@@ -1,6 +1,6 @@
 import type { PagePair } from '../core/align';
 import type { FileDates } from '../core/engine';
-import { isOnPage, pagesOf, type ChangeItem, type PageReport, type Recognized, type Report } from '../core/report';
+import { isOnPage, pagesOf, type ChangeItem, type HistoryText, type PageReport, type Recognized, type Report } from '../core/report';
 import type { PipelineEvent } from '../worker/protocol';
 
 /**
@@ -35,7 +35,7 @@ export interface Comparison {
   failed: boolean;
   /** It failed because the two texts could not be compared in the time allowed. */
   timedOut: boolean;
-  /** Something was marked (status or note) since the last export. */
+  /** Something was marked (status or note), or written for the change history, since the last export. */
   unsaved: boolean;
   /** The Report has been exported at least once. */
   exported: boolean;
@@ -171,6 +171,8 @@ export function applyEvent(state: Comparison, event: PipelineEvent): Comparison 
 type Review = ChangeItem['review'];
 
 const isMarked = (review: Review) => review.status !== 'unreviewed' || review.note !== '';
+/** There is something of the item that would be lost with the page. */
+const isWorkedOn = (item: ChangeItem) => isMarked(item.review) || item.history !== undefined;
 
 /**
  * Sets an item's review status and/or note. The Report (once there is one)
@@ -192,7 +194,33 @@ export function setReviews(state: Comparison, patches: ReadonlyMap<string, Parti
   }
   if (changed.size === 0) return state;
   const next = withItems(state, changed);
-  return { ...next, unsaved: state.exported || next.items.some((item) => isMarked(item.review)) };
+  return { ...next, unsaved: state.exported || next.items.some(isWorkedOn) };
+}
+
+/**
+ * What an AI service wrote for the change history, by the id of each item.
+ * `asked`: the items as they were when it was asked. What a person wrote of
+ * one meanwhile stays.
+ */
+export function takeHistory(state: Comparison, texts: ReadonlyMap<string, HistoryText>, asked: readonly ChangeItem[]): Comparison {
+  const then = new Map(asked.map((item) => [item.id, item.history]));
+  const changed = new Map<string, ChangeItem>();
+  for (const item of state.items) {
+    const history = texts.get(item.id);
+    if (history && item.history === then.get(item.id)) changed.set(item.id, { ...item, history });
+  }
+  return changed.size === 0 ? state : { ...withItems(state, changed), unsaved: true };
+}
+
+/** What a person writes for the change history of an item, or changes in what is there; with all three empty there is none. */
+export function writeHistory(state: Comparison, id: string, patch: Partial<Omit<HistoryText, 'by'>>): Comparison {
+  const item = state.items.find((one) => one.id === id);
+  if (!item) return state;
+  const { history: before, ...bare } = item;
+  const history: HistoryText = { what: '', before: '', after: '', ...before, ...patch, by: 'person' };
+  const isEmpty = [history.what, history.before, history.after].every((text) => text.trim() === '');
+  const next = withItems(state, new Map([[id, isEmpty ? bare : { ...item, history }]]));
+  return { ...next, unsaved: state.exported || next.items.some(isWorkedOn) };
 }
 
 /** The state with other versions of some of its items; lists none of them is in stay the same objects. */
@@ -209,20 +237,26 @@ function withItems(state: Comparison, changed: ReadonlyMap<string, ChangeItem>):
 
 /**
  * Puts back the marks of a record of an earlier review (see matchRecord), by
- * the id of each item. They are in a file already, so they count as
- * exported; marks made before the record was read, and not in it, are not.
+ * the id of each item, and what it has of the change history. They are in a
+ * file already, so they count as exported; what was marked or written before
+ * the record was read, and is not in it, is not.
  */
-export function restoreReviews(state: Comparison, reviews: ReadonlyMap<string, Review>): Comparison {
+export function restoreReviews(
+  state: Comparison,
+  reviews: ReadonlyMap<string, Review>,
+  histories: ReadonlyMap<string, HistoryText> = new Map(),
+): Comparison {
   const changed = new Map<string, ChangeItem>();
   for (const item of state.items) {
     const review = reviews.get(item.id);
-    if (review) changed.set(item.id, { ...item, review });
+    const history = histories.get(item.id);
+    if (review || history) changed.set(item.id, { ...item, ...(review && { review }), ...(history && { history }) });
   }
   const next = withItems(state, changed);
   return {
     ...next,
     exported: true,
-    unsaved: next.items.some((item) => !changed.has(item.id) && isMarked(item.review)),
+    unsaved: state.items.some((item) => (!reviews.has(item.id) && isMarked(item.review)) || (!histories.has(item.id) && item.history !== undefined)),
   };
 }
 

@@ -2,13 +2,14 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import type { PdfDocument, RenderRegion } from '../core/engine';
 import type { Size } from '../core/geometry';
 import { DEFAULT_PARAMS } from '../core/params';
-import type { ChangeItem, PageReport, ReviewStatus, SidePages } from '../core/report';
+import type { ChangeItem, HistoryText, PageReport, ReviewStatus, SidePages } from '../core/report';
 import { cropRegions, flowCropRegions } from '../viewer/crop';
 import { OverlayCompositor } from '../viewer/OverlayCompositor';
 import { flowMarkers } from '../viewer/flowMarkers';
 import { caretPath, pad } from '../viewer/MarkerLayer';
 import { cropMarks, frameClass, type Marker } from '../viewer/markers';
 import { BarTools, NoteAsk, Verdicts } from './BarParts';
+import { HistoryFields } from './HistoryFields';
 import { itemParts, itemWhole } from './itemText';
 import { isComposing } from './keys';
 import { changeToFit, cutToFit, placeToFit } from './listLine';
@@ -39,6 +40,9 @@ interface Props {
   older: Doc;
   newer: Doc;
   onReview: (id: string, patch: Partial<ChangeItem['review']>) => void;
+  /** Something is written for the change history, of this item or another: there is a place to read and write it. */
+  told: boolean;
+  onWrite: (id: string, patch: Partial<Omit<HistoryText, 'by'>>) => void;
   /** A verdict on the item, which may also move on to the next open one (see ResultView). */
   onStatus: (status: ReviewStatus) => void;
   /** Counts up when what is to be done is to be asked for: the item was just found to need something done. */
@@ -184,6 +188,8 @@ export function DetailBar({
   older,
   newer,
   onReview,
+  told,
+  onWrite,
   onStatus,
   askNote,
   onNext,
@@ -478,6 +484,7 @@ export function DetailBar({
           </p>
         )}
       </div>
+      {told && !folded && <HistoryFields key={id} history={item.history} onWrite={(patch) => onWrite(item.id, patch)} />}
       <div className="review">
         <div className="review-what">
           <div className="review-item" data-kind={item.kind} ref={itemRef}>

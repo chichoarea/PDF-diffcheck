@@ -714,7 +714,7 @@ describe('groupStrokeChanges', () => {
     const crossed = [...box(96.5, 96.5, 7, 7), line(96.5, 96.5, 103.5, 103.5), line(103.5, 96.5, 96.5, 103.5)];
     const [group, ...others] = groupStrokeChanges([...diamond.map(removed), ...crossed.map(added)], P);
     expect(others).toEqual([]);
-    expect(group).toEqual({ kind: 'changed', count: 6, oldCount: 4, was: { x: 95, y: 95, width: 10, height: 10 }, now: { x: 96.5, y: 96.5, width: 7, height: 7 } });
+    expect(group).toMatchObject({ kind: 'changed', count: 6, oldCount: 4, was: { x: 95, y: 95, width: 10, height: 10 }, now: { x: 96.5, y: 96.5, width: 7, height: 7 } });
   });
 
   it('does so for a detail that is drawn anew, a little larger', () => {
@@ -746,8 +746,8 @@ describe('groupStrokeChanges', () => {
     const faces = (x: number) => [line(x, 100, x + wide, 100), line(x, 106, x + wide, 106)];
     const window = (x: number) => [line(x, 100, x, 106), line(x + wide, 100, x + wide, 106), line(x, 102, x + wide, 102), line(x, 104, x + wide, 104)];
     const frame = { x: 100, y: 100, width: wide, height: 6 };
-    expect(groupStrokeChanges([...faces(100).map(removed), ...window(100).map(added)], P)).toEqual([{ kind: 'changed', oldCount: 2, count: 4, was: frame, now: frame }]);
-    expect(groupStrokeChanges([...window(100).map(removed), ...faces(100).map(added)], P)).toEqual([{ kind: 'changed', oldCount: 4, count: 2, was: frame, now: frame }]);
+    expect(groupStrokeChanges([...faces(100).map(removed), ...window(100).map(added)], P)).toMatchObject([{ kind: 'changed', oldCount: 2, count: 4, was: frame, now: frame }]);
+    expect(groupStrokeChanges([...window(100).map(removed), ...faces(100).map(added)], P)).toMatchObject([{ kind: 'changed', oldCount: 4, count: 2, was: frame, now: frame }]);
     // Two windows are two places, however close.
     const two = groupStrokeChanges([100, 195].flatMap((x) => [...faces(x).map(removed), ...window(x).map(added)]), P);
     expect(two.map((g) => [g.kind, g.oldCount, g.count, g.was!.x, g.now!.x])).toEqual([['changed', 2, 4, 100, 100], ['changed', 2, 4, 195, 195]]);
@@ -791,7 +791,7 @@ describe('groupStrokeChanges', () => {
   it('joins a piece that was cut off with the line that is its end now, and one that was put on with the end before it', () => {
     const piece = [line(200, 100, 290, 100), line(200, 106, 290, 106), line(290, 100, 290, 106)];
     const end = line(200, 100, 200, 106);
-    expect(groupStrokeChanges([...piece.map(removed), added(end)], P)).toEqual([
+    expect(groupStrokeChanges([...piece.map(removed), added(end)], P)).toMatchObject([
       { kind: 'changed', oldCount: 3, count: 1, was: { x: 200, y: 100, width: 90, height: 6 }, now: { x: 200, y: 100, width: 0, height: 6 } },
     ]);
     expect(groupStrokeChanges([removed(end), ...piece.map(added)], P).map((g) => [g.kind, g.oldCount, g.count])).toEqual([['changed', 1, 3]]);
@@ -813,7 +813,7 @@ describe('groupStrokeChanges', () => {
     const wall = line(0, 100, 900, 100);
     const mark = (x: number) => [line(x - 2, 96, x + 2, 96), line(x - 2, 96, x, 99.8), line(x, 99.8, x + 2, 96)];
     const groups = (to: number) => groupStrokeChanges(run([wall, ...mark(50)], [wall, ...mark(to)]).changes, P);
-    expect(groups(70)).toEqual([
+    expect(groups(70)).toMatchObject([
       { kind: 'changed', count: 3, oldCount: 3, was: { x: 48, y: 96, width: 4, height: expect.closeTo(3.8) }, now: { x: 68, y: 96, width: 4, height: expect.closeTo(3.8) } },
     ]);
     expect(groups(400).map((g) => g.kind).sort()).toEqual(['added', 'removed']);

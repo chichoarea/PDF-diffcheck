@@ -14,7 +14,7 @@ export type Resume =
 
 /** What the list says of it (see matchRecord). */
 export type ResumeNote =
-  | { kind: 'applied'; name: string; applied: number; missing: number; switched: boolean }
+  | { kind: 'applied'; name: string; applied: number; written: number; missing: number; switched: boolean }
   | { kind: 'otherFiles' | 'reversed'; name: string }
   | { kind: 'otherMode'; name: string; mode: CompareMode }
   | { kind: 'notRecord'; name: string }

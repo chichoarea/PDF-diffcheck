@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LANGUAGES, chooseLanguage, messages, withLanguage } from './index';
+import { LANGUAGES, chooseLanguage, draftLanguage, languageShown, messages, withLanguage } from './index';
 
 describe('chooseLanguage', () => {
   it('takes the language the address names', () => {
@@ -29,6 +29,19 @@ describe('chooseLanguage', () => {
     expect(chooseLanguage('', [])).toBe('en');
     // "jam" is not Japanese.
     expect(chooseLanguage('', ['jam'])).toBe('en');
+  });
+});
+
+describe('draftLanguage', () => {
+  it('goes by the sheets, and by the page where they do not tell', () => {
+    expect(draftLanguage('ja', 'zh')).toBe('ja');
+    expect(draftLanguage('en', 'ja')).toBe('en');
+    expect(draftLanguage(undefined, 'ja')).toBe('ja');
+    expect(LANGUAGES.map((shown) => draftLanguage('han', shown))).toEqual(['ja', 'zh', 'zh']);
+  });
+
+  it('knows which language some messages are in', () => {
+    expect(LANGUAGES.map((language) => languageShown(messages[language]))).toEqual(LANGUAGES);
   });
 });
 

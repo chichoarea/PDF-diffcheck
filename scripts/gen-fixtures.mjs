@@ -11,6 +11,7 @@ import { coveredPairs } from './lib/covered-samples.mjs';
 import { figureSheet } from './lib/figure-samples.mjs';
 import { letteredSheet } from './lib/lettering-samples.mjs';
 import { housePair } from './lib/house-samples.mjs';
+import { markPair } from './lib/mark-samples.mjs';
 import { readmeSamples } from './lib/readme-samples.mjs';
 import { notesPair, replottedPair, schedulePair } from './lib/sheet-samples.mjs';
 
@@ -209,6 +210,9 @@ const fixtures = {
   // The plan of a house, revised in thirteen ways.
   'house-old.pdf': buildPdf(housePair().old),
   'house-new.pdf': buildPdf(housePair().new),
+  // Posts with marks round them, and a table on the sheet that says what they are.
+  'marks-old.pdf': buildPdf(markPair().old),
+  'marks-new.pdf': buildPdf(markPair().new),
   // The plan and the contract in the pictures of the READMEs, for each language.
   ...Object.fromEntries(['ja', 'en', 'zh'].flatMap((language) => Object.entries(readmeSamples(language)).map(([name, bytes]) => [`readme-${language}-${name}.pdf`, bytes]))),
   // Nothing but pictures: compared by pixels only.

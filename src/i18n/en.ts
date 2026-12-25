@@ -1,3 +1,4 @@
+import { wayText } from '../core/draft';
 import { pageRuns, type SidePages, type StyleChange } from '../core/report';
 import { partOf, stems, type Messages } from './ja';
 
@@ -71,7 +72,7 @@ export const en: Messages = {
     old: 'Old',
     new: 'New',
     swap: 'Swap old and new',
-    swapDiscards: 'Review marks and notes not saved in a review record (JSON) will be lost. Swap anyway?',
+    swapDiscards: 'Review marks, notes and descriptions not saved in a review record (JSON) will be lost. Swap anyway?',
     loading: 'Loading…',
     pageCount: (n) => (n === 1 ? '1 page' : `${n} pages`),
     empty: (side) => `Drop the ${side} PDF`,
@@ -409,13 +410,145 @@ export const en: Messages = {
     fileName: (oldName, newName, way) => `diff_${way.toLowerCase()}_${stems(oldName, newName)}`,
     shownSuffix: (narrowed) => (narrowed ? '_filtered' : '_without_moved_only'),
   },
+  draft: {
+    none: 'None',
+    there: 'Shown',
+    valueChanged: 'Value changed',
+    textChanged: 'Text changed',
+    noteChanged: 'Note changed',
+    cellChanged: (row, column) => (row === '' && column === '' ? 'Table changed' : `Table changed at “${[row, column].filter(Boolean).join(' / ')}”`),
+    headChanged: 'Table heading changed',
+    renumbered: 'Renumbered',
+    added: (text) => (text === null ? 'Note added' : `“${text}” added`),
+    removed: (text) => (text === null ? 'Note deleted' : `“${text}” deleted`),
+    moved: (text) => (text === null ? 'Note moved' : `“${text}” moved`),
+    movedChanged: 'Note moved and reworded',
+    relaid: (text) => `${text === null ? 'Note' : `“${text}”`}: line breaks or spacing changed`,
+    sameWords: '(same wording)',
+    resized: (text) => `${text === null ? 'Note' : `“${text}”`}: text size changed`,
+    turned: (text) => `${text === null ? 'Note' : `“${text}”`} turned`,
+    points: (size) => `${size} pt`,
+    degrees: (turn) => `Turned ${Math.abs(turn)}° ${turn > 0 ? 'clockwise' : 'counterclockwise'}`,
+    asBefore: 'Original direction',
+    table: {
+      added: (name) => `Table${name && ` “${name}”`} added`,
+      removed: (name) => `Table${name && ` “${name}”`} deleted`,
+      moved: (name) => `Table${name && ` “${name}”`} moved`,
+      relaid: (name) => `Table${name && ` “${name}”`}: layout changed`,
+      changed: (name) => `Table${name && ` “${name}”`}: text size or direction changed`,
+    },
+    row: { added: (name) => `Table row${name && ` “${name}”`} added`, removed: (name) => `Table row${name && ` “${name}”`} deleted`, moved: (name) => `Table row${name && ` “${name}”`} moved` },
+    column: { added: (name) => `Table column${name && ` “${name}”`} added`, removed: (name) => `Table column${name && ` “${name}”`} deleted`, moved: (name) => `Table column${name && ` “${name}”`} moved` },
+    sheetAdded: (name) => `Sheet${name && ` “${name}”`} added`,
+    sheetRemoved: (name) => `Sheet${name && ` “${name}”`} deleted`,
+    figureMoved: 'Figure moved on the sheet',
+    figureResized: 'Figure resized',
+    percent: (scale) => `${Math.round(scale * 100)}%`,
+    oldPlace: 'Original position',
+    away: (way) => `${wayText(way, ['right', 'left', 'down', 'up'], ', ', true)} from there (on paper)`,
+    markChanged: 'Symbol changed',
+    markAdded: 'Symbol added',
+    markRemoved: 'Symbol deleted',
+    markMoved: (mark) => `Symbol “${mark}” moved`,
+    andInside: (text) => `${text} (lines inside it changed too)`,
+    shapeMoved: 'Shape moved',
+    leaderMoved: (note) => `Leader of note “${note}” changed`,
+    leaderAdded: (note) => `Leader of note “${note}” added`,
+    leaderRemoved: (note) => `Leader of note “${note}” deleted`,
+    toOldNote: 'From the old position of the note',
+    toNewNote: 'From the new position of the note',
+    dashed: 'Dashed line',
+    solid: 'Solid line',
+    dashesChanged: 'Line type changed',
+    widthChanged: 'Line weight changed',
+    width: (mm) => `${mm.toFixed(2)} mm`,
+    cells: ' / ',
+    separator: ' / ',
+    cell: (column, value) => `${column}: ${value}`,
+  },
+  ai: {
+    button: 'Draft text',
+    working: (done, total) => `AI ${done}/${total}`,
+    hint: 'Drafts “Change”, “Before” and “After” for each change (optional)',
+    title: 'Draft the descriptions',
+    lead: 'Writes “Change”, “Before” and “After” for each change. You can edit them afterwards. Comparing and exporting all work without this.',
+    own: {
+      title: 'Drafts by the tool',
+      what: 'The tool can describe changed text and values, things that moved, and symbols explained in a legend on the sheet. Nothing is sent, and it is free.',
+      write: (count, shown) => `Write ${count}${shown ? ' shown' : ''}`,
+      wrote: (count) => `${count} ${count === 1 ? 'description' : 'descriptions'} written`,
+      nothing: 'There is no change the tool can describe by itself',
+      done: 'Nothing is left that the tool can describe by itself',
+    },
+    rest: {
+      title: 'Drafts by AI for the rest (optional)',
+      nothing: 'Nothing is left for an AI.',
+      all: 'Let the AI also write what the tool can',
+    },
+    url: 'URL of the AI service',
+    urlHint: 'Pick one from the list, or paste the API URL from the service’s documentation',
+    key: 'API key',
+    keyHint: 'Not saved: it is gone when the page is closed or reloaded',
+    model: 'Model',
+    modelHint: 'Use a model that can read images',
+    load: 'Load the list',
+    loading: 'Loading…',
+    loaded: (count, pictures) =>
+      `${count} ${count === 1 ? 'model' : 'models'} to choose from${pictures ? '. Pick one that can read images' : ''}`,
+    sends: (host, pictures) =>
+      `“Start” sends ${pictures ? 'pictures of each change (old and new), its text, its place, and the sheet number and title' : 'the text of each change, the sentence it is in, and its place'} to ${host ?? 'the service at the URL above'}. The PDF files themselves are not sent. The service charges you as agreed with it.`,
+    scope: (count, which) =>
+      count === 0
+        ? 'There are no changes to describe'
+        : `The AI will describe ${count} ${count === 1 ? 'change' : 'changes'}${{ all: '', shown: ' shown in the list', rest: ' that have no description yet', left: ' that the tool cannot' }[which]} (false alarms are left out)`,
+    once: (count) => `. It is asked about identical changes only once, so about ${count}`,
+    again: (count) => `Also redo the ${count} already described (this overwrites your own edits)`,
+    left: (most, left) => `At most ${most} at a time. For the other ${left}, press “Start” again afterwards`,
+    start: 'Start',
+    stop: 'Stop',
+    close: 'Close',
+    progress: (done, total) => `${done} of ${total} done. It goes on if you close this window`,
+    ended: (written, unsure, failed) =>
+      written === 0
+        ? 'Nothing could be described'
+        : `${written} ${written === 1 ? 'change' : 'changes'} described` +
+          (unsure > 0 ? `. Please check ${unsure} of them (marked “?” in the list)` : '') +
+          (failed > 0 ? `. ${failed} could not be described` : ''),
+    aborted: (written) => (written === 0 ? 'Stopped' : `Stopped. What is written so far is kept (${written})`),
+    details: 'Details',
+    faults: {
+      empty: 'Enter the URL',
+      invalid: 'This is not a valid URL',
+      insecure: 'http:// would send the key unencrypted, so it cannot be used (except for localhost on this computer)',
+    },
+    needsKey: 'Enter the API key',
+    needsModel: 'Enter the model',
+    failures: {
+      key: 'The API key was not accepted. Check the key and what it is allowed to do',
+      credit: 'There is no credit or quota left. Check your account with the service',
+      missing: 'The URL or the model was not found. Check both',
+      network: 'Could not connect. Check the URL and your network. Services that do not allow use from a browser cannot be used',
+      busy: 'The service is busy, or its rate limit was reached. Try again in a while',
+      timeout: 'There was no answer in time',
+      refused: 'The service declined to answer',
+      cut: 'The answer was cut off. Try another model',
+      other: 'The service returned an error. Check also that the model can read images',
+    },
+    says: (detail) => `The service says: ${detail}`,
+    noModels: 'The list of models could not be loaded. Type the name of the model',
+    fields: { what: 'Change', before: 'Before', after: 'After' },
+    by: { tool: 'Tool draft', ai: 'AI draft', unsure: 'AI draft, check it', person: 'Edited by hand' },
+    byHint: 'Also in the “Written by” column of the CSV',
+  },
   resume: {
     waiting: (name, old, now) =>
       `${name} is loaded. Add the same two PDFs (old: ${old}, new: ${now}): once they are compared, the review marks and notes come back`,
-    applied: (name, applied, missing) =>
-      (applied === 0 && missing === 0
+    applied: (name, applied, written, missing) =>
+      (applied === 0 && written === 0 && missing === 0
         ? `${name} has no review marks or notes`
-        : `Restored the review marks and notes of ${applied} ${applied === 1 ? 'change' : 'changes'} from ${name}`) +
+        : applied === 0 && written > 0
+          ? `Restored the descriptions of ${written} ${written === 1 ? 'change' : 'changes'} from ${name}`
+          : `Restored the review marks and notes of ${applied} ${applied === 1 ? 'change' : 'changes'}${written > 0 ? `, and the descriptions of ${written},` : ''} from ${name}`) +
       (missing > 0 ? `. ${missing} more could not be restored: their changes were not found` : ''),
     switched: (way) => `Compared as “${way}”, as in the record`,
     switchedTo: (way) => `They will be compared as “${way}”, as in the record`,
@@ -429,7 +562,7 @@ export const en: Messages = {
   },
   newComparison: {
     button: 'New comparison',
-    discards: 'Review marks and notes not saved in a review record (JSON) will be lost. Start a new comparison?',
+    discards: 'Review marks, notes and descriptions not saved in a review record (JSON) will be lost. Start a new comparison?',
   },
   csv: {
     header: ['No.', 'Old page', 'New page', 'Type', 'Old', 'New', 'Status', 'Note'],
@@ -462,6 +595,8 @@ export const en: Messages = {
     relaid: 'Layout changed',
     tableNames: ['Table', 'Row', 'Column'],
     tableHead: 'Heading',
+    history: ['Change', 'Before', 'After', 'Written by'],
+    writtenBy: { tool: 'Tool', ai: 'AI', unsure: 'AI (check)', person: 'Person' },
     several: (kind, count) => `${kind} (${count} places)`,
     changes: 'What changed',
     context: 'In the sentence',

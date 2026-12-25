@@ -1,3 +1,4 @@
+import type { SheetLanguage } from '../core/language';
 import { en } from './en';
 import { ja, type Messages } from './ja';
 import { zh } from './zh';
@@ -47,6 +48,20 @@ export function chooseLanguage(search: string, preferred: readonly string[]): La
   }
   return 'en';
 }
+
+/**
+ * What the tool writes of the changes goes with the drawing, and so is in its
+ * language, as far as the sheets tell it and there are words for it; else in
+ * that of the page, `shown`. Han characters without kana are Chinese, but a
+ * sheet may have so few words that Japanese ones have no kana either.
+ */
+export function draftLanguage(sheets: SheetLanguage | undefined, shown: Language): Language {
+  if (sheets === 'han') return shown === 'en' ? 'zh' : shown;
+  return sheets ?? shown;
+}
+
+/** Which language these messages are in. */
+export const languageShown = (t: Messages): Language => LANGUAGES.find((language) => messages[language] === t)!;
 
 /** The address with the language written into it; the rest of it stays. */
 export function withLanguage(href: string, language: Language): string {
