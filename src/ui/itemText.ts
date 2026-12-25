@@ -480,12 +480,13 @@ export function searchText(item: ChangeItem, t: Messages): string {
 
 /**
  * What a search looks in for an item: what searchText gives, which stays
- * the same as long as the item does, and its note as it is now, written as
- * the reviewer goes.
+ * the same as long as the item does, and what is written of it as the review
+ * goes on: its note, and its text for the change history.
  */
 export function withNote(own: string, item: ChangeItem): string {
-  const note = searchKey(item.review.note);
-  return note === '' ? own : `${own}\u0000${note}`;
+  const { history } = item;
+  const written = [item.review.note, ...(history ? [history.what, history.before, history.after] : [])].map(searchKey);
+  return [own, ...written.filter((text) => text !== '')].join('\u0000');
 }
 
 /** How large a figure is now, of what it was, in percent; null where that is the same but for the rounding of a plot. */

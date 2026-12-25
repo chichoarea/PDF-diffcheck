@@ -44,6 +44,16 @@ Page breaks don't matter here. If someone adds a sentence and everything after i
 
 <p align="center"><sub>The red triangle is where a sentence was taken out.</sub></p>
 
+## Draft the descriptions (optional)
+
+Press "Draft text" at the top of the results to write what changed, what it was before and what it is now, for each item. You can edit the text on the page, and it goes into the CSV.
+
+On drawings, the tool writes changed text and values, things that moved, and symbols explained in a legend on the same sheet. That is free, and nothing is sent anywhere.
+
+If you have an API key for OpenAI, Anthropic, Google or a similar service, an AI can draft the rest. If you use it, pictures of the changed places, their text and position, and the sheet number and title go to the service you entered. The PDFs themselves are not sent. Your key isn't saved and is gone once you close the tab. The service charges you as usual.
+
+These are drafts. Always check them against the drawing.
+
 ## How to use it
 
 1. Open [the page](https://chichoarea.github.io/PDF-diffcheck/) and drop in both PDFs. If old and new are the wrong way round, press ⇄.

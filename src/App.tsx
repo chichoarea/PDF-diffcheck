@@ -11,6 +11,7 @@ import { bothReady, initialSlots, orderingSlotsReducer, planDrop, type SlotIndex
 import { newerByName } from './core/fileOrder';
 import { DropPage, type Refusal } from './ui/DropPage';
 import { ResultView, type LeftView, type LoadedPdf } from './ui/ResultView';
+import { NO_SETTINGS, type AiSettings } from './ui/useAi';
 import { MessagesContext } from './ui/useMessages';
 
 type Doc = LoadedPdf;
@@ -69,6 +70,8 @@ export function App() {
    * back to (see ResultView). Of those two files only, in that order.
    */
   const [kept, setKept] = useState<Kept<LeftView> | null>(null);
+  /** The AI service its user filled in: kept for the next two files, and gone with the page. */
+  const [aiSettings, setAiSettings] = useState<AiSettings>(NO_SETTINGS);
   const resumeRef = useRef(resume);
   resumeRef.current = resume;
   const [language, setLanguage] = useState<Language>(() =>
@@ -263,6 +266,8 @@ export function App() {
           onNew={startOver}
           resume={resume}
           onResumed={resumed}
+          aiSettings={aiSettings}
+          onAiSettings={setAiSettings}
         />
       ) : (
         <DropPage

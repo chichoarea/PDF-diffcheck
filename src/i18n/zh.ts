@@ -1,3 +1,4 @@
+import { wayText } from '../core/draft';
 import { pageRuns, type SidePages, type StyleChange } from '../core/report';
 import { partOf, stems, type Messages } from './ja';
 
@@ -70,7 +71,7 @@ export const zh: Messages = {
     old: '旧',
     new: '新',
     swap: '交换旧版和新版',
-    swapDiscards: '没有存进确认记录（JSON）的确认状态和备注会丢失。要交换吗？',
+    swapDiscards: '没有存进确认记录（JSON）的确认状态、备注等会丢失。要交换吗？',
     loading: '读取中…',
     pageCount: (n) => `${n} 页`,
     empty: (side) => `拖入${side === 'old' ? '旧版' : '新版'} PDF`,
@@ -386,13 +387,142 @@ export const zh: Messages = {
     fileName: (oldName, newName, way) => `差异_${way}_${stems(oldName, newName)}`,
     shownSuffix: (narrowed) => (narrowed ? '_筛选' : '_不含仅移动'),
   },
+  draft: {
+    none: '无',
+    there: '有',
+    valueChanged: '修改数值',
+    textChanged: '修改文字',
+    noteChanged: '修改注释',
+    cellChanged: (row, column) => (row === '' && column === '' ? '修改表格内容' : `修改表格中的“${[row, column].filter(Boolean).join('·')}”`),
+    headChanged: '修改表头',
+    renumbered: '修改编号',
+    added: (text) => (text === null ? '新增注释' : `新增“${text}”`),
+    removed: (text) => (text === null ? '删除注释' : `删除“${text}”`),
+    moved: (text) => (text === null ? '注释移位' : `“${text}”移位`),
+    movedChanged: '注释移位并修改文字',
+    relaid: (text) => `${text === null ? '注释' : `“${text}”`}的换行或间距调整`,
+    sameWords: '（文字相同）',
+    resized: (text) => `${text === null ? '注释' : `“${text}”`}的字号调整`,
+    turned: (text) => `${text === null ? '注释' : `“${text}”`}的方向调整`,
+    points: (size) => `${size} pt`,
+    degrees: (turn) => `${turn > 0 ? '顺' : '逆'}时针旋转 ${Math.abs(turn)}°`,
+    asBefore: '原方向',
+    table: {
+      added: (name) => `新增表格${name && `“${name}”`}`,
+      removed: (name) => `删除表格${name && `“${name}”`}`,
+      moved: (name) => `表格${name && `“${name}”`}移位`,
+      relaid: (name) => `表格${name && `“${name}”`}的版式调整`,
+      changed: (name) => `表格${name && `“${name}”`}的字号或方向调整`,
+    },
+    row: { added: (name) => `表格新增行${name && `“${name}”`}`, removed: (name) => `表格删除行${name && `“${name}”`}`, moved: (name) => `表格的行${name && `“${name}”`}移位` },
+    column: { added: (name) => `表格新增列${name && `“${name}”`}`, removed: (name) => `表格删除列${name && `“${name}”`}`, moved: (name) => `表格的列${name && `“${name}”`}移位` },
+    sheetAdded: (name) => `新增图纸${name && `“${name}”`}`,
+    sheetRemoved: (name) => `删除图纸${name && `“${name}”`}`,
+    figureMoved: '调整图在图纸上的位置',
+    figureResized: '调整图的大小',
+    percent: (scale) => `${Math.round(scale * 100)}%`,
+    oldPlace: '原位置',
+    away: (way) => `由原位置${wayText(way, ['右移', '左移', '下移', '上移'], '，')}（图纸上的距离）`,
+    markChanged: '更换符号',
+    markAdded: '新增符号',
+    markRemoved: '删除符号',
+    markMoved: (mark) => `“${mark}”的符号移位`,
+    andInside: (text) => `${text}（符号内的线条也有改动）`,
+    shapeMoved: '图形移位',
+    leaderMoved: (note) => `修改注释“${note}”的引线`,
+    leaderAdded: (note) => `新增注释“${note}”的引线`,
+    leaderRemoved: (note) => `删除注释“${note}”的引线`,
+    toOldNote: '从注释原位置引出',
+    toNewNote: '从注释新位置引出',
+    dashed: '虚线',
+    solid: '实线',
+    dashesChanged: '修改线型',
+    widthChanged: '修改线宽',
+    width: (mm) => `${mm.toFixed(2)} mm`,
+    cells: '／',
+    separator: ' ／ ',
+    cell: (column, value) => `${column}：${value}`,
+  },
+  ai: {
+    button: '起草说明',
+    working: (done, total) => `AI ${done}/${total}`,
+    hint: '为每处改动起草“变更事项”“变更前”“变更后”（可选）',
+    title: '起草变更说明',
+    lead: '为每处改动写出“变更事项”“变更前”“变更后”，写好后可以修改。不使用这个功能，比较和导出也都能正常使用。',
+    own: {
+      title: '由工具起草',
+      what: '文字和数值的修改、位置的移动、图纸图例里有说明的符号，工具自己就能写。不发送任何内容，也不收费。',
+      write: (count, shown) => `写${shown ? '列表中显示的' : ''} ${count} 项`,
+      wrote: (count) => `已写好 ${count} 项`,
+      nothing: '没有工具自己能写的改动',
+      done: '工具自己能写的都已经写好了',
+    },
+    rest: {
+      title: '其余的用 AI 起草（可选）',
+      nothing: '没有需要交给 AI 的改动了。',
+      all: '工具能写的也让 AI 写',
+    },
+    url: 'AI 服务的网址',
+    urlHint: '从列表中选择，或粘贴服务文档里的 API 网址',
+    key: 'API 密钥',
+    keyHint: '不会保存。关闭或重新载入页面后就会清除',
+    model: '模型',
+    modelHint: '请选择能识别图像的模型',
+    load: '读取列表',
+    loading: '读取中…',
+    loaded: (count, pictures) => `有 ${count} 个模型可选${pictures ? '。请选择能识别图像的模型' : ''}`,
+    sends: (host, pictures) =>
+      `点“开始”后，会把${pictures ? '改动处的图像（旧版和新版）、文字、位置、图号和图名' : '改动处的文字、所在的句子和位置'}发送到${host === null ? '上面网址的服务' : ` ${host}`}。不会发送 PDF 文件本身。费用由该服务按你与它的约定收取。`,
+    scope: (count, which) =>
+      count === 0 ? '没有需要填写的改动' : `将填写${{ all: '', shown: '列表中显示的', rest: '还没有说明的', left: '工具写不了的' }[which]} ${count} 项改动（误报除外）`,
+    once: (count) => `。相同的改动只问一次，实际向 AI 询问 ${count} 项`,
+    again: (count) => `已有说明的 ${count} 项也重新写（手动修改过的也会被覆盖）`,
+    left: (most, left) => `每次最多 ${most} 项。其余 ${left} 项，完成后再点一次“开始”即可继续`,
+    start: '开始',
+    stop: '停止',
+    close: '关闭',
+    progress: (done, total) => `共 ${total} 项，已完成 ${done} 项。关闭这个窗口也会继续`,
+    ended: (written, unsure, failed) =>
+      written === 0
+        ? '没有写成'
+        : `已起草 ${written} 项` +
+          (unsure > 0 ? `，其中 ${unsure} 项需要核对（列表中标有“?”）` : '') +
+          (failed > 0 ? `。其余 ${failed} 项没有写成` : ''),
+    aborted: (written) => (written === 0 ? '已停止' : `已停止。写好的 ${written} 项已保留`),
+    details: '详情',
+    faults: {
+      empty: '请填写网址',
+      invalid: '网址格式不正确',
+      insecure: '用 http:// 时密钥会不加密地发送，因此不能使用（本机的 localhost 除外）',
+    },
+    needsKey: '请填写 API 密钥',
+    needsModel: '请填写模型',
+    failures: {
+      key: 'API 密钥没有通过。请检查密钥及其权限',
+      credit: '余额或额度不足。请检查该服务的账户',
+      missing: '找不到这个网址或模型。请检查两者',
+      network: '无法连接。请检查网址和网络。不允许从浏览器直接调用的服务无法使用',
+      busy: '服务繁忙，或已达到调用次数限制。请稍后再试',
+      timeout: '服务没有在规定时间内回答',
+      refused: '服务拒绝回答',
+      cut: '回答中途被截断。请换一个模型',
+      other: '服务返回了错误。也请确认所选模型能识别图像',
+    },
+    says: (detail) => `服务的说明：${detail}`,
+    noModels: '无法读取模型列表。请直接填写模型名称',
+    fields: { what: '变更事项', before: '变更前', after: '变更后' },
+    by: { tool: '工具起草', ai: 'AI 起草', unsure: 'AI 起草，待核对', person: '手动填写' },
+    byHint: '导出的 CSV 中“填写”一栏也会注明',
+  },
   resume: {
     waiting: (name, old, now) =>
       `已读入 ${name}。放入同样的两个 PDF（旧版 ${old}，新版 ${now}），比较完后确认状态和备注会恢复`,
-    applied: (name, applied, missing) =>
-      (applied === 0 && missing === 0
+    applied: (name, applied, written, missing) =>
+      (applied === 0 && written === 0 && missing === 0
         ? `${name} 里没有确认状态和备注`
-        : `已从 ${name} 恢复 ${applied} 项的确认状态和备注`) +
+        : applied === 0 && written > 0
+          ? `已从 ${name} 恢复 ${written} 项的变更说明`
+          : `已从 ${name} 恢复 ${applied} 项的确认状态和备注${written > 0 ? `，以及 ${written} 项的变更说明` : ''}`) +
       (missing > 0 ? `。另有 ${missing} 项找不到同样的改动，没有恢复` : ''),
     switched: (way) => `按记录用「${way}」比较`,
     switchedTo: (way) => `将按记录用「${way}」比较`,
@@ -404,7 +534,7 @@ export const zh: Messages = {
   },
   newComparison: {
     button: '比较其他文件',
-    discards: '没有存进确认记录（JSON）的确认状态和备注会丢失。要比较其他文件吗？',
+    discards: '没有存进确认记录（JSON）的确认状态、备注等会丢失。要比较其他文件吗？',
   },
   csv: {
     header: ['编号', '旧版页码', '新版页码', '类型', '旧版内容', '新版内容', '状态', '备注'],
@@ -437,6 +567,8 @@ export const zh: Messages = {
     relaid: '排版变动',
     tableNames: ['表格', '行', '列'],
     tableHead: '表头',
+    history: ['变更事项', '变更前', '变更后', '填写'],
+    writtenBy: { tool: '工具', ai: 'AI', unsure: 'AI（待核对）', person: '手动填写' },
     several: (kind, count) => `${kind}（${count} 处）`,
     changes: '改动内容',
     context: '所在的句子',

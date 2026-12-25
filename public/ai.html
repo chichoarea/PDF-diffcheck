@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-YVsvLpdxOgiYOGFr/dm8shwaiZBOnR6Sx2ITDBoz95Y='; connect-src https: http://localhost:* http://127.0.0.1:*; base-uri 'none'; form-action 'none'">
+<title>PDF-diffcheck: the way out to an AI service</title>
+<script>
+// The one way out of this tool. The page itself may not talk to anything
+// (see the policy in vite.config.ts); this one is loaded, unseen and without
+// any rights (sandbox), only once somebody who has filled in the address and
+// the key of an AI service presses the button. It is handed each request as
+// it is to be sent, and hands back what comes. It keeps nothing.
+//
+// It has no other code in it: the policy above names this script by its hash,
+// so a change here needs a new one (src/ui/wayOut.test.ts says which).
+addEventListener('message', (first) => {
+  const port = first.ports[0];
+  if (first.source !== parent || !port) return;
+  // From here on it can reach the one service it was opened for, and no other.
+  const lock = document.createElement('meta');
+  lock.httpEquiv = 'Content-Security-Policy';
+  lock.content = `connect-src ${first.data.origin}`;
+  document.head.append(lock);
+
+  const running = new Map();
+  port.onmessage = async ({ data: { id, url, method, headers, body } }) => {
+    // An id by itself: that one is not wanted any more.
+    if (!url) return running.get(id)?.abort();
+    const stop = new AbortController();
+    running.set(id, stop);
+    try {
+      const answer = await fetch(url, {
+        method,
+        headers,
+        body,
+        signal: stop.signal,
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
+        redirect: 'error',
+        cache: 'no-store',
+      });
+      port.postMessage({ id, status: answer.status, body: await answer.text() });
+    } catch {
+      port.postMessage({ id, status: 0, body: '' });
+    }
+    running.delete(id);
+  };
+}, { once: true });
+parent.postMessage('ready', '*');
+</script>
+</head>
+</html>

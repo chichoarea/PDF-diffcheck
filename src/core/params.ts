@@ -710,6 +710,26 @@ export interface WhereParams {
   squares: number;
 }
 
+export interface MarkParams {
+  /** What a mark measures, its longer side, in points: from the smallest to the largest. */
+  size: [number, number];
+  /** The most lines one is drawn with. */
+  lines: number;
+  /** Beside its words a mark is drawn up to so many times as large, or as small, as in the drawing. */
+  scale: number;
+  /** A line of it is where it should be if no point of it is further off than so many points, or than this share of the size of the mark. */
+  off: number;
+  offShare: number;
+  /** It stands by itself where nothing is drawn this near to it (a share of its size); the rules of a table may be nearer. */
+  clear: number;
+  /** The marks of a legend stand no further apart, one below the other (points). */
+  rows: number;
+  /** The most letters of the words that say what a mark is: more is a text beside something. */
+  words: number;
+  /** The same mark is drawn at the same size, give or take this share. */
+  sameSize: number;
+}
+
 export interface PipelineParams {
   pagePairing: 'by-content';
   pairing: PairingParams;
@@ -728,6 +748,7 @@ export interface PipelineParams {
   repeat: RepeatParams;
   room: RoomParams;
   where: WhereParams;
+  marks: MarkParams;
 }
 
 export const DEFAULT_PARAMS: PipelineParams = {
@@ -965,5 +986,16 @@ export const DEFAULT_PARAMS: PipelineParams = {
     near: 0.05,
     nearWithin: 0.035,
     squares: 400,
+  },
+  marks: {
+    size: [2.5, 40],
+    lines: 200,
+    scale: 4,
+    off: 0.35,
+    offShare: 0.06,
+    clear: 0.25,
+    rows: 90,
+    words: 120,
+    sameSize: 0.1,
   },
 };

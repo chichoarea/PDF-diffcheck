@@ -22,6 +22,7 @@ import {
   type StatusFilter,
   type TargetFilter,
 } from '../state/listFilter';
+import type { Messages } from '../i18n';
 import type { OrderedBy } from '../state/slots';
 import {
   groupItems,
@@ -37,7 +38,7 @@ import {
 } from '../state/navigation';
 import { allPicked, type Picked } from '../state/picked';
 import type { ResumeNote } from '../state/resume';
-import { itemText } from './itemText';
+import { itemText, widthOf } from './itemText';
 import { NOT_HELD, heldIn, isComposing, isSecondClick, type Held } from './keys';
 import { listLine, namesLeftOut, placeToFit, type Fit } from './listLine';
 import { NOTE_MARK, STATUS_MARK, marked } from './marks';
@@ -152,7 +153,7 @@ const some = (pages: SidePages) => pages.old.length + pages.new.length > 0;
 const cut = (pages: SidePages | null) =>
   pages !== null && (pageRuns(pages.old, 4).more > 0 || pageRuns(pages.new, 4).more > 0);
 
-/** How high a line of the list is, in CSS pixels, and one with where on its sheet the item is under it; `.list-row` in app.css has the same. */
+/** How high a line of the list is, in CSS pixels, and one with where on its sheet the item is, or what it is, under it; `.list-row` in app.css has the same. */
 const ROW_HEIGHT = 30;
 const PLACED_HEIGHT = 46;
 /** Rows drawn beyond what is in sight, on either side. */
@@ -169,6 +170,40 @@ const LINE_GAP = 8;
 const LEAST_MARKS = 13;
 /** What the line under it takes up besides its text (see .item-under). */
 const UNDER_FRAME = 46;
+
+/**
+ * Of a mark that became another, the two by the shortest of what the table on
+ * the sheet has of them (接合A → 接合C), a name rather than a figure: the
+ * line has no room for all of it.
+ */
+function shortestOf(old: readonly string[], now: readonly string[]): [string, string] {
+  const pairs = old.length !== now.length ? [] : old.map((cell, at): [string, string] => [cell, now[at]!]).filter(([a, b]) => a !== b);
+  const names = pairs.filter((pair) => pair.every((cell) => /^\D/.test(cell)));
+  const [least] = (names.length > 0 ? names : pairs).sort((a, b) => widthOf(a.join('')) - widthOf(b.join('')));
+  return least ?? [old.join(' '), now.join(' ')];
+}
+
+/**
+ * What is written of an item for the change history, as its line has it: with
+ * a mark where the AI was not sure. Of text the tool writes no more than the
+ * line above says already. Of lines that one says no more than how many there
+ * are: what they were and what they are comes under it, and not once more that
+ * they were added or changed.
+ */
+function toldOf({ history, known }: ChangeItem, t: Messages): string {
+  if (!history || history.what === '') return '';
+  const { what, before, after, by } = history;
+  if (by !== 'tool') return `${by === 'unsure' ? '? ' : ''}${what}`;
+  if (!known) return '';
+  if (known.shift && !known.mark && !known.leader) return after;
+  if (known.shift || (known.leader && !known.mark)) return what;
+  if (known.mark?.old === null) return after;
+  if (known.mark?.new === null) return before;
+  return t.item.changed(...(known.mark ? shortestOf(known.mark.old, known.mark.new) : ([before, after] as const)));
+}
+/** …and all of it, under the pointer. */
+const toldInFull = ({ history }: ChangeItem, t: Messages): string =>
+  !history || history.what === '' ? '' : t.item.inTable(history.what, t.item.changed(history.before, history.after));
 
 const Row = memo(function Row(props: {
   item: ChangeItem;
@@ -210,13 +245,15 @@ const Row = memo(function Row(props: {
     beside(13, marks, LEAST_MARKS) -
     beside(11, number === undefined ? '' : `#${number}`.replace(/\d/g, '0'));
   const line = listLine(item, t, { room, width: widthIn(family, 14), often: props.often });
-  const names = place === '' ? '' : namesLeftOut(item, line, t);
+  // What is written of it for the change history says more than the names its line has no room for.
+  const told = toldOf(item, t);
+  const names = place === '' || told !== '' ? '' : namesLeftOut(item, line, t);
   // Two that have no room beside each other share it; one that is short leaves the other what it does not need.
   const under = props.width - UNDER_FRAME;
   const quiet = widthIn(family, 12);
   const least = Math.max(under / 2, under - LINE_GAP - quiet(names));
   return (
-    <div className="list-row" role="listitem" style={{ top }} data-placed={place !== '' || undefined} data-picked={picked || undefined}>
+    <div className="list-row" role="listitem" style={{ top }} data-placed={place !== '' || told !== '' || undefined} data-picked={picked || undefined}>
       {/* In place of the square, under the pointer and while any is ticked. */}
       <button
         type="button"
@@ -236,7 +273,7 @@ const Row = memo(function Row(props: {
         data-status={status}
         data-id={item.id}
         aria-current={selected || undefined}
-        title={[text, place].filter(Boolean).join('\n')}
+        title={[text, place, toldInFull(item, t)].filter(Boolean).join('\n')}
         onClick={(event) => onPress(item, heldIn(event))}
       >
         <span className="swatch" data-kind={item.kind} title={kindName} />
@@ -255,8 +292,9 @@ const Row = memo(function Row(props: {
           </span>
         )}
         {number !== undefined && <span className="item-number">#{number}</span>}
-        {place !== '' && (
+        {(place !== '' || told !== '') && (
           <span className="item-under">
+            {told !== '' && <span className="item-told">{told}</span>}
             <span className="item-place" style={names === '' ? undefined : { flex: 'none', maxWidth: least }}>
               {names === '' ? placeToFit(item, t, (text) => quiet(text) <= under) : place}
             </span>
@@ -293,7 +331,7 @@ function ResumedNote(props: {
     case 'applied':
       return (
         <p className="list-note" role="status">
-          {t.resume.applied(note.name, note.applied, note.missing)}
+          {t.resume.applied(note.name, note.applied, note.written, note.missing)}
           {note.switched && (
             <>
               <br />
@@ -357,7 +395,7 @@ export function ChangeList(props: Props) {
     return at;
   }, [rows]);
   const places = useMemo(() => new Map(listed.map((item) => [item.id, whereText(item, t)])), [listed, t]);
-  const tops = useMemo(() => rowTops(rows, ({ item }) => (item && places.get(item.id) !== '' ? PLACED_HEIGHT : ROW_HEIGHT)), [rows, places]);
+  const tops = useMemo(() => rowTops(rows, ({ item }) => (item && (places.get(item.id) !== '' || toldOf(item, t) !== '') ? PLACED_HEIGHT : ROW_HEIGHT)), [rows, places, t]);
 
   // The pane scrolls the numbers and notes (the head) away with the lines;
   // the progress and the filters (the fixed part) stay at its top, and the

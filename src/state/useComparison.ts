@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { ChangeItem, CompareMode } from '../core/report';
+import type { ChangeItem, CompareMode, HistoryText } from '../core/report';
 import pipelineWorker from '../worker/pipeline.worker.ts?worker&url';
 import type { PipelineEvent, PipelineRequest } from '../worker/protocol';
 import { startWorker } from '../worker/spawn';
@@ -11,6 +11,8 @@ import {
   restoreReviews,
   setReview,
   setReviews,
+  takeHistory,
+  writeHistory,
   type Comparison,
 } from './comparison';
 
@@ -22,8 +24,12 @@ export interface ComparisonHandle {
   reviewAll: (patches: ReadonlyMap<string, Partial<ChangeItem['review']>>) => void;
   /** The Report as it is now has been exported. */
   exported: () => void;
-  /** Puts back the marks of a record of an earlier review, by item id (see matchRecord). */
-  restore: (reviews: ReadonlyMap<string, ChangeItem['review']>) => void;
+  /** Puts back the marks of a record of an earlier review, by item id, and what it has of the change history (see matchRecord). */
+  restore: (reviews: ReadonlyMap<string, ChangeItem['review']>, histories: ReadonlyMap<string, HistoryText>) => void;
+  /** What an AI service wrote for the change history (see takeHistory). */
+  take: (texts: ReadonlyMap<string, HistoryText>, asked: readonly ChangeItem[]) => void;
+  /** What a person writes for it. */
+  write: (id: string, patch: Partial<Omit<HistoryText, 'by'>>) => void;
 }
 
 /**
@@ -102,9 +108,11 @@ export function useComparison(older: File, newer: File, mode: CompareMode | 'aut
   );
   const exported = useCallback(() => setState(markExported), []);
   const restore = useCallback<ComparisonHandle['restore']>(
-    (reviews) => setState((s) => restoreReviews(s, reviews)),
+    (reviews, histories) => setState((s) => restoreReviews(s, reviews, histories)),
     [],
   );
+  const take = useCallback<ComparisonHandle['take']>((texts, asked) => setState((s) => takeHistory(s, texts, asked)), []);
+  const write = useCallback<ComparisonHandle['write']>((id, patch) => setState((s) => writeHistory(s, id, patch)), []);
 
-  return { comparison: state, review, reviewAll, exported, restore };
+  return { comparison: state, review, reviewAll, exported, restore, take, write };
 }

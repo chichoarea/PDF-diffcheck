@@ -1531,6 +1531,8 @@ export interface StrokeGroup {
   /** Bounds of the strokes as they were / as they are (new page coordinates). */
   was: Rect | null;
   now: Rect | null;
+  /** Those strokes one by one, as they were and as they are. */
+  lines: { was: (readonly number[])[]; now: (readonly number[])[] };
 }
 
 const boundsOfAll = (list: (readonly number[])[]): Rect | null => {
@@ -1571,7 +1573,7 @@ const apart = (a: Rect, b: Rect) =>
  * apart: each is found by a frame of its own.
  */
 function withReplaced(
-  groups: readonly (StrokeGroup & { marks: ReadonlyMap<number, number>; lines: readonly (readonly number[])[] })[],
+  groups: readonly (StrokeGroup & { marks: ReadonlyMap<number, number>; shapes: readonly (readonly number[])[] })[],
   params: StrokeParams,
 ): StrokeGroup[] {
   const small = ({ width, height }: Rect) => Math.max(width, height) <= params.markSize;
@@ -1585,7 +1587,7 @@ function withReplaced(
     for (const [mark, count] of a.marks) shared += Math.min(count, b.marks.get(mark) ?? 0);
     if (shared > 0 && shared >= params.replacedShare * Math.min(a.count, b.count)) return true;
     // A beam in line with the next one was a piece of a longer line: it has no mark.
-    const [few, many] = a.lines.length <= b.lines.length ? [a.lines, b.lines] : [b.lines, a.lines];
+    const [few, many] = a.shapes.length <= b.shapes.length ? [a.shapes, b.shapes] : [b.shapes, a.shapes];
     if (few.length > params.markLines || few.length < params.replacedShare * many.length) return false;
     return few.some((from) =>
       many.some((to) => {
@@ -1643,9 +1645,16 @@ function withReplaced(
   const out: StrokeGroup[] = [...new Set(placeOf.values())].map((place) => {
     const [was, now] = [place.old.map((n) => groups[n]!), place.new.map((n) => groups[n]!)];
     const all = (list: readonly StrokeGroup[]) => list.reduce((sum, { count }) => sum + count, 0);
-    return { kind: 'changed', count: all(now), oldCount: all(was), was: was.map((g) => g.was!).reduce(unionRect), now: now.map((g) => g.now!).reduce(unionRect) };
+    return {
+      kind: 'changed',
+      count: all(now),
+      oldCount: all(was),
+      was: was.map((g) => g.was!).reduce(unionRect),
+      now: now.map((g) => g.now!).reduce(unionRect),
+      lines: { was: was.flatMap(({ lines }) => lines.was), now: now.flatMap(({ lines }) => lines.now) },
+    };
   });
-  groups.forEach(({ marks: _, lines: __, ...group }, n) => {
+  groups.forEach(({ marks: _, shapes: __, ...group }, n) => {
     if (!placeOf.has(n)) out.push(group);
   });
   return out;
@@ -1748,7 +1757,8 @@ export function groupStrokeChanges(
     was: boundsOfAll(list.flatMap((c) => (c.was ? [c.was] : []))),
     now: boundsOfAll(list.flatMap((c) => (c.now ? [c.now] : []))),
     marks: list.reduce((found, { mark }) => (mark === undefined ? found : found.set(mark, (found.get(mark) ?? 0) + 1)), new Map<number, number>()),
-    lines: list.map(shape),
+    shapes: list.map(shape),
+    lines: { was: list.flatMap(({ was }) => (was ? [was] : [])), now: list.flatMap(({ now }) => (now ? [now] : [])) },
   }));
   const at = (g: StrokeGroup) => (g.now ?? g.was)!;
   return withReplaced(groups, params).sort((a, b) => at(a).y - at(b).y || at(a).x - at(b).x);

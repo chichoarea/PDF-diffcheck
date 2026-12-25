@@ -184,3 +184,40 @@ describe('matchRecord', () => {
     });
   });
 });
+
+describe('the change history in a record', () => {
+  const text = { what: '柱を追加', before: 'なし', after: '柱', by: 'unsure' as const };
+
+  it('comes back with the marks, and by itself', () => {
+    const record = saved(report([item({ review: approved(), history: text }), item({ id: 'p1-2', newValue: 'x', history: text })]));
+    const outcome = matchRecord(report([item({ id: 'a' }), item({ id: 'b', newValue: 'x' })]), record);
+    if (outcome.kind !== 'applied') throw new Error(outcome.kind);
+    expect([...outcome.reviews.keys()]).toEqual(['a']);
+    expect(outcome.histories).toEqual(new Map([['a', text], ['b', text]]));
+    expect(outcome.missing).toBe(0);
+  });
+
+  it('comes back whoever wrote it', () => {
+    for (const by of ['tool', 'ai', 'unsure', 'person'] as const) {
+      const outcome = matchRecord(report([item({ id: 'a' })]), saved(report([item({ history: { ...text, by } })])));
+      expect(outcome).toMatchObject({ histories: new Map([['a', { ...text, by }]]) });
+    }
+  });
+
+  it('counts as missing where its change is gone, and leaves alone what was written since', () => {
+    const record = saved(report([item({ history: text })]));
+    expect(matchRecord(report([]), record)).toMatchObject({ kind: 'applied', missing: 1 });
+    const now = { ...text, what: '今回', by: 'person' as const };
+    expect(matchRecord(report([item({ history: now })]), record)).toMatchObject({ histories: new Map(), missing: 0 });
+  });
+
+  it('is left out where it is not what this tool writes, and the marks still come back', () => {
+    for (const history of [{ ...text, by: 'someone' }, { ...text, what: 1 }, 'x', null]) {
+      const file = { ...report([]), items: [{ ...item({ review: approved() }), history }] };
+      const outcome = matchRecord(report([item({})]), readRecord(JSON.stringify(file))!);
+      if (outcome.kind !== 'applied') throw new Error(outcome.kind);
+      expect(outcome.reviews.size).toBe(1);
+      expect(outcome.histories.size).toBe(0);
+    }
+  });
+});

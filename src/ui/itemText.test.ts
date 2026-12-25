@@ -794,5 +794,8 @@ describe('searchText', () => {
     expect(key.includes('寸法が図面と違う')).toBe(true);
     expect(key.includes('910→1820')).toBe(true);
     expect(withNote(searchText(item({}), messages.ja), item({}))).toBe(searchText(item({}), messages.ja));
+    // What was written for the change history is searched too: 「柱」 finds the columns.
+    const named = item({ history: { what: '柱を追加', before: 'なし', after: '柱 １０５角', by: 'ai' } });
+    expect(withNote(searchText(named, messages.ja), named)).toContain(searchKey('柱 105角'));
   });
 });

@@ -1,4 +1,4 @@
-import { REPORT_FORMAT, REPORT_VERSION, type ChangeItem, type CompareMode, type Report } from './report';
+import { REPORT_FORMAT, REPORT_VERSION, type ChangeItem, type CompareMode, type HistoryText, type Report } from './report';
 
 // Going on with a review: the Report JSON exported last time is read back
 // with the two files, and its review marks are put back on the same changes.
@@ -12,7 +12,7 @@ export interface SavedRecord {
   mode: CompareMode;
   files: { old: { name: string; sha256: string }; new: { name: string; sha256: string } };
   /** In the order of the Report; `key` says what the item is and where (see keyOf). */
-  items: { key: string; review: Review }[];
+  items: { key: string; review: Review; history?: HistoryText }[];
 }
 
 /** What a record says of a comparison (see matchRecord). */
@@ -21,7 +21,9 @@ export type Resumed =
       kind: 'applied';
       /** By the id of the item now: the review it gets back. */
       reviews: Map<string, Review>;
-      /** Marks of the record whose change is not there any more. */
+      /** …and what was written of it for the change history. */
+      histories: Map<string, HistoryText>;
+      /** Marks and texts of the record whose change is not there any more. */
       missing: number;
     }
   /** The record is of other files. */
@@ -36,6 +38,16 @@ const STATUSES: readonly unknown[] = ['unreviewed', 'approved', 'rejected', 'dis
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const WRITERS: readonly unknown[] = ['tool', 'ai', 'unsure', 'person'] satisfies HistoryText['by'][];
+
+/** What a record has of the change history of an item, if it is what this tool writes. */
+function historyOf(value: unknown): HistoryText | undefined {
+  if (!isObject(value)) return undefined;
+  const { what, before, after, by } = value;
+  if (typeof what !== 'string' || typeof before !== 'string' || typeof after !== 'string' || !WRITERS.includes(by)) return undefined;
+  return { what, before, after, by: by as HistoryText['by'] };
+}
 
 const isMarked = (review: Review) => review.status !== 'unreviewed' || review.note !== '';
 
@@ -105,7 +117,12 @@ export function readRecord(text: string): SavedRecord | null {
     if (!isObject(item) || !isObject(item.review)) return null;
     const { status, note } = item.review;
     if (!STATUSES.includes(status) || typeof note !== 'string') return null;
-    read.push({ key: keyOf(item, pages, mode as CompareMode), review: { status: status as Review['status'], note } });
+    const history = historyOf(item.history);
+    read.push({
+      key: keyOf(item, pages, mode as CompareMode),
+      review: { status: status as Review['status'], note },
+      ...(history && { history }),
+    });
   }
   return { mode: mode as CompareMode, files: { old: older, new: newer }, items: read };
 }
@@ -113,8 +130,8 @@ export function readRecord(text: string): SavedRecord | null {
 /**
  * What the record says of the comparison `report`, once it is done: where
  * it is of the same two files compared the same way, which item of the
- * comparison gets which review. An item that was marked since is left as it
- * is. Changes that are alike in every way are told apart by their order.
+ * comparison gets which review, and which text for the change history. An
+ * item that was marked, or written of, since is left as it is. Changes that are alike in every way are told apart by their order.
  */
 export function matchRecord(report: Report, record: SavedRecord): Resumed {
   const { old: older, new: newer } = report.files;
@@ -134,14 +151,19 @@ export function matchRecord(report: Report, record: SavedRecord): Resumed {
     else waiting.set(key, [item]);
   }
   const reviews = new Map<string, Review>();
+  const histories = new Map<string, HistoryText>();
   let missing = 0;
   // Each item of the record takes the first one like it that is left,
   // marked or not: so the second of two alike stays the second.
-  for (const { key, review } of record.items) {
+  for (const { key, review, history } of record.items) {
     const item = waiting.get(key)?.shift();
-    if (!isMarked(review)) continue;
-    if (!item) missing++;
-    else if (!isMarked(item.review)) reviews.set(item.id, review);
+    if (!isMarked(review) && !history) continue;
+    if (!item) {
+      missing++;
+      continue;
+    }
+    if (isMarked(review) && !isMarked(item.review)) reviews.set(item.id, review);
+    if (history && !item.history) histories.set(item.id, history);
   }
-  return { kind: 'applied', reviews, missing };
+  return { kind: 'applied', reviews, histories, missing };
 }
