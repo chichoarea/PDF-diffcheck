@@ -26,17 +26,15 @@ const item = (over: Partial<ChangeItem>): ChangeItem => ({
 const plain = { labels: false };
 
 describe('flowMarkers', () => {
-  it('marks what was taken out on the old page and what was put in on the new one', () => {
+  it('marks what changed as that in both files', () => {
     const changed = item({});
     const old = flowMarkers([changed], 'old', plain);
     expect([...old.keys()]).toEqual([2]);
     expect(old.get(2)).toEqual([
-      { id: 't1', kind: 'removed', box: box(100, 200), label: null, link: null, ghost: null, flowing: true },
+      { id: 't1', kind: 'changed', box: box(100, 200), label: null, link: null, ghost: null, flowing: true },
     ]);
     const now = flowMarkers([changed], 'new', plain);
     expect(now.get(3)![0]).toMatchObject({ kind: 'changed', box: box(100, 80, 34), flowing: true });
-    // Both versions have something here: neither frame is filled.
-    expect(now.get(3)![0]).not.toHaveProperty('alone');
   });
 
   it('puts a caret where the other file has text and this one has none', () => {
@@ -52,7 +50,7 @@ describe('flowMarkers', () => {
       caret: true,
       box: box(160, 200, 0),
     });
-    expect(flowMarkers([added], 'new', plain).get(3)![0]).toMatchObject({ kind: 'added', alone: true });
+    expect(flowMarkers([added], 'new', plain).get(3)![0]).toMatchObject({ kind: 'added', flowing: true });
 
     const removed = item({
       kind: 'removed',
@@ -61,7 +59,7 @@ describe('flowMarkers', () => {
     });
     // On the new page: something was taken out here.
     expect(flowMarkers([removed], 'new', plain).get(3)![0]).toMatchObject({ kind: 'removed', caret: true });
-    expect(flowMarkers([removed], 'old', plain).get(2)![0]).toMatchObject({ kind: 'removed', alone: true });
+    expect(flowMarkers([removed], 'old', plain).get(2)![0]).toMatchObject({ kind: 'removed', flowing: true });
   });
 
   it('marks moved text as moved on both sides', () => {
@@ -70,7 +68,7 @@ describe('flowMarkers', () => {
     expect(flowMarkers([moved], 'new', plain).get(3)![0]!.kind).toBe('moved');
   });
 
-  it('frames what changed in text that moved, inside the frame of all of it', () => {
+  it('marks what changed in text that moved, inside all of it', () => {
     const lines = (page: number, y: number) => [span(page, 72, y, 400), span(page, 72, y + 14, 400)];
     const moved = item({
       kind: 'moved',
@@ -88,14 +86,14 @@ describe('flowMarkers', () => {
     const said = (side: 'old' | 'new', labels = false) =>
       flowMarkers([moved], side, { labels })
         .get(side === 'old' ? 2 : 3)!
-        .map(({ id, kind, box: at, caret, alone, label }) => {
+        .map(({ id, kind, box: at, caret, label }) => {
           expect(id).toBe('t1');
-          return [kind, at.x, at.y, ...(caret ? ['caret'] : []), ...(alone ? ['alone'] : []), ...(label === null ? [] : [label])];
+          return [kind, at.x, at.y, ...(caret ? ['caret'] : []), ...(label === null ? [] : [label])];
         });
-    // The frame of all of it first, so that the others are drawn over it.
+    // All of it first, so that the others are drawn over it.
     expect(said('new')).toEqual([
       ['moved', 72, 80],
-      ['added', 200, 80, 'alone'],
+      ['added', 200, 80],
       ['changed', 300, 80],
       ['removed', 100, 94, 'caret'],
       ['changed', 200, 94],
@@ -103,12 +101,12 @@ describe('flowMarkers', () => {
     expect(said('old')).toEqual([
       ['moved', 72, 200],
       ['added', 200, 200, 'caret'],
-      ['removed', 300, 200],
-      ['removed', 100, 214, 'alone'],
-      ['removed', 200, 214],
+      ['changed', 300, 200],
+      ['removed', 100, 214],
+      ['changed', 200, 214],
     ]);
     // In 単体, what was there before beside each that has it.
-    expect(said('new', true).map((one) => one.slice(3))).toEqual([[], ['alone'], ['three'], ['caret'], ['30']]);
+    expect(said('new', true).map((one) => one.slice(3))).toEqual([[], [], ['three'], ['caret'], ['30']]);
     expect(said('old', true)).toEqual(said('old'));
   });
 

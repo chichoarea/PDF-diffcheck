@@ -1,0 +1,278 @@
+{
+ "en contract 1, 2, 3, 4": [
+  {
+   "no": 1,
+   "what": "Header draft number changed",
+   "before": "Draft 1",
+   "after": "Draft 2",
+   "sure": true
+  },
+  {
+   "no": 2,
+   "what": "Sentence on unagreed variations added",
+   "before": "none",
+   "after": "Unagreed-in-writing variations at Contractor's cost",
+   "sure": true
+  },
+  {
+   "no": 3,
+   "what": "Invoice payment period changed",
+   "before": "30 days",
+   "after": "60 days",
+   "sure": true
+  },
+  {
+   "no": 4,
+   "what": "Sentence on overdue interest removed",
+   "before": "3% a year on overdue amounts",
+   "after": "none",
+   "sure": true
+  }
+ ],
+ "en contract 5": [
+  {
+   "no": 5,
+   "what": "Defect liability period shortened",
+   "before": "two years",
+   "after": "one year",
+   "sure": true
+  }
+ ],
+ "en part 3, 5, 7": [
+  {
+   "no": 3,
+   "what": "Corner chamfer changed to radius",
+   "before": "5 x 45° chamfer",
+   "after": "R5 radius",
+   "sure": true
+  },
+  {
+   "no": 5,
+   "what": "Keyway added to bore",
+   "before": "None (plain bore)",
+   "after": "Keyway, width 14 JS9",
+   "sure": true
+  },
+  {
+   "no": 7,
+   "what": "Hole added",
+   "before": "None",
+   "after": "Hole on pitch circle centreline",
+   "sure": true
+  }
+ ],
+ "en plan 3, 4, 5, 7": [
+  {
+   "no": 3,
+   "what": "Dimension division point moved",
+   "before": "2275 / 3185, near grid 5",
+   "after": "2730 / 2730, midway between grids 5–6",
+   "sure": true
+  },
+  {
+   "no": 4,
+   "what": "Sliding window added",
+   "before": "Wall, no window",
+   "after": "Sliding window left of grid 3",
+   "sure": true
+  },
+  {
+   "no": 5,
+   "what": "Laundry/bath partition wall moved",
+   "before": "Near grid 5",
+   "after": "Midway between grids 5–6",
+   "sure": true
+  },
+  {
+   "no": 7,
+   "what": "Door swing handing reversed",
+   "before": "Hinged on grid 3 side",
+   "after": "Hinged on grid 4 side",
+   "sure": true
+  }
+ ],
+ "ja contract 1, 2, 3, 4": [
+  {
+   "no": 1,
+   "what": "ヘッダーの案番号を変更",
+   "before": "案1",
+   "after": "案2",
+   "sure": true
+  },
+  {
+   "no": 2,
+   "what": "書面によらない変更の費用負担の条文を追加",
+   "before": "なし",
+   "after": "受注者の負担",
+   "sure": true
+  },
+  {
+   "no": 3,
+   "what": "請求額の振込期限を変更",
+   "before": "請求書受領日から30日以内",
+   "after": "請求書受領日から60日以内",
+   "sure": true
+  },
+  {
+   "no": 4,
+   "what": "支払遅延利息の条文を削除",
+   "before": "遅延日数に応じ年3パーセントの利息",
+   "after": "なし",
+   "sure": true
+  }
+ ],
+ "ja contract 5": [
+  {
+   "no": 5,
+   "what": "不具合の補修期間を変更",
+   "before": "引渡しの日から2年以内",
+   "after": "引渡しの日から1年以内",
+   "sure": true
+  }
+ ],
+ "ja part 3, 5, 7": [
+  {
+   "no": 3,
+   "what": "角部の面取りをR面に変更",
+   "before": "C5面取り",
+   "after": "R5",
+   "sure": true
+  },
+  {
+   "no": 5,
+   "what": "内径部のキー溝を追加",
+   "before": "なし（円弧のみ）",
+   "after": "キー溝あり（幅14 JS9）",
+   "sure": true
+  },
+  {
+   "no": 7,
+   "what": "ピッチ円上の穴を追加",
+   "before": "なし",
+   "after": "丸穴あり",
+   "sure": true
+  }
+ ],
+ "ja plan 3, 4, 5, 7": [
+  {
+   "no": 3,
+   "what": "寸法の区切り位置を変更",
+   "before": "X4通り寄り（2,275／3,185）",
+   "after": "X4–X5通りの中央（2,730／2,730）",
+   "sure": true
+  },
+  {
+   "no": 4,
+   "what": "引違い窓を追加",
+   "before": "なし（壁）",
+   "after": "引違い窓あり",
+   "sure": true
+  },
+  {
+   "no": 5,
+   "what": "洗面室・浴室間の間仕切壁を移動",
+   "before": "X4–X5通り間のX4寄り",
+   "after": "X4–X5通り間の中央",
+   "sure": true
+  },
+  {
+   "no": 7,
+   "what": "片開き戸の吊元を変更",
+   "before": "吊元は図面上の左側",
+   "after": "吊元は図面上の右側",
+   "sure": true
+  }
+ ],
+ "zh contract 1, 2, 3, 4": [
+  {
+   "no": 1,
+   "what": "页眉稿次变更",
+   "before": "第一稿",
+   "after": "第二稿",
+   "sure": true
+  },
+  {
+   "no": 2,
+   "what": "变更费用承担条款新增",
+   "before": "无",
+   "after": "无书面约定的变更，费用由承包人承担",
+   "sure": true
+  },
+  {
+   "no": 3,
+   "what": "付款期限变更",
+   "before": "收到请款单后30天内",
+   "after": "收到请款单后60天内",
+   "sure": true
+  },
+  {
+   "no": 4,
+   "what": "逾期付款利息条款删除",
+   "before": "逾期付款按年利率3%计息",
+   "after": "无",
+   "sure": true
+  }
+ ],
+ "zh contract 5": [
+  {
+   "no": 5,
+   "what": "质量问题保修期限修改",
+   "before": "自交付之日起两年内",
+   "after": "自交付之日起一年内",
+   "sure": true
+  }
+ ],
+ "zh part 3, 5, 7": [
+  {
+   "no": 3,
+   "what": "A-A剖面外角倒角改为圆角",
+   "before": "C5倒角",
+   "after": "R5圆角",
+   "sure": true
+  },
+  {
+   "no": 5,
+   "what": "中心孔增加键槽及槽宽尺寸",
+   "before": "无键槽（圆孔）",
+   "after": "有键槽，槽宽14 JS9",
+   "sure": true
+  },
+  {
+   "no": 7,
+   "what": "分布圆上增加圆孔",
+   "before": "无",
+   "after": "有圆孔",
+   "sure": true
+  }
+ ],
+ "zh plan 3, 4, 5, 7": [
+  {
+   "no": 3,
+   "what": "尺寸分界点移位",
+   "before": "5、6轴间靠5轴（2275｜3185）",
+   "after": "5、6轴正中（2730｜2730）",
+   "sure": true
+  },
+  {
+   "no": 4,
+   "what": "外墙增设推拉窗",
+   "before": "无（墙体）",
+   "after": "3轴柱左侧设推拉窗",
+   "sure": true
+  },
+  {
+   "no": 5,
+   "what": "洗衣间与卫生间隔墙移位",
+   "before": "5、6轴间靠5轴",
+   "after": "5、6轴正中",
+   "sure": true
+  },
+  {
+   "no": 7,
+   "what": "平开门开启方向变更",
+   "before": "门轴在左侧",
+   "after": "门轴在右侧",
+   "sure": true
+  }
+ ]
+}

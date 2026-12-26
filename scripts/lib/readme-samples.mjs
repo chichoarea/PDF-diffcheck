@@ -1,9 +1,13 @@
 // What the pictures of the READMEs show, in Japanese, English and Chinese: the
-// plan of a small house, and the contract for building it, each as it was and
-// revised. The house, the parties and the sums are made up.
+// plan of a small house, a part of a machine, the lights and sockets of an
+// office, the members of a steel frame, and the contract for building the
+// house, each as it was and revised. All of it is made up.
 import { A3, Content, buildPdf } from './pdf-writer.mjs';
 import { A4 } from './doc-writer.mjs';
 import { housePlan } from './house-samples.mjs';
+import { electricPair } from './electric-samples.mjs';
+import { partPair } from './part-samples.mjs';
+import { SCHEDULE_WORDS, schedulePair } from './sheet-samples.mjs';
 
 /** How wide Helvetica sets a letter, of its size; only as exact as a sample needs. */
 const wide = (letter) => (/[mMwW%]/.test(letter) ? 0.85 : /[A-Z]/.test(letter) ? 0.68 : /[iljt.,:;'()fr ]/.test(letter) ? 0.3 : 0.55);
@@ -198,12 +202,21 @@ function contract(language, revised) {
   return pages;
 }
 
-/** Both samples before and after, as files by name. @param {'ja' | 'en' | 'zh'} language */
+/** The samples before and after, as files by name. @param {'ja' | 'en' | 'zh'} language */
 export function readmeSamples(language) {
   const file = (pages) => buildPdf(pages, { chinese: language === 'zh' });
+  const part = partPair(language);
+  const electric = electricPair(language);
+  const members = schedulePair(SCHEDULE_WORDS[language]);
   return {
     'plan-old': file([plan(language, false)]),
     'plan-new': file([plan(language, true)]),
+    'part-old': file(part.old),
+    'part-new': file(part.new),
+    'electric-old': file(electric.old),
+    'electric-new': file(electric.new),
+    'members-old': file(members.old),
+    'members-new': file(members.new),
     'contract-old': file(contract(language, false)),
     'contract-new': file(contract(language, true)),
   };

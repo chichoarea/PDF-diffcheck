@@ -1,11 +1,11 @@
 import type { Rect, Size } from '../core/geometry';
 import { labelSpots } from './labels';
-import { frameClass, mergeOverlapping, overlaps, type Marker } from './markers';
+import { largestFirst, markClass, mergeOverlapping, overlaps, type Marker } from './markers';
 import type { ViewTransform } from './viewMath';
 
 const SVG = 'http://www.w3.org/2000/svg';
 
-// Frames sit a little outside the text they mark, in page points.
+// What is marked is coloured a little beyond its box, in page points.
 const PAD = 2;
 /** An old-value label is as tall as this on screen whatever the zoom (.marker-label)… */
 const LABEL_HEIGHT = 18;
@@ -59,7 +59,8 @@ let hatchCount = 0;
  *
  * Shapes live in page coordinates inside one group, so following the view is
  * a single attribute update; strokes keep their on-screen width
- * (non-scaling-stroke, see app.css). Old-value labels are HTML at a fixed
+ * (non-scaling-stroke, see app.css). The marks are multiplied with the page:
+ * paper takes their colour, and every line of the drawing stays as it is. Old-value labels are HTML at a fixed
  * size, placed in pane pixels: page by page only where there is room for them
  * at this zoom, so that they cover nothing (see labelSpots).
  */
@@ -73,6 +74,9 @@ export class MarkerLayer {
    */
   readonly #grey: SVGSVGElement;
   readonly #greyGroup: SVGGElement;
+  /** Lowers the contrast of what did not change: under the marks, and not multiplied as they are. */
+  readonly #veil: SVGSVGElement;
+  readonly #veilGroup: SVGGElement;
   /** The diagonal hatch that fills 未説明 regions. */
   readonly #hatch: SVGPatternElement;
   readonly #labels: HTMLDivElement;
@@ -80,7 +84,7 @@ export class MarkerLayer {
   #markers: readonly Marker[] = [];
   #dim = false;
   /** The shapes of each item: several where its text runs over several lines. */
-  #frames = new Map<string, SVGElement[]>();
+  #shapes = new Map<string, SVGElement[]>();
   #labelsOf: Label[] = [];
   /** Labels whose width is not known yet: it is only there once they are drawn. */
   #unmeasured = false;
@@ -92,7 +96,7 @@ export class MarkerLayer {
   #visible = true;
 
   constructor(host: HTMLElement) {
-    this.#svg = svg('svg', { class: 'markers' });
+    this.#svg = svg('svg', { class: 'markers is-multiplied' });
     this.#group = svg('g', {});
     this.#hatch = svg('pattern', {
       id: `hatch-${++hatchCount}`,
@@ -111,9 +115,12 @@ export class MarkerLayer {
     this.#grey = svg('svg', { class: 'markers veil-grey' });
     this.#greyGroup = svg('g', {});
     this.#grey.append(this.#greyGroup);
+    this.#veil = svg('svg', { class: 'markers' });
+    this.#veilGroup = svg('g', {});
+    this.#veil.append(this.#veilGroup);
     this.#labels = document.createElement('div');
     this.#labels.className = 'marker-labels';
-    host.append(this.#grey, this.#svg, this.#labels);
+    host.append(this.#grey, this.#veil, this.#svg, this.#labels);
   }
 
   get markers(): readonly Marker[] {
@@ -135,7 +142,7 @@ export class MarkerLayer {
   setView(view: ViewTransform, pane: Size): void {
     this.#view = view;
     this.#pane = pane;
-    for (const group of [this.#group, this.#greyGroup]) {
+    for (const group of [this.#group, this.#greyGroup, this.#veilGroup]) {
       group.setAttribute('transform', `matrix(${view.scale} 0 0 ${view.scale} ${view.tx} ${view.ty})`);
     }
     // The hatch keeps its spacing on screen, whatever the zoom.
@@ -146,8 +153,8 @@ export class MarkerLayer {
   setSelected(id: string | null, picked: ReadonlySet<string>): void {
     this.#selected = id;
     this.#picked = picked;
-    for (const [of, frames] of this.#frames) {
-      for (const frame of frames) frame.classList.toggle('is-selected', this.#stands(of));
+    for (const [of, shapes] of this.#shapes) {
+      for (const shape of shapes) shape.classList.toggle('is-selected', this.#stands(of));
     }
     this.#placeLabels();
   }
@@ -158,41 +165,39 @@ export class MarkerLayer {
   }
 
   flash(id: string): void {
-    const frames = this.#of(id);
-    for (const frame of frames) frame.classList.remove('is-flash');
-    void frames[0]?.getBoundingClientRect(); // restart the animation
-    for (const frame of frames) frame.classList.add('is-flash');
-  }
-
-  #of(id: string | null): SVGElement[] {
-    return (id === null ? undefined : this.#frames.get(id)) ?? [];
+    const shapes = this.#shapes.get(id) ?? [];
+    for (const shape of shapes) shape.classList.remove('is-flash');
+    void shapes[0]?.getBoundingClientRect(); // restart the animation
+    for (const shape of shapes) shape.classList.add('is-flash');
   }
 
   setVisible(visible: boolean): void {
     this.#visible = visible;
     this.#svg.toggleAttribute('hidden', !visible);
     this.#grey.toggleAttribute('hidden', !visible);
+    this.#veil.toggleAttribute('hidden', !visible);
     this.#labels.hidden = !visible;
     if (visible) this.#placeLabels();
   }
 
   destroy(): void {
     this.#grey.remove();
+    this.#veil.remove();
     this.#svg.remove();
     this.#labels.remove();
   }
 
   #rebuild(): void {
-    this.#frames = new Map();
+    this.#shapes = new Map();
     this.#labelsOf = [];
-    const shapes: SVGElement[] = [];
+    // Coloured first, and drawn over that what is a line of its own.
+    const washes: SVGElement[] = [];
+    const lines: SVGElement[] = [];
     const labels: HTMLDivElement[] = [];
-    // All in one group, which is what is see-through: where two meet, or one
-    // is over the other, it is no darker.
-    const washes = svg('g', { class: 'marker-washes' });
     const page = this.#page;
 
     this.#greyGroup.replaceChildren();
+    this.#veilGroup.replaceChildren();
     if (page && this.#dim) {
       // One path: the page, with a hole at every marker (even-odd), so the
       // changes keep the drawing's full contrast, and its colours.
@@ -201,51 +206,31 @@ export class MarkerLayer {
         d += `M${hole.x} ${hole.y}h${hole.width}v${hole.height}h${-hole.width}Z`;
       }
       this.#greyGroup.append(svg('path', { d, 'fill-rule': 'evenodd' }));
-      shapes.push(svg('path', { class: 'veil', d, 'fill-rule': 'evenodd' }));
+      this.#veilGroup.append(svg('path', { class: 'veil', d, 'fill-rule': 'evenodd' }));
     }
 
     if (page) {
-      shapes.push(washes);
-      for (const marker of this.#markers) {
-        if (marker.alone) {
-          washes.append(
-            svg('rect', {
-              class: marker.round ? 'marker-wash is-round' : 'marker-wash',
-              'data-kind': marker.kind,
-              ...rectAttrs(pad(marker.box)),
-            }),
-          );
-        }
-        if (marker.ghost) {
-          shapes.push(svg('rect', { class: 'marker-ghost', ...rectAttrs(pad(marker.ghost)) }));
-        }
+      for (const marker of largestFirst(this.#markers)) {
+        const box = rectAttrs(pad(marker.box));
+        const mark = svg(marker.caret ? 'path' : 'rect', {
+          class: markClass(marker),
+          'data-kind': marker.kind,
+          ...(marker.caret ? { d: caretPath(marker.box) } : box),
+        });
+        if (this.#stands(marker.id)) mark.classList.add('is-selected');
+        const shapes = this.#shapes.get(marker.id);
+        if (shapes) shapes.push(mark);
+        else this.#shapes.set(marker.id, [mark]);
+        (marker.caret || marker.absent ? lines : washes).push(mark);
+
+        if (marker.ghost) lines.push(svg('rect', { class: 'marker-place', 'data-kind': 'moved', ...rectAttrs(pad(marker.ghost)) }));
         if (marker.link) {
           const { from, to } = marker.link;
-          shapes.push(
-            svg('line', { class: 'marker-link', x1: from.x, y1: from.y, x2: to.x, y2: to.y }),
-          );
+          lines.push(svg('line', { class: 'marker-link', x1: from.x, y1: from.y, x2: to.x, y2: to.y }));
         }
         if (marker.kind === 'unexplained') {
-          shapes.push(
-            svg('rect', {
-              class: 'marker-hatch',
-              fill: `url(#${this.#hatch.id})`,
-              ...rectAttrs(pad(marker.box)),
-            }),
-          );
+          washes.push(svg('rect', { class: 'marker-hatch', fill: `url(#${this.#hatch.id})`, ...box }));
         }
-        const frame = marker.caret
-          ? svg('path', { class: 'marker-caret', 'data-kind': marker.kind, d: caretPath(marker.box) })
-          : svg('rect', {
-              class: frameClass(marker),
-              'data-kind': marker.kind,
-              ...rectAttrs(pad(marker.box)),
-            });
-        if (this.#stands(marker.id)) frame.classList.add('is-selected');
-        const frames = this.#frames.get(marker.id);
-        if (frames) frames.push(frame);
-        else this.#frames.set(marker.id, [frame]);
-        shapes.push(frame);
 
         if (marker.label !== null) {
           const texts = [marker.label, ...(marker.room && marker.short ? [marker.short] : [])].map((text) => {
@@ -261,7 +246,7 @@ export class MarkerLayer {
       }
     }
 
-    this.#group.replaceChildren(...shapes);
+    this.#group.replaceChildren(...washes, ...lines);
     this.#labels.replaceChildren(...labels);
     this.#unmeasured = labels.length > 0;
     this.#placeLabels();

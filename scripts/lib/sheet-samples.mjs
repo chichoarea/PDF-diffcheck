@@ -31,31 +31,48 @@ function ruledTable(c, { x, y, title, widths, rows }) {
   rows.forEach((row, n) => row.forEach((text, column) => c.text(edges[column] + 2 * MM, y - (n + 1) * height + 2.2 * MM, 8, text)));
 }
 
-const SCHEDULE = [
-  ['符号', '部材', '断面', '数量'],
-  ['C1', '柱', 'H-300x300x10x15', '12'],
-  ['C2', '柱', 'H-250x250x9x14', '8'],
-  ['G1', '大梁', 'H-400x200x8x13', '16'],
-  ['G2', '大梁', 'H-350x175x7x11', '10'],
-  ['B1', '小梁', 'H-200x100x5.5x8', '24'],
-  ['V1', 'ブレース', 'L-65x65x6', '8'],
-];
-
-const BOLTS = [
-  ['呼び', '孔径', '縁端距離', 'ピッチ'],
-  ['M16', '18', '28', '60'],
-  ['M20', '22', '34', '60'],
-  ['M22', '24', '38', '60'],
-];
-
-const REVISIONS = [
-  ['版', '日付', '内容'],
-  ['A', '2025-04-10', '初版'],
-  ['B', '2025-09-02', '柱脚詳細を追加'],
-];
+/** The words of the sheet of tables; `members` as C, G, B, V and the post that is put in. */
+export const SCHEDULE_WORDS = {
+  ja: {
+    schedule: '部材リスト', heads: ['符号', '部材', '断面', '数量'], weight: '質量', members: ['柱', '大梁', '小梁', 'ブレース', '間柱'],
+    bolts: 'ボルト孔', boltHeads: ['呼び', '孔径', '縁端距離', 'ピッチ'],
+    revisions: '改訂履歴', revisionHeads: ['版', '日付', '内容'], said: ['初版', '柱脚詳細を追加', '部材リストを変更'],
+  },
+  en: {
+    schedule: 'MEMBER SCHEDULE', heads: ['MARK', 'MEMBER', 'SECTION', 'QTY'], weight: 'KG/M', members: ['Column', 'Girder', 'Beam', 'Brace', 'Post'],
+    bolts: 'BOLT HOLES', boltHeads: ['BOLT', 'HOLE', 'EDGE', 'PITCH'],
+    revisions: 'REVISIONS', revisionHeads: ['REV', 'DATE', 'DESCRIPTION'], said: ['First issue', 'Column bases added', 'Member schedule revised'],
+  },
+  zh: {
+    schedule: '构件表', heads: ['编号', '构件', '截面', '数量'], weight: '每米重', members: ['柱', '主梁', '次梁', '支撑', '小柱'],
+    bolts: '螺栓孔', boltHeads: ['规格', '孔径', '边距', '间距'],
+    revisions: '修订记录', revisionHeads: ['版次', '日期', '内容'], said: ['初版', '增加柱脚详图', '修改构件表'],
+  },
+};
 
 /** The older sheet and the newer one, and what was changed. */
-export function schedulePair() {
+export function schedulePair(words = SCHEDULE_WORDS.ja) {
+  const [column, girder, beam, brace, post] = words.members;
+  const SCHEDULE = [
+    words.heads,
+    ['C1', column, 'H-300x300x10x15', '12'],
+    ['C2', column, 'H-250x250x9x14', '8'],
+    ['G1', girder, 'H-400x200x8x13', '16'],
+    ['G2', girder, 'H-350x175x7x11', '10'],
+    ['B1', beam, 'H-200x100x5.5x8', '24'],
+    ['V1', brace, 'L-65x65x6', '8'],
+  ];
+  const BOLTS = [
+    words.boltHeads,
+    ['M16', '18', '28', '60'],
+    ['M20', '22', '34', '60'],
+    ['M22', '24', '38', '60'],
+  ];
+  const REVISIONS = [
+    words.revisionHeads,
+    ['A', '2025-04-10', words.said[0]],
+    ['B', '2025-09-02', words.said[1]],
+  ];
   const sheet = ({ revised }) => {
     const c = new Content();
     const { width: W, height: H } = A3;
@@ -79,18 +96,18 @@ export function schedulePair() {
     let rows = SCHEDULE;
     let widths = [18, 26, 46, 18];
     if (revised) {
-      const weights = ['質量', '94.0', '72.4', '49.9', '66.0', '49.6', '21.3'];
-      rows = [...rows.slice(0, 3), ['C3', '間柱', 'H-150x150x7x10', '6'], ...rows.slice(3, -1)].map((row, n) => [...row.slice(0, 3), weights[n], row[3]]);
+      const weights = [words.weight, '94.0', '72.4', '49.9', '66.0', '49.6', '21.3'];
+      rows = [...rows.slice(0, 3), ['C3', post, 'H-150x150x7x10', '6'], ...rows.slice(3, -1)].map((row, n) => [...row.slice(0, 3), weights[n], row[3]]);
       rows = rows.map((row) => (row[0] === 'G2' ? [...row.slice(0, -1), '12'] : row));
       widths = [18, 26, 46, 18, 18];
     }
     const right = W - margin - 135 * MM;
-    ruledTable(c, { x: right, y: H - margin - 16 * MM, title: '部材リスト', widths, rows });
+    ruledTable(c, { x: right, y: H - margin - 16 * MM, title: words.schedule, widths, rows });
     // Bolts: the same table, 12 mm further down.
-    ruledTable(c, { x: right, y: H - margin - (revised ? 102 : 90) * MM, title: 'ボルト孔', widths: [20, 20, 26, 20], rows: BOLTS });
+    ruledTable(c, { x: right, y: H - margin - (revised ? 102 : 90) * MM, title: words.bolts, widths: [20, 20, 26, 20], rows: BOLTS });
     // Revisions: one more.
-    const revisions = revised ? [...REVISIONS, ['C', '2026-02-16', '部材リストを変更']] : REVISIONS;
-    ruledTable(c, { x: right, y: margin + 60 * MM, title: '改訂履歴', widths: [12, 30, 66], rows: revisions });
+    const revisions = revised ? [...REVISIONS, ['C', '2026-02-16', words.said[2]]] : REVISIONS;
+    ruledTable(c, { x: right, y: margin + 60 * MM, title: words.revisions, widths: [12, 30, 66], rows: revisions });
     return { ...A3, content: c };
   };
   return { old: [sheet({ revised: false })], new: [sheet({ revised: true })] };
