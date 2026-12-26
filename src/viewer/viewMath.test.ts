@@ -15,6 +15,7 @@ import {
   lineCenter,
   MAX_SCALE,
   MIN_SCALE,
+  onPixels,
   panBy,
   pinchBetween,
   placeAt,
@@ -600,5 +601,12 @@ describe('unionRect', () => {
     expect(
       unionRect({ x: 0, y: 0, width: 100, height: 80 }, { x: 30, y: -20, width: 100, height: 80 }),
     ).toEqual({ x: 0, y: -20, width: 130, height: 100 });
+  });
+});
+
+describe('onPixels', () => {
+  it('puts a view onto whole pixels of the screen, as large as it is', () => {
+    expect(onPixels({ scale: 1.3, tx: 8.4, ty: -120.6 }, 1)).toEqual({ scale: 1.3, tx: 8, ty: -121 });
+    expect(onPixels({ scale: 1.3, tx: 8.4, ty: -120.6 }, 2)).toEqual({ scale: 1.3, tx: 8.5, ty: -120.5 });
   });
 });

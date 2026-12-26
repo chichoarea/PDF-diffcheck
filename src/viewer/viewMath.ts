@@ -108,6 +108,17 @@ export function composeView(view: ViewTransform, frame: Similarity): ViewTransfo
   };
 }
 
+/**
+ * The view moved by less than a pixel, onto whole pixels of the screen: what
+ * was drawn at its size covers them one to one there, and is as sharp while it
+ * is moved as when it stands.
+ */
+export const onPixels = ({ scale, tx, ty }: ViewTransform, devicePixelRatio: number): ViewTransform => ({
+  scale,
+  tx: Math.round(tx * devicePixelRatio) / devicePixelRatio,
+  ty: Math.round(ty * devicePixelRatio) / devicePixelRatio,
+});
+
 /** Pane pixels → points in the frame that `view` maps from. */
 export function toPagePoint(view: ViewTransform, p: Point): Point {
   return { x: (p.x - view.tx) / view.scale, y: (p.y - view.ty) / view.scale };

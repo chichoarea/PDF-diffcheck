@@ -168,6 +168,18 @@ export const ja = {
     /** 並列 of a document: the switch for scrolling both files in step, and what it does. */
     together: '一緒にスクロール',
     togetherHint: '一方をスクロールすると、もう一方も同じ文章のところへ動きます。外すと、別々にスクロールできます',
+    /**
+     * A document: the two small pictures in the corner of the pages, and what
+     * each does, shown when the pointer rests on it. Neither is called 単体
+     * (「单页」, "Single"), which says how many files are shown.
+     */
+    paging: {
+      label: 'ページの送り方',
+      options: {
+        continuous: { name: '連続スクロール', hint: 'ページを縦につなげて表示します' },
+        single: { name: '1ページずつ表示', hint: 'ページの下端でいったん止まり、もう一度スクロールすると次のページに移ります。この URL をブックマークしておくと、次に開いたときもこの表示になります' },
+      },
+    },
     /** Back to all of the page, after zooming in or going to an item. */
     fit: 'ページ全体',
     fitHint: 'ページ全体を表示します（ページをダブルクリックしても同じ）',
@@ -205,7 +217,7 @@ export const ja = {
     numbersHint: '数字が変わった項目だけを表示（番号の繰り上げ・繰り下げは除く）',
     /** The box to tick beside the kinds, for the colours of eyes weak in red and green (see PaletteSwitch), and what it does. */
     support: '色覚サポート',
-    supportHint: '赤と緑が見分けにくい方向けの配色に切り替えます。追加は青、検索した文字は枠付きになります。この設定はページのアドレスに残ります',
+    supportHint: '赤と緑が見分けにくい方向けの配色に切り替えます。追加は青、検索した文字は枠付きになります。この URL をブックマークしておくと、次に開いたときもこの配色になります',
     /** Page by page: the choice of what changed. `label` is for a screen reader; `any` is the choice of all. */
     targets: {
       label: '対象で絞り込む',

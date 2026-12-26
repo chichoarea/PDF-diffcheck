@@ -110,6 +110,13 @@ export const en: Messages = {
     toSingle: 'Go to Single',
     together: 'Scroll together',
     togetherHint: 'Scroll one file and the other goes to the same text. Turn it off to scroll each on its own',
+    paging: {
+      label: 'Page display',
+      options: {
+        continuous: { name: 'Continuous scroll', hint: 'The pages follow one another' },
+        single: { name: 'One page at a time', hint: 'Scrolling stops at the end of a page; scroll again to go to the next one. Bookmark this URL to open the tool this way next time' },
+      },
+    },
     fit: 'Whole page',
     fitHint: 'Show the whole page (double-clicking the page does the same)',
     inColour: 'Show colors',
@@ -134,7 +141,7 @@ export const en: Messages = {
     numbersHint: 'Show only the items where a number changed (not lists numbered anew)',
     /** The box to tick beside the kinds, for the colours of eyes weak in red and green (see PaletteSwitch), and what it does. */
     support: 'Color-blind mode',
-    supportHint: 'Colors that are easier to tell apart if you are red-green color-blind: added is blue, and words you search for get a border. The address of this page keeps the choice',
+    supportHint: 'Colors that are easier to tell apart if you are red-green color-blind: added is blue, and words you search for get a border. Bookmark this URL to open the tool with these colors next time',
     targets: {
       label: 'Show only what changed in',
       any: 'All content',

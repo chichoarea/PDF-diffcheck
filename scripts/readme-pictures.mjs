@@ -102,9 +102,10 @@ const middle = async (target, dx = 0) => {
   const box = await target.boundingBox();
   return [box.x + box.width / 2 + dx, box.y + box.height / 2];
 };
+/** The mark of an item that is gone to flashes for 0.9 seconds: the picture is taken once it is at rest. */
 const press = async (page, target) => {
   await target.click();
-  await page.waitForTimeout(700);
+  await page.waitForTimeout(1000);
 };
 
 /**

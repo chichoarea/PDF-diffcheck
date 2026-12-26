@@ -57,6 +57,7 @@ export class PageSurface {
   #detail: Picture | null = null;
   #baseJob: RenderJob | null = null;
   #detailJob: RenderJob | null = null;
+  #drawnAt = 0;
   #visible = true;
   readonly #greying: Greying | null;
 
@@ -73,24 +74,44 @@ export class PageSurface {
     return this.#source?.bounds ?? null;
   }
 
-  /** Switches to another source (or to nothing) and starts the base render. */
-  show(source: Source | null, pane: Size, devicePixelRatio: number): void {
+  /** Device pixels per point that the whole of it was drawn at, or is being; 0 before that. */
+  get drawnAt(): number {
+    return this.#drawnAt;
+  }
+
+  /** Switches to another source (or to nothing): blank paper, until it is drawn. */
+  put(source: Source | null): void {
     this.#clear();
     this.#source = source;
     this.#paper.hidden = !source || !this.#visible;
     if (!source) return;
+    this.#paper.style.width = `${source.bounds.width}px`;
+    this.#paper.style.height = `${source.bounds.height}px`;
+  }
 
-    const { bounds } = source;
-    this.#paper.style.width = `${bounds.width}px`;
-    this.#paper.style.height = `${bounds.height}px`;
-
-    const longEdge = Math.max(bounds.width, bounds.height);
+  /** …and starts the base render, at roughly fit resolution. */
+  show(source: Source | null, pane: Size, devicePixelRatio: number): void {
+    this.put(source);
+    if (!source) return;
     const targetPx = clamp(
       Math.max(pane.width, pane.height) * devicePixelRatio,
       BASE_MIN_PX,
       BASE_MAX_PX,
     );
-    const scale = targetPx / longEdge;
+    void this.draw(targetPx / Math.max(source.bounds.width, source.bounds.height));
+  }
+
+  /**
+   * Draws the whole of it, at `scale` device pixels per point. What was drawn
+   * before stays until that is ready. Resolves when it is over, also where it
+   * was called off.
+   */
+  async draw(scale: number): Promise<void> {
+    const source = this.#source;
+    if (!source) return;
+    this.#baseJob?.cancel();
+    this.#drawnAt = scale;
+    const { bounds } = source;
     const canvas = document.createElement('canvas');
     canvas.width = Math.ceil(bounds.width * scale);
     canvas.height = Math.ceil(bounds.height * scale);
@@ -99,19 +120,20 @@ export class PageSurface {
 
     const job = source.render(canvas, { scale, x: bounds.x, y: bounds.y });
     this.#baseJob = job;
-    this.#drawn(canvas, job).then(
-      (picture) => {
-        if (!picture || this.#baseJob !== job) return discard(canvas, picture?.grey);
-        this.#baseJob = null;
-        this.#base = picture;
-        this.#paper.prepend(...parts(picture));
-        this.#greying?.onColour(picture.grey !== null);
-      },
-      (error: unknown) => {
-        discard(canvas);
-        if (this.#baseJob === job) console.error(error);
-      },
-    );
+    try {
+      const picture = await this.#drawn(canvas, job);
+      if (!picture || this.#baseJob !== job) return discard(canvas, picture?.grey);
+      this.#baseJob = null;
+      discard(...parts(this.#base));
+      this.#base = picture;
+      this.#paper.prepend(...parts(picture));
+      this.#greying?.onColour(picture.grey !== null);
+    } catch (error) {
+      discard(canvas);
+      if (this.#baseJob !== job) return;
+      this.#baseJob = null;
+      console.error(error);
+    }
   }
 
   /** A hidden surface keeps its base image, so showing it again is instant. */
@@ -174,6 +196,14 @@ export class PageSurface {
     );
   }
 
+  /** Lets go of the visible part that was rendered by itself: what was drawn of the whole is there. */
+  dropDetail(): void {
+    this.#detailJob?.cancel();
+    this.#detailJob = null;
+    discard(...parts(this.#detail));
+    this.#detail = null;
+  }
+
   destroy(): void {
     this.#clear();
     this.#paper.remove();
@@ -212,13 +242,12 @@ export class PageSurface {
   }
 
   #clear(): void {
+    this.dropDetail();
     this.#baseJob?.cancel();
-    this.#detailJob?.cancel();
     this.#baseJob = null;
-    this.#detailJob = null;
-    discard(...parts(this.#base), ...parts(this.#detail));
+    discard(...parts(this.#base));
     this.#base = null;
-    this.#detail = null;
+    this.#drawnAt = 0;
     this.#source?.release();
     this.#source = null;
   }

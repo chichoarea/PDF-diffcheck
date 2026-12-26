@@ -21,6 +21,7 @@ import {
   swappedDates,
   type ChangeItem,
   type CompareMode,
+  type PageSpan,
   type ReviewStatus,
 } from '../core/report';
 import { matchRecord } from '../core/resume';
@@ -47,8 +48,20 @@ import { isRecordFile, type Resume, type ResumeNote } from '../state/resume';
 import type { OrderedBy, ReadySlot } from '../state/slots';
 import { useComparison } from '../state/useComparison';
 import { flowFocus, flowMarkers } from '../viewer/flowMarkers';
-import { atEnds, besideItem, besideText, onText, pagesOfStretches, type FlowPlace, type Reading } from '../viewer/flowPlaces';
+import {
+  atEnds,
+  besideItem,
+  besideText,
+  goesOn,
+  isInSight,
+  pagesOfStretches,
+  topInSight,
+  type FlowPlace,
+  type Reading,
+  type Strips,
+} from '../viewer/flowPlaces';
 import { markersFor, oldOnNew, referenceBox, type Side } from '../viewer/markers';
+import { stripOf } from '../viewer/strip';
 import { EmptyBar } from './BarParts';
 import { ChangeList } from './ChangeList';
 import { DetailBar } from './DetailBar';
@@ -60,13 +73,14 @@ import { itemText, searchText, withNote } from './itemText';
 import { oldPart } from './listLine';
 import { DropAsk } from './DropAsk';
 import { Drawing, type DrawingHandle, type FocusRequest, type PageMarks, type PagePair, type ViewMode } from './Drawing';
-import { FlowDrawing, type FlowDrawingHandle, type FlowMarks, type FlowRequest, type PageKey } from './FlowDrawing';
+import { FlowDrawing, type FlowDrawingHandle, type FlowGoal, type FlowMarks, type FlowRequest, type PageKey } from './FlowDrawing';
 import { FindBar } from './FindBar';
 import { NOT_HELD, heldIn, type Held } from './keys';
 import { PageNumber } from './PageNumber';
 import { PickedBar, SummaryBar } from './SeveralBar';
 import { useAi, type AiSettings } from './useAi';
 import { useFind, type Hit } from './useFind';
+import { usePaging, type Paging } from './paging';
 import { usePalette } from './palette';
 import { useMessages } from './useMessages';
 import { printedOf, sheetOfPair, sheetText, sheetsOfPages } from './sheetText';
@@ -206,6 +220,7 @@ export function ResultView({
 }: Props) {
   const t = useMessages();
   const { palette } = usePalette();
+  const { paging, onPaging } = usePaging();
   const { comparison, review, reviewAll, exported, restore, take, write } = useComparison(older.doc.file, newer.doc.file, asked, back?.comparison);
   // What the tool took the files for, where it was left to find out.
   const recognized = comparison.report?.recognized ?? comparison.recognized;
@@ -236,6 +251,7 @@ export function ResultView({
    * number, until it is known which pages belong together.
    */
   const startAt = useRef(back ? null : (other?.at ?? null));
+  /** The page of each file on screen, by the number over it: the viewers say it, and it is where a file begins that is put up. */
   const [flowPages, setFlowPages] = useState(() => {
     // One file may be shorter than the page of the other.
     const at = pageOfEach(back?.at ?? startAt.current ?? { old: 0, new: 0 });
@@ -445,7 +461,8 @@ export function ResultView({
         lead.current = null;
         listAt.current = at.new?.page ?? item.page;
         setFlowPages((pages) => ({ old: at.old?.page ?? pages.old, new: at.new?.page ?? pages.new }));
-        setFlowRequest({ id: item.id, old: at.old && { line: at.old.box }, new: at.new && { line: at.new.box } });
+        const goal = (span: PageSpan | null): FlowGoal | null => span && { page: span.page, line: span.box };
+        setFlowRequest({ id: item.id, old: goal(at.old), new: goal(at.new) });
         return;
       }
       // The same change on several pages: where it is on the page on screen, if it is there.
@@ -495,18 +512,15 @@ export function ResultView({
     const at = flowFocus(item)[other];
     if (!at) return;
     setFlowPages((pages) => ({ ...pages, [other]: at.page }));
-    setFlowRequest({ id: item.id, old: null, new: null, [other]: { line: at.box } });
+    setFlowRequest({ id: item.id, old: null, new: null, [other]: { page: at.page, line: at.box } });
   };
 
   const sheetRef = useRef<DrawingHandle>(null);
   // Flowing text: from one file to the same place in the other.
   const drawing = useRef<FlowDrawingHandle>(null);
-  const flowReport = comparison.report?.flow;
-  const shared = useMemo(() => {
-    if (!flowReport?.shared) return null;
-    const heights = (side: Side) => flowReport[side].pages.map(({ size }) => size.height);
-    return { pages: pagesOfStretches(flowReport.shared), heights: { old: heights('old'), new: heights('new') } };
-  }, [flowReport]);
+  const stretches = comparison.report?.flow?.shared;
+  const shared = useMemo(() => (stretches ? pagesOfStretches(stretches) : null), [stretches]);
+  const strips = useMemo<Strips>(() => ({ old: stripOf(older.doc.pages), new: stripOf(newer.doc.pages) }), [older.doc.pages, newer.doc.pages]);
   /**
    * Where the other file has what is on screen of one: the item selected, as
    * long as it is in sight; else the text in the middle of the screen. Until
@@ -514,23 +528,28 @@ export function ResultView({
    * file has on screen, for it to go along from there.
    */
   const beside = (from: Side, reading: Reading, now?: Reading | null): FlowPlace => {
-    const item = selected && besideItem(flowFocus(selected), from, reading);
+    const item = selected && besideItem(flowFocus(selected), from, reading, strips);
     if (item) return item;
-    const text = shared && besideText(shared.pages, from, reading, shared.heights, now ? { page: now.page, y: now.place.y } : undefined);
-    if (text) return now ? atEnds(text, from, reading, shared.heights) : text;
+    const text = shared && besideText(shared, from, reading, strips, now ? { page: now.page, y: now.place.y } : undefined);
+    if (text) return now ? atEnds(text, from, reading, strips) : text;
     const total = (from === 'old' ? newer : older).doc.pages.length;
     return { page: Math.min(reading.page, total - 1), place: reading.place };
   };
   const goToPlaces = (to: FlowPlaces, within = false) => {
-    const goal = (at: FlowPlace | undefined) => (at ? { place: at.place, within } : null);
+    const goal = (at: FlowPlace | undefined) => (at ? { ...at, within } : null);
     setFlowPages((pages) => ({ old: to.old?.page ?? pages.old, new: to.new?.page ?? pages.new }));
     setFlowRequest({ id: null, old: goal(to.old), new: goal(to.new) });
+  };
+  /** Where a file on screen is; null for one that is not. */
+  const placeOf = (side: Side): FlowPlace | null => {
+    const reading = drawing.current?.reading(side);
+    return reading ? { page: reading.page, place: reading.place, named: drawing.current?.page(side) ?? reading.page } : null;
   };
   /** Where the files on screen are. */
   const placesNow = (): FlowPlaces => {
     const at = (side: Side) => {
-      const reading = drawing.current?.reading(side);
-      return reading ? { [side]: { page: reading.page, place: reading.place } } : {};
+      const place = placeOf(side);
+      return place ? { [side]: place } : {};
     };
     return { ...at('old'), ...at('new') };
   };
@@ -540,33 +559,31 @@ export function ResultView({
     return known.length > 0 && known.every((side) => drawing.current?.isAt(side, places[side]!) === true);
   };
 
-  /** Flowing text, 並列: the other file goes to where the one in `side` is. */
-  const follow = (side: Side, there: FlowPlace) => {
-    const other = side === 'old' ? 'new' : 'old';
-    if (!drawing.current?.put(other, there)) goToPlaces({ [other]: there });
-  };
   /**
    * Flowing text: the reader moved one of the files. The other one goes
    * along, where they go together; and on another page, the list goes to that
    * page's group.
    */
   const moved = (side: Side) => {
-    const reading = drawing.current?.reading(side);
-    if (!reading) return;
+    const view = drawing.current;
+    const reading = view?.reading(side);
+    if (!view || !reading) return;
     lead.current = side;
-    const there = beside(side, reading, together ? drawing.current?.reading(side === 'old' ? 'new' : 'old') : null);
-    const page = side === 'new' ? reading.page : there.page;
-    if (page !== listAt.current) {
-      listAt.current = page;
-      setListPage({ page });
-    }
-    if (together && mode === 'side') follow(side, there);
+    const other = side === 'old' ? 'new' : 'old';
+    const along = together && mode === 'side';
+    const there = beside(side, reading, along ? view.reading(other) : null);
+    if (along) view.follow(other, there);
+    // The page the new file is at; read by itself, the old one is where the new one has the same.
+    const page = (side === 'new' || along ? view.page('new') : null) ?? there.page;
+    if (page === listAt.current) return;
+    listAt.current = page;
+    setListPage({ page });
   };
   const goTogether = (next: boolean) => {
     setTogether(next);
     const side = lead.current ?? 'new';
     const reading = next ? drawing.current?.reading(side) : null;
-    if (reading) follow(side, beside(side, reading));
+    if (reading) drawing.current?.follow(side === 'old' ? 'new' : 'old', beside(side, reading), true);
   };
   /** The file the reader moved last; the other one where it went out of sight since, as from 並列 to 単体. */
   const ledBy = (): Side | null => {
@@ -584,19 +601,21 @@ export function ResultView({
     if (!reading) return onPage(flowPages.new);
     const { page, place } = side === 'new' ? reading : beside('old', reading);
     // From the top of what is in sight, not from the line in the middle.
-    const y = side === 'new' ? reading.from : place.y - (reading.place.y - reading.from);
-    return onPlace(listed, { page, y }, (item) => flowFocus(item).new);
+    const from = side === 'new' ? reading.from : place.y - (reading.place.y - reading.from);
+    return onPlace(listed, paging === 'continuous' ? topInSight(strips.new, { page, from }) : { page, y: from }, (item) => flowFocus(item).new);
   };
   /**
    * Flowing text: the reader has gone on to another page than that of the
-   * item selected. It stays selected, to be marked having read on; the keys go
-   * on from what is on screen. Page by page it is let go of (see turnTo).
+   * item selected, which is out of sight. It stays selected, to be marked
+   * having read on; the keys go on from what is on screen. Page by page it is
+   * let go of (see turnTo).
    */
   const readOn = () => {
     const side = ledBy();
     if (!flow || !selected || !side) return false;
     const at = flowFocus(selected)[side];
-    return at !== null && at.page !== flowPages[side];
+    const reading = drawing.current?.reading(side);
+    return at !== null && at.page !== flowPages[side] && !(reading && isInSight(strips[side], reading, at));
   };
 
   /**
@@ -640,7 +659,7 @@ export function ResultView({
         : null;
     lead.current = side;
     setFlowPages((pages) => ({ ...pages, [side]: at, ...(there && { [other]: there.page }) }));
-    setFlowRequest({ id: null, old: null, new: null, [side]: { line: rect }, [other]: there && { place: there.place } });
+    setFlowRequest({ id: null, old: null, new: null, [side]: { page: at, line: rect }, [other]: there && { ...there, level: true } });
     const page = side === 'new' ? at : (there?.page ?? listAt.current);
     if (page === listAt.current) return;
     listAt.current = page;
@@ -676,39 +695,55 @@ export function ResultView({
     if (held) {
       if (!reading) return;
       const shown = beside('new', reading);
-      peeked.current = { left: reading, shown };
+      peeked.current = { left: placeOf('new')!, shown };
       goToPlaces({ old: shown });
     } else if (before && (!reading || drawing.current.isAt('old', before.shown))) goToPlaces({ new: before.left });
     else if (reading) goToPlaces({ new: beside('old', reading) });
   };
-  /** Flowing text: the view before this one, where the files were in it, and where they came up in this one. */
-  const turned = useRef<{ view: ViewMode; left: FlowPlaces; shown: FlowPlaces | null } | null>(null);
+  /** Flowing text: how it was shown before, where the files were then, and where they came up as it is shown now. */
+  const turned = useRef<{ view: ViewMode; paging: Paging; left: FlowPlaces; shown: FlowPlaces | null } | null>(null);
   /**
-   * 単体, 並列, 重ね. Flowing text goes on at the same place; back in the view
-   * before, where nothing was moved meanwhile, it is as it was there.
+   * Flowing text shown in another way goes on at the same place; back in the
+   * way before, where nothing was moved meanwhile, it is as it was there.
    */
+  const goOnAs = (next: { view: ViewMode; paging: Paging }) => {
+    const before = turned.current;
+    turned.current = { view: mode, paging, left: placesNow(), shown: null };
+    if (before?.view === next.view && before.paging === next.paging && before.shown && areAt(before.shown)) {
+      goToPlaces(before.left);
+      return;
+    }
+    const from = (side: Side): FlowPlace | null => {
+      const reading = drawing.current?.reading(side);
+      if (!reading) return null;
+      const [item, named] = [selected ? flowFocus(selected)[side] : null, drawing.current?.page(side) ?? reading.page];
+      return goesOn(shared, side, reading, strips[side], { item, named, alone: next.paging === 'single' });
+    };
+    const old = drawing.current?.reading('old');
+    const at = from('new') ?? (old && beside('old', old));
+    // Each read on its own, the two stay where they are; else the old one comes up beside the new one (see below).
+    const own = next.view === mode && mode === 'side' && !together ? { old: from('old') ?? undefined } : {};
+    if (at) goToPlaces({ new: at, ...own }, true);
+  };
+  /** 単体, 並列, 重ね. */
   const changeView = (next: ViewMode) => {
     if (next === mode || (flow && next === 'overlay')) return;
     setMode(next);
     setViewSaid(null);
-    if (!flow) return;
-    const before = turned.current;
-    const left = placesNow();
-    turned.current = { view: mode, left, shown: null };
-    if (before?.view === next && before.shown && areAt(before.shown)) {
-      goToPlaces(before.left);
-      return;
-    }
-    const [now, old] = [drawing.current?.reading('new'), drawing.current?.reading('old')];
-    const at = now ? (shared ? onText(shared.pages, 'new', now) : now) : old && beside('old', old);
-    if (at) goToPlaces({ new: at }, true);
+    if (flow) goOnAs({ view: next, paging });
+  };
+  /** The pages of a document one after the other, or one at a time. */
+  const changePaging = (next: Paging) => {
+    if (next === paging) return;
+    onPaging(next);
+    goOnAs({ view: mode, paging: next });
   };
   // …and once the new file is there, the old one comes up beside it.
   useEffect(() => {
     const here = turned.current;
     if (!here || here.shown) return;
     const reading = mode === 'side' && !flowRequest?.old ? drawing.current?.reading('new') : null;
-    if (reading) goToPlaces({ old: beside('new', reading) });
+    if (reading) goToPlaces({ old: { ...beside('new', reading), named: here.left.old?.named } });
     else here.shown = placesNow();
   }, [flowRequest]);
 
@@ -1105,12 +1140,8 @@ export function ResultView({
   const switchMode = (next: CompareMode) => {
     if (asked === 'auto' ? known && next === compareMode : next === asked) return;
     const from = asked === 'auto' ? (known ? compareMode : null) : asked;
-    const goal = (side: Side) => {
-      const reading = drawing.current?.reading(side);
-      return reading ? { place: reading.place } : null;
-    };
     const at = flow ? flowPages : { old: page.old, new: page.new };
-    const places = flow ? { id: null, old: goal('old'), new: goal('new') } : null;
+    const places = flow ? { id: null, old: placeOf('old'), new: placeOf('new') } : null;
     onMode(next, { comparison, selectedId, page: pageIndex, at, places, filter, showMoved, view, together, verdicts, picked }, from);
   };
   // Going back to the empty page drops every mark, like swapping.
@@ -1462,7 +1493,9 @@ export function ResultView({
             selectedId={selectedId}
             picked={standing}
             request={flowRequest}
-            found={found}
+            foundOn={find.foundOn}
+            paging={paging}
+            onPaging={changePaging}
             showOld={showOld}
             coloured={coloured}
             onColoured={setColoured}
