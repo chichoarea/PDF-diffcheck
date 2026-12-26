@@ -207,6 +207,38 @@ describe('runPipeline, flowing text', () => {
     expect(report.params.flow.sentences).toEqual({ wholeFrom: 3, maxLength: 400, minKept: 0.33, minSame: 0.5 });
   });
 
+  describe('what of each file is where in the other', () => {
+    const paragraph = (n: number) => `Clause ${n} is about item ${n} of the works and says what is to be done with it.`;
+    const clauses = (from: number, to: number) => Array.from({ length: to - from }, (_, n) => paragraph(from + n));
+    const at = async (older: string[], newer: string[]) => {
+      const report = await runPipeline(file('old.pdf', typeset(older)), file('new.pdf', typeset(newer)), deps());
+      return report.flow!.shared!.map(({ old, new: now }) => [old.page, old.from, old.to, now.page, now.from, now.to]);
+    };
+
+    it('is page by page the same where nothing changed', async () => {
+      // 20 paragraphs of a line and an empty one a page, 14 pt apart.
+      expect(await at(clauses(0, 60), clauses(0, 60))).toEqual([0, 1, 2].map((page) => [page, 112, 654, page, 112, 654]));
+    });
+
+    it('is further on after text that was put in', async () => {
+      const more = ['Another clause was written here and is new.', 'And one more that nobody has read before today.'];
+      expect(await at(clauses(0, 40), [...clauses(0, 15), ...more, ...clauses(15, 40)])).toEqual([
+        [0, 112, 514, 0, 112, 514],
+        [0, 532, 598, 0, 588, 654],
+        [0, 616, 654, 1, 112, 150],
+        [1, 112, 598, 1, 168, 654],
+        [1, 616, 654, 2, 112, 150],
+      ]);
+    });
+
+    it('is where it went for a paragraph that moved', async () => {
+      const [moved, ...rest] = clauses(0, 20);
+      const places = await at([moved!, ...rest], [...rest, moved!]);
+      expect(places).toContainEqual([0, 112, 122, 0, 644, 654]);
+      expect(places).toContainEqual([0, 140, 654, 0, 112, 626]);
+    });
+  });
+
   describe('a table ruled into cells', () => {
     /** A table at `top`, 100 points a column and 20 a row from x 60, with its title above it: its rules and its text. */
     const table = (rows: string[][], top: number, title: string): Line[] => {
@@ -260,6 +292,19 @@ describe('runPipeline, flowing text', () => {
       newer[0]!.push(['A new line at the foot.', 60, 500]);
       const report = await run(older, newer);
       expect(report.items.map((item) => item.id)).toEqual(['t1', 'c1', 't2']);
+    });
+
+    it('says where the cells both files have are in each of them', async () => {
+      const older = page(table(PRICES, 200, 'Table 1 Prices'));
+      const newer = page(table([PRICES[0]!, ['Grapes', '3', '4'], PRICES[1]!, PRICES[2]!], 200, 'Table 1 Prices'));
+      const report = await run(older, newer);
+      // The two rows below the one that was put in stand one row (20 pt) further down.
+      const inTable = report.flow!.shared!.filter(({ old }) => old.from >= 215 && old.to <= 265);
+      expect(inTable.length).toBeGreaterThan(0);
+      for (const { old, new: now } of inTable) {
+        expect(now.page).toBe(old.page);
+        expect(now.from - old.from).toBeCloseTo(20, 0);
+      }
     });
 
     it('compares a table only one file has as text', async () => {

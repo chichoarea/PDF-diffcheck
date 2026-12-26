@@ -6,9 +6,11 @@ import {
   rowTops,
   listedItems,
   nextUnreviewed,
+  onPage,
+  onPlace,
   scrollForFilter,
   scrollToRow,
-  stepFromPage,
+  stepFrom,
   stepItem,
   visibleRows,
 } from './navigation';
@@ -81,19 +83,45 @@ describe('unexplained items', () => {
   });
 });
 
-describe('stepFromPage', () => {
+describe('stepFrom a page', () => {
   const listed = [item('a', 0), item('b', 2), item('c', 2), item('d', 5)];
   it('goes forward to the first item on the page shown, or after it', () => {
-    expect(stepFromPage(listed, 2, 1)!.id).toBe('b');
-    expect(stepFromPage(listed, 3, 1)!.id).toBe('d');
+    expect(stepFrom(listed, onPage(2), 1)!.id).toBe('b');
+    expect(stepFrom(listed, onPage(3), 1)!.id).toBe('d');
   });
   it('goes back to the last item before it', () => {
-    expect(stepFromPage(listed, 2, -1)!.id).toBe('a');
-    expect(stepFromPage(listed, 5, -1)!.id).toBe('c');
+    expect(stepFrom(listed, onPage(2), -1)!.id).toBe('a');
+    expect(stepFrom(listed, onPage(5), -1)!.id).toBe('c');
   });
   it('has nowhere to go past the ends', () => {
-    expect(stepFromPage(listed, 6, 1)).toBeNull();
-    expect(stepFromPage(listed, 0, -1)).toBeNull();
+    expect(stepFrom(listed, onPage(6), 1)).toBeNull();
+    expect(stepFrom(listed, onPage(0), -1)).toBeNull();
+  });
+});
+
+describe('stepFrom a place in flowing text', () => {
+  const at = (id: string, page: number, y: number): ChangeItem => ({ ...item(id, page), newSpans: [{ page, box: { x: 0, y, width: 50, height: 10 } }] });
+  const listed = [{ ...item('h', 0), target: 'header' as const }, at('a', 0, 300), at('b', 2, 100), at('c', 2, 500), at('d', 5, 100)];
+  const place = (page: number, y: number) => onPlace(listed, { page, y }, (one) => one.newSpans?.[0] ?? null);
+
+  it('goes forward to the first item in sight, or after it', () => {
+    expect(stepFrom(listed, place(2, 0), 1)!.id).toBe('b');
+    // Scrolled past the first one of the page.
+    expect(stepFrom(listed, place(2, 200), 1)!.id).toBe('c');
+    expect(stepFrom(listed, place(3, 0), 1)!.id).toBe('d');
+    expect(stepFrom(listed, place(5, 105), 1)!.id).toBe('d'); // in part in sight
+    expect(stepFrom(listed, place(5, 200), 1)).toBeNull();
+  });
+  it('goes back to the last one before it', () => {
+    expect(stepFrom(listed, place(2, 200), -1)!.id).toBe('b');
+    expect(stepFrom(listed, place(2, 0), -1)!.id).toBe('a');
+  });
+  it('starts with the headers and footers until a change has been passed', () => {
+    expect(stepFrom(listed, place(0, 0), 1)!.id).toBe('h');
+    expect(stepFrom(listed, place(0, 200), 1)!.id).toBe('h');
+    expect(stepFrom(listed, place(0, 400), 1)!.id).toBe('b');
+    expect(nextUnreviewed(listed, null, place(1, 0))!.id).toBe('b');
+    expect(nextUnreviewed(listed, null, place(6, 0))!.id).toBe('h');
   });
 });
 
@@ -150,14 +178,14 @@ describe('the same change on several pages', () => {
   it('is before the first page for the keys that go on from the page shown', () => {
     const listed = listedItems(mixed, false);
     // On the first page nothing has been passed: the keys start at the top of the list.
-    expect(stepFromPage(listed, 0, 1)!.id).toBe('r1');
-    expect(nextUnreviewed(listed, null, 0)!.id).toBe('r1');
+    expect(stepFrom(listed, onPage(0), 1)!.id).toBe('r1');
+    expect(nextUnreviewed(listed, null, onPage(0))!.id).toBe('r1');
     // Further on, they start at the top of that page, past the group.
-    expect(nextUnreviewed(listed, null, 2)!.id).toBe('u');
-    expect(stepFromPage(listed, 2, 1)!.id).toBe('u');
-    expect(stepFromPage(listed, 2, -1)!.id).toBe('a');
-    expect(stepFromPage(listed, 0, -1)!.id).toBe('r2');
-    expect(stepFromPage(listed, 6, 1)).toBeNull();
+    expect(nextUnreviewed(listed, null, onPage(2))!.id).toBe('u');
+    expect(stepFrom(listed, onPage(2), 1)!.id).toBe('u');
+    expect(stepFrom(listed, onPage(2), -1)!.id).toBe('a');
+    expect(stepFrom(listed, onPage(0), -1)!.id).toBe('r2');
+    expect(stepFrom(listed, onPage(6), 1)).toBeNull();
   });
 });
 
@@ -190,14 +218,14 @@ describe('nextUnreviewed', () => {
   });
   it('starts at the top of the page on screen, given one, and goes round from the end', () => {
     const listed = [item('a', 0), reviewed('b', 2), item('c', 3), item('d', 5)];
-    expect(nextUnreviewed(listed, null, 2)!.id).toBe('c');
-    expect(nextUnreviewed(listed, null, 5)!.id).toBe('d');
-    expect(nextUnreviewed(listed, null, 6)!.id).toBe('a');
+    expect(nextUnreviewed(listed, null, onPage(2))!.id).toBe('c');
+    expect(nextUnreviewed(listed, null, onPage(5))!.id).toBe('d');
+    expect(nextUnreviewed(listed, null, onPage(6))!.id).toBe('a');
   });
   it('goes on from the selection rather than the page, while it is listed', () => {
     const listed = [item('a', 0), item('b', 2), item('c', 3)];
-    expect(nextUnreviewed(listed, 'a', 3)!.id).toBe('b');
-    expect(nextUnreviewed(listed, 'gone', 3)!.id).toBe('c');
+    expect(nextUnreviewed(listed, 'a', onPage(3))!.id).toBe('b');
+    expect(nextUnreviewed(listed, 'gone', onPage(3))!.id).toBe('c');
   });
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { OVERLAY_COLORS, composeOverlay, differenceMasks } from './overlay';
+import { OVERLAY_COLORS, PALETTES, composeOverlay, differenceMasks } from './overlay';
 import { DEFAULT_PARAMS } from './params';
 
 const W = 12;
@@ -17,7 +17,7 @@ const image = (ink: (x: number, y: number) => boolean) => {
 };
 const at = (data: Uint8ClampedArray, x: number, y: number) => [...data.slice((y * W + x) * 4, (y * W + x) * 4 + 4)];
 const compose = (older: Uint8ClampedArray, newer: Uint8ClampedArray) =>
-  composeOverlay(older, newer, W, H, DEFAULT_PARAMS.pixel);
+  composeOverlay(older, newer, W, H, DEFAULT_PARAMS.pixel, 'usual');
 
 describe('composeOverlay', () => {
   // Old: a vertical bar at x = 2..3 and a common one at x = 6..7.
@@ -27,11 +27,23 @@ describe('composeOverlay', () => {
   const { pixels, differing } = compose(older, newer);
 
   it('paints what only the old version has in red', () => {
-    expect(at(pixels, 2, 5)).toEqual([...OVERLAY_COLORS.oldOnly, 255]);
+    expect(at(pixels, 2, 5)).toEqual([...OVERLAY_COLORS.usual.oldOnly, 255]);
   });
 
-  it('paints what only the new version has in blue', () => {
-    expect(at(pixels, 9, 5)).toEqual([...OVERLAY_COLORS.newOnly, 255]);
+  it('paints what only the new version has in green', () => {
+    expect(at(pixels, 9, 5)).toEqual([...OVERLAY_COLORS.usual.newOnly, 255]);
+    const [r, g, b] = OVERLAY_COLORS.usual.newOnly;
+    expect(g).toBeGreaterThan(Math.max(r, b));
+  });
+
+  it('paints it in blue for eyes that are weak in red and green, and the rest as before', () => {
+    const other = composeOverlay(older, newer, W, H, DEFAULT_PARAMS.pixel, 'support');
+    expect(at(other.pixels, 9, 5)).toEqual([...OVERLAY_COLORS.support.newOnly, 255]);
+    const [r, g, b] = OVERLAY_COLORS.support.newOnly;
+    expect(b).toBeGreaterThan(Math.max(r, g));
+    expect(at(other.pixels, 2, 5)).toEqual([...OVERLAY_COLORS.support.oldOnly, 255]);
+    expect(at(other.pixels, 6, 5)).toEqual(at(pixels, 6, 5));
+    expect(other.differing).toBe(differing);
   });
 
   it('paints what both have in gray, and leaves the paper white', () => {
@@ -57,7 +69,7 @@ describe('composeOverlay', () => {
   });
 
   it('refuses images of different sizes', () => {
-    expect(() => composeOverlay(older, new Uint8ClampedArray(16), W, H, DEFAULT_PARAMS.pixel)).toThrow();
+    expect(() => composeOverlay(older, new Uint8ClampedArray(16), W, H, DEFAULT_PARAMS.pixel, 'usual')).toThrow();
   });
 });
 
@@ -67,25 +79,33 @@ describe('differenceMasks', () => {
   const newer = image((x) => x === 6 || x === 7 || x === 9 || x === 10);
   const whole = { x0: 0, y0: 0, x1: W, y1: H };
 
-  it('marks in red on the old picture what only it has, and in blue on the new one', () => {
-    const masks = differenceMasks(older, newer, W, H, DEFAULT_PARAMS.pixel, whole);
-    expect(at(masks.old, 2, 5)).toEqual([...OVERLAY_COLORS.oldOnly, 255]);
-    expect(at(masks.new, 9, 5)).toEqual([...OVERLAY_COLORS.newOnly, 255]);
+  it('marks in red on the old picture what only it has, and in green on the new one', () => {
+    const masks = differenceMasks(older, newer, W, H, DEFAULT_PARAMS.pixel, 'usual', whole);
+    expect(at(masks.old, 2, 5)).toEqual([...OVERLAY_COLORS.usual.oldOnly, 255]);
+    expect(at(masks.new, 9, 5)).toEqual([...OVERLAY_COLORS.usual.newOnly, 255]);
     // Each mark on its own side only.
     expect(at(masks.new, 2, 5)[3]).toBe(0);
     expect(at(masks.old, 9, 5)[3]).toBe(0);
   });
 
+  it('takes the colours of the set that is asked for', () => {
+    for (const palette of PALETTES) {
+      const masks = differenceMasks(older, newer, W, H, DEFAULT_PARAMS.pixel, palette, whole);
+      expect(at(masks.old, 2, 5)).toEqual([...OVERLAY_COLORS[palette].oldOnly, 255]);
+      expect(at(masks.new, 9, 5)).toEqual([...OVERLAY_COLORS[palette].newOnly, 255]);
+    }
+  });
+
   it('leaves what both have, and the paper, see-through', () => {
-    const masks = differenceMasks(older, newer, W, H, DEFAULT_PARAMS.pixel, whole);
+    const masks = differenceMasks(older, newer, W, H, DEFAULT_PARAMS.pixel, 'usual', whole);
     expect(at(masks.old, 6, 5)[3]).toBe(0);
     expect(at(masks.new, 6, 5)[3]).toBe(0);
     expect(at(masks.old, 0, 0)[3]).toBe(0);
   });
 
   it('marks only within the box of the item', () => {
-    const masks = differenceMasks(older, newer, W, H, DEFAULT_PARAMS.pixel, { x0: 0, y0: 0, x1: 5, y1: H });
-    expect(at(masks.old, 2, 5)).toEqual([...OVERLAY_COLORS.oldOnly, 255]);
+    const masks = differenceMasks(older, newer, W, H, DEFAULT_PARAMS.pixel, 'usual', { x0: 0, y0: 0, x1: 5, y1: H });
+    expect(at(masks.old, 2, 5)).toEqual([...OVERLAY_COLORS.usual.oldOnly, 255]);
     expect(at(masks.new, 9, 5)[3]).toBe(0);
   });
 });

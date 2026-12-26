@@ -4,8 +4,8 @@ import { composeOverlay, differenceMasks } from '../core/overlay';
 import type { PictureRequest, PictureResponse } from './picturesProtocol';
 
 // Computes pictures off the main thread. 重ね: two rendered pages in, one
-// red / blue / gray picture out. The crops of a 未説明 item: two see-through
-// pictures out instead, red on the old crop, blue on the new. 単体 and 並列:
+// red / green / gray picture out. The crops of a 未説明 item: two see-through
+// pictures out instead, red on the old crop, green on the new. 単体 and 並列:
 // one page in, the same without its colours out.
 
 declare const self: DedicatedWorkerGlobalScope;
@@ -34,15 +34,15 @@ async function answer(request: PictureRequest): Promise<PictureResponse> {
     takeColours(pixels);
     return { id, grey: await picture(pixels, page) };
   }
-  const { older, newer, params } = request;
+  const { older, newer, params, palette } = request;
   const { width, height } = newer;
   const oldPixels = pixelsOf(older);
   const newPixels = pixelsOf(newer);
   if (request.kind === 'masks') {
-    const masks = differenceMasks(oldPixels, newPixels, width, height, params, request.within);
+    const masks = differenceMasks(oldPixels, newPixels, width, height, params, palette, request.within);
     return { id, masks: { old: await picture(masks.old, newer), new: await picture(masks.new, newer) } };
   }
-  return { id, bitmap: await picture(composeOverlay(oldPixels, newPixels, width, height, params).pixels, newer) };
+  return { id, bitmap: await picture(composeOverlay(oldPixels, newPixels, width, height, params, palette).pixels, newer) };
 }
 
 function transferred(response: PictureResponse): Transferable[] {

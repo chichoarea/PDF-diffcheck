@@ -99,9 +99,17 @@ export const en: Messages = {
     side: 'Side by side',
     overlay: 'Overlay',
     noOverlay: 'Not available when comparing documents',
-    overlayHint: 'Red is only in the old file, blue only in the new one, gray is in both',
+    overlayHint: {
+      usual: 'Red is only in the old file, green only in the new one, gray is in both',
+      support: 'Red is only in the old file, blue only in the new one, gray is in both',
+    },
     legend: { oldOnly: 'Old only', newOnly: 'New only', both: 'Both' },
     holdSpace: 'Hold Space for old',
+    spaceOnlySingle: 'Holding Space shows the old page in Single view only',
+    turnedForOld: 'Switched to Side by side to show the text in the old file',
+    toSingle: 'Go to Single',
+    together: 'Scroll together',
+    togetherHint: 'Scroll one file and the other goes to the same text. Turn it off to scroll each on its own',
     fit: 'Whole page',
     fitHint: 'Show the whole page (double-clicking the page does the same)',
     inColour: 'Show colors',
@@ -124,6 +132,9 @@ export const en: Messages = {
     /** The button for the items where a number changed, and what it does. */
     numbers: 'Numbers',
     numbersHint: 'Show only the items where a number changed (not lists numbered anew)',
+    /** The box to tick beside the kinds, for the colours of eyes weak in red and green (see PaletteSwitch), and what it does. */
+    support: 'Color-blind mode',
+    supportHint: 'Colors that are easier to tell apart if you are red-green color-blind: added is blue, and words you search for get a border. The address of this page keeps the choice',
     targets: {
       label: 'Show only what changed in',
       any: 'All content',
@@ -148,6 +159,7 @@ export const en: Messages = {
     withCount: (name, count) => `${name} (${count})`,
     shown: (count, open) => (open > 0 ? `Showing ${count} (${open} to review)` : `Showing ${count} (all reviewed)`),
     noMatch: 'Nothing matches',
+    findOnPages: 'Search the pages',
     noTextMatch: (query) => `No changed text or note contains “${query}” (text that did not change is not searched)`,
     clearFilter: 'Show all',
     hiddenByFilters: (query, count) =>
@@ -333,6 +345,8 @@ export const en: Messages = {
     dismissed: 'False alarm',
   },
   detail: {
+    lookCloser: 'Scroll to zoom, drag to move, double-click to reset',
+    lookReset: 'Reset',
     empty: 'Pick a change in the list or on the page to review it here',
     note: 'Note',
     noteRejected: 'Note: what needs doing',
@@ -577,9 +591,23 @@ export const en: Messages = {
     notRecord: (name) => `${name} is not a review record (JSON) exported by this tool`,
     several: 'Choose just one record (JSON)',
   },
+  find: {
+    placeholder: 'Find text on the pages',
+    sides: 'In which file',
+    previous: 'Previous',
+    next: 'Next',
+    close: 'Close',
+    none: 'Not in either file',
+    textless: (old, now) =>
+      `Pages without text data (scans) cannot be searched: ${[old > 0 && `${old} in the old file`, now > 0 && `${now} in the new file`].filter(Boolean).join(', ')}`,
+  },
   newComparison: {
     button: 'New comparison',
     discards: 'Review marks, notes and descriptions not saved in a review record (JSON) will be lost. Start a new comparison?',
+    withDropped: (count) => (count === 1 ? 'Start a new comparison with this PDF? This one will be closed, and you choose the other PDF next' : 'Start a new comparison with these two PDFs? This one will be closed'),
+    lost: 'Review marks, notes and descriptions not saved in a review record (JSON) will be lost.',
+    start: 'Start',
+    stay: 'Stay here',
   },
   csv: {
     header: ['No.', 'Old page', 'New page', 'Type', 'Old', 'New', 'Status', 'Note'],

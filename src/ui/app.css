@@ -10,17 +10,17 @@
   --disabled: #969690;
   --unpressed: #4d4d49;
   --paper: #ffffff;
-  /* Change markers: the only colours in the interface. Blue is the new version
+  /* Change markers: the only colours in the interface. Green is the new version
      and red the old one, wherever lines or words are in a colour… */
-  --added: #1a63d1;
+  --added: #12824c;
   --removed: #d1362b;
   --moved: #84847e;
   --unexplained: #d97400;
   /* …and what is marked is coloured over: what only one version has in the
      colour of that, and what both have and changed in yellow. The second of
      each is for the selected one. */
-  --added-wash: #cbdefc;
-  --added-strong: #8fbafb;
+  --added-wash: #b9efcc;
+  --added-strong: #6bd394;
   --removed-wash: #fad0cc;
   --removed-strong: #f59d95;
   --changed-wash: #ffeb96;
@@ -29,9 +29,36 @@
   --moved-strong: #c9c9c2;
   --unexplained-wash: #ffe9d1;
   --unexplained-strong: #ffcf9c;
+  /* Words looked for, which say nothing about a change: the blue that a
+     system marks chosen words in. */
+  --found: #b3d7ff;
+  --found-strong: #5fa3ff;
+  --found-line: none;
   /* A line of the list that is picked; the selected one is darker. */
   --picked: #efefec;
   color-scheme: light;
+}
+
+/* For eyes that are weak in red and green (see PaletteSwitch), to which green
+   is the red of what was removed: blue is the new version instead, and each
+   pair is as far apart as it can be for them. No hue is left for the words
+   looked for: they have a line round them, which nothing else has. Pink, and
+   not green, which is what was added before the box is ticked. */
+:root[data-palette='support'] {
+  --added: #1a63d1;
+  --added-wash: #aecaff;
+  --added-strong: #6ba0fe;
+  --removed-wash: #f09993;
+  --removed-strong: #eb5247;
+  --changed-wash: #ffeb70;
+  --changed-strong: #ffd91a;
+  --moved-wash: #eeeeed;
+  --moved-strong: #c8c7c3;
+  --unexplained-wash: #ffe0bb;
+  --unexplained-strong: #ffc98a;
+  --found: #fbb8dc;
+  --found-strong: #f58fcb;
+  --found-line: #6d0f4c;
 }
 
 * {
@@ -58,6 +85,13 @@ body {
     sans-serif;
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
+}
+
+/* Two fingers swiped sideways would go back to the page before, and lose the
+   review with it. */
+html,
+body {
+  overscroll-behavior: none;
 }
 
 /* Han characters are drawn differently in Chinese and in Japanese: in Chinese,
@@ -594,6 +628,72 @@ button:disabled {
   border-color: var(--muted);
 }
 
+/* Words looked for on the pages: over the corner of the drawing, under what is
+   written there already (the file's name, the switch for its colours). */
+.find {
+  position: absolute;
+  z-index: 3;
+  top: 42px;
+  right: 312px;
+  width: 460px;
+  padding: 6px;
+  font-size: 13px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 12%);
+}
+
+.find-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.find-box {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  font: inherit;
+  color: var(--text);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.find button {
+  flex: none;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 13px;
+}
+
+.find-sides {
+  display: flex;
+  gap: 2px;
+}
+
+.find-sides button[aria-pressed='true'] {
+  background: var(--desk);
+  font-weight: 600;
+}
+
+.find-count {
+  margin-left: 5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.find p {
+  margin: 6px 4px 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.find p[role='status'] {
+  color: var(--text);
+}
+
 /* A thin line under the top bar while pages are still being compared. It
    lies over the content, so nothing moves when it goes away. */
 .progress {
@@ -1107,11 +1207,6 @@ button.count:disabled {
   display: contents;
 }
 
-/* The numbers go with any kind: in two columns, a line of their own. */
-:lang(en) .list[data-mode='flow'] .list-numbers {
-  grid-column: 1 / -1;
-}
-
 .list-kinds button {
   height: 24px;
   padding: 0 5px;
@@ -1143,6 +1238,25 @@ button.count:disabled {
 
 .list-kinds button:disabled .list-kind-count {
   color: inherit;
+}
+
+/* At the end of the line, whichever that is: apart from the buttons, as it
+   narrows nothing. */
+.palette-switch {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  margin-left: auto;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.palette-switch input {
+  margin: 0;
+  accent-color: var(--text);
 }
 
 /* What changed (page by page), and how far it was reviewed: a choice each,
@@ -1750,6 +1864,13 @@ div.list-row {
   min-width: 0;
   background: var(--desk);
   overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.crop-frame[data-dragging='true'] {
+  cursor: grabbing;
 }
 
 .crop {
@@ -1767,7 +1888,12 @@ div.list-row {
   height: 100%;
 }
 
-/* 未説明: what differs, red on the old crop and blue on the new (see DetailBar);
+.crop-picture,
+.crop-tint {
+  transform-origin: 0 0;
+}
+
+/* 未説明: what differs, red on the old crop and green on the new (see DetailBar);
    see-through enough that what is under the colour can still be made out. */
 .crop-tint {
   opacity: 0.7;
@@ -1781,6 +1907,18 @@ div.list-row {
   width: 100%;
   height: 100%;
   pointer-events: none;
+}
+
+/* Zoomed or dragged: the way back, in the corner nothing else is in. */
+.crops-reset {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  z-index: 2;
+  padding: 2px 10px 3px;
+  font-size: 12px;
+  background: var(--surface);
+  border-color: var(--muted);
 }
 
 /* The same change on several pages: which pages, under the two pictures of it. */
@@ -2538,6 +2676,26 @@ button.review-whole[aria-expanded='true'] {
   border-color: var(--muted);
 }
 
+/* 並列 of a document: whether the two files are scrolled in step. Next to the
+   other file, whose bar begins where this one ends. */
+.together-switch {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.together-switch input {
+  margin: 0;
+  accent-color: var(--text);
+}
+
 .pane-bar .colour-switch {
   top: 6px;
 }
@@ -2745,6 +2903,26 @@ button.review-whole[aria-expanded='true'] {
   fill: none;
 }
 
+/* Words looked for, and the one gone to. */
+.found {
+  fill: var(--found);
+  stroke: var(--found-line);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.found.is-current {
+  fill: var(--found-strong);
+  stroke: var(--found-strong);
+  stroke-width: 4;
+  stroke-linejoin: round;
+}
+
+:root[data-palette='support'] .found.is-current {
+  stroke: var(--found-line);
+  stroke-width: 2.5;
+}
+
 /* 未説明: a diagonal hatch over its colour (the pattern lives in MarkerLayer).
    Pale, as it goes across what is written there. */
 .marker-hatch {
@@ -2829,7 +3007,7 @@ button.review-whole[aria-expanded='true'] {
   pointer-events: none;
 }
 
-/* 重ね: red and blue say there which version a line is of. The marks only say
+/* 重ね: red and green say there which version a line is of. The marks only say
    where the items are, in a grey, which leaves those two as they are; no old
    value over the red it is already drawn in. */
 .panes[data-view='overlay'] .marker-wash[data-kind] {
@@ -2902,6 +3080,60 @@ button.review-whole[aria-expanded='true'] {
   margin: 0 0 6px;
   font-size: 16px;
   font-weight: 600;
+}
+
+/* PDFs dropped on the result page: whether to compare those instead. */
+.drop-ask {
+  width: 460px;
+  padding: 20px 24px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--muted);
+  border-radius: 8px;
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.22);
+}
+
+.drop-ask::backdrop {
+  background: rgb(0 0 0 / 0.28);
+}
+
+.drop-ask-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.drop-ask-names {
+  max-height: 160px;
+  margin: 10px 0 0;
+  padding: 0 0 0 18px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.drop-ask-lost {
+  margin: 12px 0 0;
+}
+
+.drop-ask-buttons {
+  margin-top: 18px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.drop-ask-buttons button {
+  height: 32px;
+  padding: 0 16px;
+}
+
+.drop-ask-start {
+  background: var(--text);
+  color: var(--surface);
+}
+
+.drop-ask-start:hover:not(:disabled) {
+  background: var(--unpressed);
 }
 
 /* What the tool writes by itself, and under it what is left to an AI. */

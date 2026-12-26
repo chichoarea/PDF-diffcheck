@@ -1,3 +1,4 @@
+import { searchKey } from '../core/find';
 import { movedAndChanged, type ChangeItem, type ChangeKind, type ReviewStatus } from '../core/report';
 
 /** The kinds of thing that changed the list can be narrowed to: text in a table, other text, line segments, whole pages. */
@@ -19,19 +20,9 @@ export interface ListFilter {
   numbers: boolean;
 }
 
+export { searchKey };
+
 export const NO_FILTER: ListFilter = { kind: null, target: null, status: null, query: '', numbers: false };
-
-/** From something to something, X2–X3, 5〜10, by whatever dash it is written; ー is one only between two of these, as a Japanese keyboard types it. */
-const DASH = /[‐‑‒–—―−~〜]|(?<=[0-9a-z])ー(?=[0-9a-z])/gu;
-
-/**
- * Text as a search compares it: full-width and half-width forms alike
- * (NFKC), capitals and small letters alike, every dash alike, and without
- * white space, which a PDF often puts between the letters of a word.
- */
-export function searchKey(text: string): string {
-  return text.normalize('NFKC').toLowerCase().replace(/\s+/gu, '').replace(DASH, '-');
-}
 
 /** Something is left out of the list. */
 export const isFiltered = (filter: ListFilter) =>
@@ -76,6 +67,12 @@ export interface Searchable {
 
 /** "#245", as searchKey writes it: the item numbered so. */
 const NUMBER = /^#(\d+)$/;
+
+/** Words to look for, in the list or on the pages; not the number of an item. */
+export const isWords = (query: string): boolean => {
+  const key = searchKey(query);
+  return key !== '' && !NUMBER.test(key);
+};
 
 /**
  * The item is of this kind, as the buttons of the list take kinds: text that

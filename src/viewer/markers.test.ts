@@ -441,6 +441,14 @@ describe('pickMarker', () => {
 });
 
 describe('mergeOverlapping', () => {
+  it('is quick with as many boxes as a dense drawing has figures', () => {
+    const boxes = Array.from({ length: 20_000 }, (_, n) => box((n % 200) * 12, Math.floor(n / 200) * 12, 6, 6));
+    const began = performance.now();
+    expect(mergeOverlapping(boxes)).toHaveLength(20_000);
+    // Box against box took more than a second.
+    expect(performance.now() - began).toBeLessThan(400);
+  });
+
   it('leaves separate boxes alone', () => {
     const boxes = [box(0, 0), box(100, 0)];
     expect(mergeOverlapping(boxes)).toEqual(boxes);

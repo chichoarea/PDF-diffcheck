@@ -154,6 +154,8 @@ export default defineConfig(({ command }) => {
     test: {
       environment: 'node',
       include: ['src/**/*.test.ts'],
+      // Style sheets are empty in a test unless they are named: this one is read as text (palette.test.ts).
+      css: { include: [/app\.css/] },
     },
   };
 });

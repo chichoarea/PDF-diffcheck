@@ -16,6 +16,7 @@ import {
   NO_FILTER,
   facetCounts,
   isFiltered,
+  isWords,
   searchKey,
   type ListFilter,
   type Searchable,
@@ -43,6 +44,7 @@ import { NOT_HELD, heldIn, isComposing, isSecondClick, type Held } from './keys'
 import { listLine, namesLeftOut, placeToFit, type Fit } from './listLine';
 import { NOTE_MARK, STATUS_MARK, marked } from './marks';
 import { widthIn } from './textWidth';
+import { PaletteSwitch } from './PaletteSwitch';
 import { useMessages } from './useMessages';
 import { printedText, sheetOfPair } from './sheetText';
 import { whereText } from './whereText';
@@ -95,6 +97,8 @@ interface Props {
   onFilter: Dispatch<SetStateAction<ListFilter>>;
   /** What a search looks in for an item (see searchText), and its number. */
   search: Searchable;
+  /** Looks for words on the pages, changed or not (see useFind). */
+  onFind: (words: string) => void;
   /** Each item's number (see itemNumbers); null until the comparison is done. */
   numbers: ReadonlyMap<string, number> | null;
   /** In how many items each change of a sentence is found (see Fit), once it is. */
@@ -396,6 +400,23 @@ export function ChangeList(props: Props) {
   }, [rows]);
   const places = useMemo(() => new Map(listed.map((item) => [item.id, whereText(item, t)])), [listed, t]);
   const tops = useMemo(() => rowTops(rows, ({ item }) => (item && (places.get(item.id) !== '' || toldOf(item, t) !== '') ? PLACED_HEIGHT : ROW_HEIGHT)), [rows, places, t]);
+
+  // A box chosen in with the mouse is let go of, so that the keys are those
+  // of the list and the pages again, not those that open it or go through its
+  // lines. Whoever came to it by key goes on from there.
+  const pressed = useRef(false);
+  const byMouse = {
+    onPointerDown: () => {
+      pressed.current = true;
+    },
+    onKeyDown: () => {
+      pressed.current = false;
+    },
+  };
+  const letGo = (select: HTMLSelectElement) => {
+    if (pressed.current) select.blur();
+    pressed.current = false;
+  };
 
   // The pane scrolls the numbers and notes (the head) away with the lines;
   // the progress and the filters (the fixed part) stay at its top, and the
@@ -1007,17 +1028,20 @@ export function ChangeList(props: Props) {
                     {facets.numbers}
                   </span>
                 </button>
+                <PaletteSwitch />
               </div>
               {/* What changed (text, tables, line segments, pages), and how far it was reviewed: a choice each. */}
               <div className="list-choices">
                 {targets.length > 1 && (
                   <select
+                    {...byMouse}
                     aria-label={t.list.targets.label}
                     value={filter.target ?? ''}
                     data-chosen={filter.target !== null}
                     onChange={(event) => {
                       const target = (event.target.value || null) as TargetFilter | null;
                       onFilter((before) => ({ ...before, target }));
+                      letGo(event.target);
                     }}
                   >
                     <option value="">{t.list.targets.any}</option>
@@ -1029,12 +1053,14 @@ export function ChangeList(props: Props) {
                   </select>
                 )}
                 <select
+                  {...byMouse}
                   aria-label={t.list.statuses.label}
                   value={filter.status ?? ''}
                   data-chosen={filter.status !== null}
                   onChange={(event) => {
                     const status = (event.target.value || null) as StatusFilter | null;
                     onFilter((before) => ({ ...before, status }));
+                    letGo(event.target);
                   }}
                 >
                   <option value="">{t.list.statuses.any}</option>
@@ -1061,6 +1087,12 @@ export function ChangeList(props: Props) {
                   </p>
                   {/* Below, whatever the length of what is over them: the list under it does not move as that changes. */}
                   {pickButton(listed, null)}
+                  {/* Also where the list has some: it has only those that changed. */}
+                  {(foundNothing || isWords(filter.query)) && (
+                    <button type="button" className="pick-several" onClick={() => props.onFind(filter.query.trim())}>
+                      {t.list.findOnPages}
+                    </button>
+                  )}
                   {hiddenByOthers ? (
                     <button type="button" onClick={() => onFilter({ ...NO_FILTER, query: filter.query })}>
                       {t.list.clearOthers}

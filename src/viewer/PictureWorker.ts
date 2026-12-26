@@ -1,4 +1,4 @@
-import type { PixelBox } from '../core/overlay';
+import type { Palette, PixelBox } from '../core/overlay';
 import type { PixelParams } from '../core/params';
 import picturesWorker from '../worker/pictures.worker.ts?worker&url';
 import type { PictureRequest, PictureResponse } from '../worker/picturesProtocol';
@@ -35,20 +35,28 @@ export class PictureWorker {
   }
 
   /** Takes over both bitmaps. They must be the same size. */
-  async compose(older: ImageBitmap, newer: ImageBitmap): Promise<ImageBitmap> {
-    const response = await this.#ask((id) => ({ id, kind: 'compose', older, newer, params: this.#params }), [older, newer]);
+  async compose(older: ImageBitmap, newer: ImageBitmap, palette: Palette): Promise<ImageBitmap> {
+    const response = await this.#ask(
+      (id) => ({ id, kind: 'compose', older, newer, params: this.#params, palette }),
+      [older, newer],
+    );
     if (!('bitmap' in response)) throw new Error('The picture worker answered something else');
     return response.bitmap;
   }
 
   /**
    * The crops of a 未説明 item: what differs within `within` (pixels), red on
-   * the old one and blue on the new one (see differenceMasks). Takes over
+   * the old one and green on the new one (see differenceMasks). Takes over
    * both bitmaps, which must be the same size.
    */
-  async masks(older: ImageBitmap, newer: ImageBitmap, within: PixelBox): Promise<{ old: ImageBitmap; new: ImageBitmap }> {
+  async masks(
+    older: ImageBitmap,
+    newer: ImageBitmap,
+    palette: Palette,
+    within: PixelBox,
+  ): Promise<{ old: ImageBitmap; new: ImageBitmap }> {
     const response = await this.#ask(
-      (id) => ({ id, kind: 'masks', older, newer, params: this.#params, within }),
+      (id) => ({ id, kind: 'masks', older, newer, params: this.#params, palette, within }),
       [older, newer],
     );
     if (!('masks' in response)) throw new Error('The picture worker answered something else');

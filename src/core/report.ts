@@ -505,6 +505,20 @@ export interface FlowFileReport {
   pageNumbers: number;
 }
 
+/** A part of a page, from its first line to its last, in points from the top of the page. */
+export interface PageStretch {
+  /** 0-based page in that file. */
+  page: number;
+  from: number;
+  to: number;
+}
+
+/** Lines both files have, one after the other: where they are in each. A line between is as far down the one as the other. */
+export interface SharedStretch {
+  old: PageStretch;
+  new: PageStretch;
+}
+
 export interface FlowReport {
   old: FlowFileReport;
   new: FlowFileReport;
@@ -517,6 +531,13 @@ export interface FlowReport {
    * Missing from a Report written before tables were compared.
    */
   tables?: { old: number; new: number; compared: number };
+  /**
+   * What of each file is where in the other: the text that did not change,
+   * where it moved to if it did, and the cells of the tables compared. For
+   * going from one file to the same place in the other. Missing from a Report
+   * written before it was recorded.
+   */
+  shared?: SharedStretch[];
 }
 
 /**

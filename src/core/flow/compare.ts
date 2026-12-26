@@ -1,13 +1,14 @@
 import type { ExtractionDocument } from '../engine';
 import type { PipelineParams } from '../params';
 import type { ChangeItem, FlowFileReport, FlowReport } from '../report';
-import { compareTables, pairTables, readsAsTable, tableItems, type TableItem } from '../tables/compare';
+import { matchTables, pairTables, readsAsTable, tableItems, type TableItem } from '../tables/compare';
 import { wholeTables } from '../tables/whole';
 import { findTables, type Table } from '../tables/grid';
 import { resolveVisibility } from '../visibility';
-import { flowChanges } from './changes';
+import { flowOutcome } from './changes';
 import { matchTokens, type Clock } from './diff';
 import { furnitureChanges, splitFurniture, type FlowPage, type FurnitureClass } from './furniture';
+import { sharedCells, sharedLines, stretchesOf } from './places';
 import { flowRuns, type Span } from './runs';
 import { buildStream } from './stream';
 import { tokenize } from './tokens';
@@ -149,9 +150,8 @@ export async function compareFlow(
     }
     return out;
   };
-  const tableChanges: TableItem[] = pairs.flatMap(([i, j]) =>
-    tableItems(compareTables(oldTables[i]!, newTables[j]!, params.tables)),
-  );
+  const matches = pairs.map(([i, j]) => matchTables(oldTables[i]!, newTables[j]!, params.tables));
+  const tableChanges: TableItem[] = matches.flatMap(({ changes }) => tableItems(changes));
   const oldFile = flowFile(oldRead, aside(oldTables, 0), params);
   const newFile = flowFile(newRead, aside(newTables, 1), params);
 
@@ -211,12 +211,18 @@ export async function compareFlow(
   };
   const tables = tableChanges.map((change, n) => make(`c${n + 1}`, 'table', change));
   let next = 0;
-  flowChanges(oldFile, newFile, match, params.flow).forEach((change, n) => {
+  const { changes, same } = flowOutcome(oldFile, newFile, match, params.flow);
+  changes.forEach((change, n) => {
     const item = make(`t${n + 1}`, 'text', change);
     while (next < tables.length && before(tables[next]!, item)) items.push(tables[next++]!);
     items.push(item);
   });
   items.push(...tables.slice(next));
+
+  // Where the one file has what the other has: table by table, and the text.
+  const shared = [sharedLines(oldFile, newFile, same), ...matches.map((table) => sharedCells(table.same))]
+    .flatMap((texts) => stretchesOf(texts, params.flow.places))
+    .sort((a, b) => a.new.page - b.new.page || a.new.from - b.new.from);
 
   return {
     items,
@@ -225,6 +231,7 @@ export async function compareFlow(
       new: newFile.report,
       coarse,
       tables: { old: oldTables.length, new: newTables.length, compared: pairs.length },
+      shared,
     },
     warnings,
   };

@@ -1,23 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { PdfDocument, RenderRegion } from '../core/engine';
-import type { Size } from '../core/geometry';
-import { DEFAULT_PARAMS } from '../core/params';
 import type { ChangeItem, HistoryText, PageReport, ReviewStatus, SidePages } from '../core/report';
-import { cropRegions, flowCropRegions } from '../viewer/crop';
-import { flowMarkers } from '../viewer/flowMarkers';
-import { caretPath, pad } from '../viewer/MarkerLayer';
-import { cropMarks, largestFirst, markClass, type Marker } from '../viewer/markers';
-import { PictureWorker } from '../viewer/PictureWorker';
 import { BarTools, NoteAsk, Verdicts } from './BarParts';
+import { Crops, type Doc } from './Crops';
 import { HistoryFields } from './HistoryFields';
 import { itemParts, itemWhole } from './itemText';
 import { isComposing } from './keys';
 import { changeToFit, cutToFit, placeToFit } from './listLine';
+import type { Printed } from './sheetText';
 import { useMessages } from './useMessages';
-import { printedText, sheetText, type Printed } from './sheetText';
 import { whereText } from './whereText';
-
-type Doc = PdfDocument<HTMLCanvasElement>;
 
 interface Props {
   item: ChangeItem;
@@ -59,106 +50,10 @@ const isTyping = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 
-const NO_MARKS: readonly Marker[] = [];
-/** Around the region of a 未説明 item, the pixels that differ are marked this far out too (points). */
-const MASK_MARGIN = 2;
 /** Height of a line of where an item is, in CSS pixels; `.review-place` in app.css has the same. */
 const PLACE_LINE = 18;
 
 type Side = 'old' | 'new';
-
-/**
- * A region of a page, drawn sharp for this screen, in its own colours: that
- * something was black and is red now is only seen here. `marks` (page
- * coordinates) are drawn over it: in running text, the words in question; in
- * a table, the cells.
- */
-function Crop(props: {
-  /** What the picture is of: the item's id. */
-  subject: string;
-  label: string;
-  doc: Doc;
-  region: RenderRegion | null;
-  size: Size | null;
-  marks?: readonly Marker[];
-  /** Called with the canvas each time a picture is drawn. */
-  onPicture?: (canvas: HTMLCanvasElement) => void;
-  /** Laid over the picture, at its size: what differs, in colour (see DetailBar). */
-  tint?: ImageBitmap | null;
-}) {
-  const { subject, label, doc, region, size, marks = NO_MARKS, tint = null } = props;
-  const hostRef = useRef<HTMLDivElement>(null);
-  const onPicture = useRef(props.onPicture);
-  onPicture.current = props.onPicture;
-  const tintRef = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const canvas = tintRef.current;
-    if (!canvas || !tint) return;
-    canvas.width = tint.width;
-    canvas.height = tint.height;
-    canvas.getContext('2d')!.drawImage(tint, 0, 0);
-  }, [tint]);
-  // The picture of the item before is gone before the screen is drawn: it
-  // must not stand under the words of this one while the new one is made.
-  // (For the same item at another size, the old picture stays until then.)
-  useLayoutEffect(() => {
-    hostRef.current!.replaceChildren();
-  }, [subject]);
-  const { pageIndex, scale, x, y } = region ?? { pageIndex: -1, scale: 0, x: 0, y: 0 };
-  const width = size?.width ?? 0;
-  const height = size?.height ?? 0;
-
-  useEffect(() => {
-    const host = hostRef.current!;
-    if (pageIndex < 0 || width < 1 || height < 1) {
-      host.replaceChildren();
-      return;
-    }
-    const dpr = window.devicePixelRatio || 1;
-    // A canvas of its own for each picture; it replaces the last one when done.
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round(height * dpr);
-    const job = doc.render(canvas, { pageIndex, scale: scale * dpr, x, y });
-    let live = true;
-    job.done.then(
-      (finished) => {
-        if (!live || !finished) return;
-        host.replaceChildren(canvas);
-        onPicture.current?.(canvas);
-      },
-      (error: unknown) => {
-        if (live) console.error(error);
-      },
-    );
-    return () => {
-      live = false;
-      job.cancel();
-    };
-  }, [doc, pageIndex, scale, x, y, width, height]);
-
-  return (
-    <figure className="crop">
-      <figcaption className="crop-label">{label}</figcaption>
-      <div className="crop-picture" ref={hostRef} />
-      {tint && <canvas className="crop-tint" ref={tintRef} />}
-      {/* Folded away, the picture has no size, and so no place for them. */}
-      {region && width >= 1 && height >= 1 && marks.length > 0 && (
-        <svg className="crop-marks" aria-hidden>
-          <g transform={`matrix(${scale} 0 0 ${scale} ${-x * scale} ${-y * scale})`}>
-            {largestFirst(marks).map((mark, n) =>
-              mark.caret ? (
-                <path key={n} className={markClass(mark)} data-kind={mark.kind} d={caretPath(mark.box)} />
-              ) : (
-                <rect key={n} className={markClass(mark)} data-kind={mark.kind} {...pad(mark.box)} />
-              ),
-            )}
-          </g>
-        </svg>
-      )}
-    </figure>
-  );
-}
 
 /** The bottom bar: the selected item, before and after, and its review. */
 /** A text of the panel that has the whole of an item: what it is, and the text. */
@@ -218,7 +113,6 @@ export function DetailBar({
   const text = itemParts(item, t, { room: true });
   const place = whereText(item, t);
   const whole = useMemo(() => itemWhole(item, t), [item, t]);
-  const frameRef = useRef<HTMLDivElement>(null);
 
   // The line of the item has three lines' room, so that the buttons under it
   // stay where they are from item to item. It is drawn first as it comes;
@@ -325,106 +219,6 @@ export function DetailBar({
     window.addEventListener('keydown', close, true);
     return () => window.removeEventListener('keydown', close, true);
   }, [wholeOpen]);
-  const [size, setSize] = useState<Size | null>(null);
-
-  // Both crops have the size of this one.
-  useEffect(() => {
-    const frame = frameRef.current!;
-    const measure = () => {
-      const { width, height } = frame.getBoundingClientRect();
-      setSize((last) =>
-        last && last.width === width && last.height === height ? last : { width, height },
-      );
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(frame);
-    return () => observer.disconnect();
-  }, []);
-
-  // The crops follow the item's place, not its review.
-  const { id, oldBox, newBox, target } = item;
-  const regions = useMemo(
-    () =>
-      size
-        ? page
-          ? cropRegions(item, page, size)
-          : flowCropRegions(item, size)
-        : { old: null, new: null },
-    [id, oldBox, newBox, target, page, size],
-  );
-  // Flowing text: a crop is a piece of a paragraph, so the words are marked
-  // in it; and each file is at a page of its own, which the label names. Page
-  // by page, the cells of a row of a table (see cropMarks).
-  const marks = useMemo(() => {
-    const of = (side: Side) =>
-      page
-        ? cropMarks(item, page, side)
-        : (flowMarkers([item], side, { labels: false }).get(regions[side]?.pageIndex ?? -1) ?? NO_MARKS);
-    return { old: of('old'), new: of('new') };
-  }, [id, page, regions]);
-
-  // 未説明: nothing in the list says what differs there. Within its region,
-  // the pixels that differ are marked on both crops in the colours of 重ね,
-  // red on the old one and blue on the new one, once both are drawn; worked
-  // out by the picture worker.
-  const unexplained = page !== null && item.kind === 'unexplained' && item.newBox !== null;
-  const subject = useRef(id);
-  subject.current = id;
-  const drawn = useRef<{ subject: string } & Partial<Record<Side, HTMLCanvasElement>>>({ subject: '' });
-  const pictures = useRef<PictureWorker | null>(null);
-  const [tints, setTints] = useState<({ subject: string } & Record<Side, ImageBitmap>) | null>(null);
-  useEffect(() => () => pictures.current?.destroy(), []);
-  useEffect(
-    () => () => {
-      tints?.old.close();
-      tints?.new.close();
-    },
-    [tints],
-  );
-  const onPicture = (side: Side) => (canvas: HTMLCanvasElement) => {
-    if (drawn.current.subject !== id) drawn.current = { subject: id };
-    drawn.current[side] = canvas;
-    const { old, new: now } = drawn.current;
-    const region = regions.new;
-    if (!unexplained || !old || !now || !region || !size || old.width !== now.width || old.height !== now.height) return;
-    const box = item.newBox!;
-    const k = region.scale * (now.width / size.width); // canvas pixels per point
-    const within = {
-      x0: (box.x - MASK_MARGIN - region.x) * k,
-      y0: (box.y - MASK_MARGIN - region.y) * k,
-      x1: (box.x + box.width + MASK_MARGIN - region.x) * k,
-      y1: (box.y + box.height + MASK_MARGIN - region.y) * k,
-    };
-    const asked = id;
-    void Promise.all([createImageBitmap(old), createImageBitmap(now)])
-      .then(([a, b]) => (pictures.current ??= new PictureWorker(DEFAULT_PARAMS.pixel)).masks(a, b, within))
-      .then(
-        (masks) => {
-          if (subject.current === asked) setTints({ subject: asked, ...masks });
-          else {
-            masks.old.close();
-            masks.new.close();
-          }
-        },
-        (error: unknown) => console.error(error),
-      );
-  };
-  const tint = (side: Side) => (tints && tints.subject === id ? tints[side] : null);
-
-  const label = (side: 'old' | 'new') => {
-    const at = page ? null : regions[side];
-    // Page by page: which of the two files, and what the sheet is called in it.
-    const index = page?.[side] ?? null;
-    const sheet = page && index !== null ? sheetText(page.sheet?.[side], index + 1, t) : '';
-    if (sheet !== '') return t.sheet.side(t.slot[side], sheet);
-    if (!at) return side === 'old' ? t.slot.old : t.slot.new;
-    const inFile = side === 'old' ? t.list.page(at.pageIndex + 1, null) : t.list.page(null, at.pageIndex + 1);
-    // Flowing text: and the number on the paper, which is the one to tell whoever holds it.
-    const onPaper = printedText(printed[side], at.pageIndex, t);
-    return onPaper === '' ? inFile : t.sheet.side(inFile, onPaper);
-  };
-
   // Not counted where each is a number itself: 「1. 5. → 4.」.
   const Places = item.renumbered ? 'ul' : 'ol';
   const places = whole.places.length > 0 && (
@@ -440,32 +234,7 @@ export function DetailBar({
 
   return (
     <section className="detail" data-folded={folded} ref={barRef}>
-      {/* Folded, the pictures are not drawn: the frames have no size. */}
-      <div className="crops">
-        <div className="crop-frame" ref={frameRef}>
-          <Crop
-            subject={id}
-            label={label('old')}
-            doc={older}
-            region={regions.old}
-            size={size}
-            marks={marks.old}
-            onPicture={onPicture('old')}
-            tint={tint('old')}
-          />
-        </div>
-        <div className="crop-frame">
-          <Crop
-            subject={id}
-            label={label('new')}
-            doc={newer}
-            region={regions.new}
-            size={size}
-            marks={marks.new}
-            onPicture={onPicture('new')}
-            tint={tint('new')}
-          />
-        </div>
+      <Crops item={item} page={page} printed={printed} older={older} newer={newer}>
         {onPages && item.repeats && (
           <p className="crops-pages" title={[t.detail.repeated(item.repeats.length + 1, onPages), onSheets].filter(Boolean).join('\n')}>
             {t.detail.repeated(item.repeats.length + 1, onPages)}
@@ -478,8 +247,8 @@ export function DetailBar({
             )}
           </p>
         )}
-      </div>
-      {told && !folded && <HistoryFields key={id} history={item.history} onWrite={(patch) => onWrite(item.id, patch)} />}
+      </Crops>
+      {told && !folded && <HistoryFields key={item.id} history={item.history} onWrite={(patch) => onWrite(item.id, patch)} />}
       <div className="review">
         <div className="review-what">
           <div className="review-item" data-kind={item.kind} ref={itemRef}>

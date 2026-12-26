@@ -529,7 +529,7 @@ export function placedAreas(parts: readonly Part[], all: Marks, size: Size, para
 }
 
 /** By which registration a place on one of the pages was compared: that of the figure it is in, or that of the sheet. */
-export function layerAt(page: { registration: Registration; apart?: readonly PlacedApart[] }, side: 'old' | 'new', box: Rect): Registration {
+export function layerAt(page: { registration: Registration; apart?: readonly PlacedApart[] | undefined }, side: 'old' | 'new', box: Rect): Registration {
   const at = center(box);
   const holds = (r: Rect) => at.x >= r.x && at.x < r.x + r.width && at.y >= r.y && at.y < r.y + r.height;
   return page.apart?.find((figure) => figure[side].some(holds))?.registration ?? page.registration;

@@ -67,6 +67,21 @@ export function panBy(view: ViewTransform, dx: number, dy: number): ViewTransfor
   return { scale: view.scale, tx: view.tx + dx, ty: view.ty + dy };
 }
 
+/**
+ * Two fingers moved: how far what is between them went (`dx`, `dy`), and how
+ * much larger it is about the point between them now.
+ */
+export function pinchBetween(
+  before: readonly [Point, Point],
+  now: readonly [Point, Point],
+): { dx: number; dy: number; at: Point; factor: number } {
+  const middle = ([a, b]: readonly [Point, Point]) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  const apart = ([a, b]: readonly [Point, Point]) => Math.hypot(a.x - b.x, a.y - b.y);
+  const [from, at] = [middle(before), middle(now)];
+  const [was, is] = [apart(before), apart(now)];
+  return { dx: at.x - from.x, dy: at.y - from.y, at, factor: was > 0 && is > 0 ? is / was : 1 };
+}
+
 /** Keeps at least `keep` px of `extent` inside the pane so it cannot be lost. */
 export function clampPan(view: ViewTransform, extent: Rect, pane: Size, keep = 64): ViewTransform {
   const left = extent.x * view.scale;
@@ -222,6 +237,22 @@ export function scrollWithin(view: ViewTransform, extent: Rect, pane: Size, delt
   return tx === view.tx && ty === view.ty ? view : { scale: view.scale, tx, ty };
 }
 
+/**
+ * A document's view moved no more than it takes to leave no gap above or
+ * below its page, nor beside it; a page that fits is in the middle.
+ */
+export function withinPage(view: ViewTransform, extent: Rect, pane: Size, padding = 8): ViewTransform {
+  const axis = (offset: number, start: number, length: number, size: number) => {
+    const range = scrollRange(start, length, view.scale, size, padding);
+    return range ? clamp(offset, range.last, range.first) : (size - length * view.scale) / 2 - start * view.scale;
+  };
+  return {
+    scale: view.scale,
+    tx: axis(view.tx, extent.x, extent.width, pane.width),
+    ty: axis(view.ty, extent.y, extent.height, pane.height),
+  };
+}
+
 /** Whether the view is at the top and at the bottom of the page. */
 export interface PageEnds {
   start: boolean;
@@ -254,6 +285,49 @@ export function arriveAt(view: ViewTransform, extent: Rect, pane: Size, at: 'sta
       : down.last
     : (pane.height - extent.height * scale) / 2 - extent.y * scale;
   return { scale, tx, ty };
+}
+
+/**
+ * Where a document is being read: a line of the page, how far down the pane
+ * it is, what part of the page's width is in the middle, and how large it is
+ * (1: the page as wide as the pane). Of use for another page, and in a pane
+ * of another size, to go on at the same place.
+ */
+export interface PagePlace {
+  /** Points from the top of the page; before its top or past its end, where the pane shows more than the page. */
+  y: number;
+  /** Pixels from the top of the pane. */
+  down: number;
+  across: number;
+  zoom: number;
+}
+
+/** The place at `down` pixels from the top of the pane. */
+export function placeAt(view: ViewTransform, extent: Rect, pane: Size, down: number): PagePlace {
+  const { x, y } = toPagePoint(view, { x: pane.width / 2, y: down });
+  return {
+    y: y - extent.y,
+    down,
+    across: (x - extent.x) / extent.width,
+    zoom: view.scale / fitWidthTransform(extent, pane).scale,
+  };
+}
+
+/** The view of a page that has a place where it says. */
+export function viewOfPlace(place: PagePlace, extent: Rect, pane: Size): ViewTransform {
+  const scale = clamp(place.zoom * fitWidthTransform(extent, pane).scale, MIN_SCALE, MAX_SCALE);
+  return {
+    scale,
+    tx: pane.width / 2 - (extent.x + place.across * extent.width) * scale,
+    ty: place.down - (extent.y + place.y) * scale,
+  };
+}
+
+/** The part of a page in sight, from its top; null where none of it is. */
+export function inSight(view: ViewTransform, extent: Rect, pane: Size): { from: number; to: number } | null {
+  const from = Math.max(0, -view.ty / view.scale - extent.y);
+  const to = Math.min(extent.height, (pane.height - view.ty) / view.scale - extent.y);
+  return to > from ? { from, to } : null;
 }
 
 // Wheel events no further apart than this are one turn of the wheel, the

@@ -12,7 +12,7 @@
 
 ![Two revisions of a floor plan compared: a door is checked against the old version, and items are marked off](.github/readme-en.gif)
 
-<p align="center"><sub>Unchanged parts are grey. Changes are yellow, new things are blue, and removed things are red. The old value is next to the new one, in red.</sub></p>
+<p align="center"><sub>Unchanged parts are grey. Changes are yellow, new things are green, and removed things are red. The old value is next to the new one, in red.</sub></p>
 
 I made it because I wanted to find the changes right away.
 
@@ -90,7 +90,7 @@ Pictures of the changed places, their text and position, and the sheet number an
 
 1. Open [the page](https://chichoarea.github.io/PDF-diffcheck/) and drop in both PDFs. If old and new are the wrong way round, press ⇄.
 2. The tool works out whether they are drawings or documents and starts comparing. If it can't tell, it asks you. You can switch afterwards with "Drawings" and "Documents" at the top.
-3. Go through the list on the right. Hold the space bar to see the old version.
+3. Go through the list on the right. Hold the space bar to see the old version, and press Ctrl+F (⌘F on a Mac) to find text on the pages. If red and green look alike to you, tick "Color-blind mode" in the list for other colors.
 4. Mark items OK, Needs action or False alarm.
 5. If you have to write a change history, press "Draft text" (see [Draft the descriptions](#draft-the-descriptions-optional)).
 6. Press "Export" to save the list as a CSV, with the descriptions in it, and open it in Excel.
