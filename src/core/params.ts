@@ -605,6 +605,15 @@ export interface TableParams {
   stripShare: number;
   /** A sheet of a drawing: a grid with something drawn in more than this share of its places that hold text is of the drawing (the rooms of a plan). */
   drawnShare: number;
+  /**
+   * …and so is one where more than that share of them, and of those that hold
+   * the names of its header, are like rooms: something is drawn in them or
+   * runs through them, they give a name and an area, or they are higher than
+   * their text by more than `roomHigh` and wider by more than `roomWide` (in
+   * units of its size).
+   */
+  roomHigh: number;
+  roomWide: number;
   /** Text that goes on over a rule into the next cell is cut there, if the rule stands in a space of it, or no further from one than this (in units of its size). */
   cutReach: number;
   /** The title of a table is the line right above it, no further off than this (in units of its size)… */
@@ -715,8 +724,12 @@ export interface MarkParams {
   size: [number, number];
   /** The most lines one is drawn with. */
   lines: number;
-  /** Beside its words a mark is drawn up to so many times as large, or as small, as in the drawing. */
-  scale: number;
+  /**
+   * On the sheet a mark is drawn from so many times as large as in the legend
+   * to so many: as large mostly, larger than in a small table beside the plan,
+   * and hardly ever smaller. What is, is part of a trademark or of a hatching.
+   */
+  scale: [least: number, most: number];
   /** A line of it is where it should be if no point of it is further off than so many points, or than this share of the size of the mark. */
   off: number;
   offShare: number;
@@ -728,6 +741,8 @@ export interface MarkParams {
   words: number;
   /** The same mark is drawn at the same size, give or take this share. */
   sameSize: number;
+  /** For a sheet the legends of so many others of its set are asked, and no more than so many sheets are looked at for that. */
+  legends: [asked: number, looked: number];
 }
 
 export interface PipelineParams {
@@ -916,6 +931,8 @@ export const DEFAULT_PARAMS: PipelineParams = {
     listRows: 3,
     stripShare: 0.25,
     drawnShare: 0.5,
+    roomHigh: 5,
+    roomWide: 2,
     cutReach: 0.2,
     captionGap: 2,
     numberGap: 3,
@@ -990,12 +1007,13 @@ export const DEFAULT_PARAMS: PipelineParams = {
   marks: {
     size: [2.5, 40],
     lines: 200,
-    scale: 4,
+    scale: [0.6, 4],
     off: 0.35,
     offShare: 0.06,
     clear: 0.25,
     rows: 90,
     words: 120,
     sameSize: 0.1,
+    legends: [4, 8],
   },
 };

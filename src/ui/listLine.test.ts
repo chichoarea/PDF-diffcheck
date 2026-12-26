@@ -55,6 +55,18 @@ describe('cutToFit', () => {
 });
 
 describe('listLine', () => {
+  it('keeps in sight what was done to a mark with a long name, and what tells two of them apart', () => {
+    const [ALARM, SMOKE, HEAT] = ["Centrale d'alarme incendie SSI de type 4", '感知器（光電式スポット型2種 露出形）', '感知器（差動式スポット型2種 露出形）'];
+    const mark = (kind: ChangeItem['kind'], old: string | null, now: string | null, more: ChangeItem['known'] = {}) => item({ kind, target: 'stroke', oldValue: null, newValue: null, known: { mark: { old: old === null ? null : [old], new: now === null ? null : [now] }, ...more } });
+    expect(line(mark('removed', ALARM, null), { t: messages.en })).toBe('Symbol “Centrale…” removed');
+    expect(line(mark('added', null, SMOKE))).toBe('記号「感知器（光電式ス…」追加');
+    expect(line(mark('moved', SMOKE, SMOKE, { shift: [60, 0] }))).toBe('記号「感知器（光電式ス…」移動');
+    expect(line(mark('changed', SMOKE, SMOKE, { turn: 90 }))).toBe('記号「感知器（光電式ス…」回転');
+    expect(line(mark('changed', SMOKE, HEAT))).toBe('記号 …光電式… → …差動式…');
+    // There is room for all of it.
+    expect(line(mark('changed', '煙感知器', '熱感知器'))).toBe('記号 煙感知器 → 熱感知器');
+  });
+
   it('writes all of a line there is room for, as it is written elsewhere', () => {
     const short = cell('売上高', '計画', { oldValue: '1,168', newValue: '720' });
     expect(line(short)).toBe('売上高・計画：1,168 → 720');
@@ -609,6 +621,13 @@ describe('changeToFit', () => {
     '必要に応じ、1号消火栓の場合は1を、2号消火栓の場合は2を、補助散水栓の場合は補を記入する。',
     '必要に応じ、易操作性1号消火栓の場合は易1を、2号消火栓の場合は2を、補助散水栓の場合は補を記入する。',
   ];
+
+  it('keeps what was done to a mark, however much the sheet says of it', () => {
+    const cells = ["Centrale d'alarme incendie SSI de type 4 ou report d'alarme", 'Cooper'];
+    const gone = item({ kind: 'removed', target: 'stroke', oldValue: null, newValue: null, known: { mark: { old: cells, new: null } } });
+    expect(bar(gone, 30, messages.en)).toMatch(/^Symbol “Centrale d'alarme incendie S.*…” removed$/);
+    expect(bar(gone, 60, messages.en)).toBe(`Symbol “${cells.join(' / ')}” removed`);
+  });
 
   it('says of a long text what changed in it, and where it is', () => {
     const cellOf = (row: string[]) =>

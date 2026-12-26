@@ -11,6 +11,8 @@ const labels: CsvLabels = {
   place: '位置',
   placeOf: ({ where }) => where?.figure ?? (where ? 'ページ右上' : ''),
   strokes: (count) => `線分 ${count}`,
+  mark: (name) => `記号「${name}」`,
+  markTurned: ({ turn, flipped }) => `${flipped ? '左右反転 ' : ''}${turn}°`,
   figure: (lines, texts) => `図（線分 ${lines}本、文字 ${texts}件）`,
   figureScaled: (percent) => `図の大きさ ${percent}%`,
   page: 'ページ',
@@ -582,6 +584,28 @@ describe('reportToCsv', () => {
       '4,1,1,変更,線分 4,線分 6,未確認,',
       '5,1,1,追加,,ページ,未確認,',
       '6,1,1,移動のみ,線分 6,線分 6,未確認,',
+    ]);
+  });
+
+  it('writes a mark of the legend by all that the sheet says of it', () => {
+    const mark = { target: 'stroke', count: 4, oldValue: null, newValue: null } as const;
+    const [smoke, heat] = [['煙感知器', '光電式2種'], ['熱感知器']];
+    const csv = reportToCsv({
+      pages: same,
+      items: [
+        item({ ...mark, kind: 'added', known: { mark: { old: null, new: smoke } } }),
+        item({ ...mark, kind: 'changed', known: { mark: { old: smoke, new: heat } } }),
+        item({ ...mark, kind: 'changed', known: { mark: { old: smoke, new: smoke }, turn: 90 } }),
+        // The values are what one sees on the sheet; what it stands for is beside them.
+        item({ oldValue: 'S', newValue: 'H', known: { mark: { old: smoke, new: heat } } }),
+      ],
+    }, labels);
+    expect(lines(csv).slice(0, 5)).toEqual([
+      '番号,旧ページ,新ページ,種別,旧,新,変更箇所,状態,メモ',
+      '1,1,1,追加,,記号「煙感知器／光電式2種」,,未確認,',
+      '2,1,1,変更,記号「煙感知器／光電式2種」,記号「熱感知器」,,未確認,',
+      '3,1,1,変更,記号「煙感知器／光電式2種」,記号「煙感知器／光電式2種」,90°,未確認,',
+      '4,1,1,変更,S,H,記号「煙感知器／光電式2種」 → 記号「熱感知器」,未確認,',
     ]);
   });
 

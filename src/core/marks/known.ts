@@ -1,17 +1,18 @@
-import { containsPoint, liesIn, type Rect } from '../geometry';
+import type { Rect } from '../geometry';
 import type { MarkParams } from '../params';
 import { sameColour } from '../colour';
 import { strokeBounds, type StrokeEntity } from '../strokes';
 import type { Known } from '../report';
-import { insideOf, isWorded, legendOf, tagsBeside, type LegendMark, type MarkSheet } from './legend';
-import { boundsOf, drawnOn, indexLines, inkOf, isDrawnIn, laidIn, lengthOf, middleOf, pointsAlong, sizeOf, slackOf, TURNS, type LineIndex, type Turn } from './shape';
+import { isWorded } from './legend';
+import { SAME_COLOUR, type ReadSheet } from './placed';
+import { boundsOf, inkOf, pointsAlong, sizeOf, type LineIndex } from './shape';
 
 // Of lines that changed, the tool knows which, and mostly not what they are.
 // What it can say of them without being in any doubt is told here, and
-// nothing that is a guess: which mark was put in the place of which, where
-// the sheet itself says what they are (see legend.ts); that the same lines
-// went elsewhere, and how far, or are drawn with another pen; that a leader
-// went with its note. All else is left for someone who can look at it.
+// nothing that is a guess: that the same lines went elsewhere, and how far, or
+// are drawn with another pen; that a leader went with its note. The marks the
+// sheet itself says of what they are were taken out before (see changed.ts).
+// All else is left for someone who can look at it.
 
 /** The lines that changed at one place, as they were and as they are, in the coordinates of the new page. */
 export interface Changed {
@@ -29,130 +30,9 @@ export interface NoteThere {
   size: number;
 }
 
-/** A sheet to tell the changes on, its legend and its lines read when they are first asked for. */
-export interface ReadSheet extends MarkSheet {
-  legend: () => readonly LegendMark[];
-  index: () => LineIndex;
-  /** How many times as wide the pen of a mark is on the sheet as in the legend, for each that is drawn there. */
-  pens: () => readonly { mark: LegendMark; ratio: number }[];
-}
-
-/** Two colours no further apart than this are one (see sameColour). */
-const SAME_COLOUR = 5;
-
 const rounded = (v: number) => Math.round(v * 100) / 100 || 0;
 
-const once = <T,>(read: () => T): (() => T) => {
-  let kept: { value: T } | null = null;
-  return () => (kept ??= { value: read() }).value;
-};
-
-const penWidth = ({ lines }: LegendMark) => Math.max(...lines.map(({ width }) => width));
-
-/** So many lines of a mark are looked for on a sheet, and no more. */
-const MOST_LINES = 40;
-
-/** `legend`: the sheet as it lies in its own file, where that is not how it lies here. */
-export function readSheet(sheet: MarkSheet, params: MarkParams, legend: MarkSheet = sheet): ReadSheet {
-  const marks = once(() => legendOf(legend, params));
-  const index = once(() => indexLines(sheet.lines));
-  const pens = once(() => {
-    // Not those of the legend itself, which may lie a little elsewhere here.
-    const isListed = (box: Rect) => marks().some((mark) => Math.hypot(middleOf(mark.box).x - middleOf(box).x, middleOf(mark.box).y - middleOf(box).y) < sizeOf(mark.box));
-    return marks().flatMap((mark) => (isPlain(mark) || mark.lines.length > MOST_LINES ? [] : drawnOn(mark, index(), params, 3, null, isListed).map(({ width }) => ({ mark, ratio: width / penWidth(mark) }))));
-  });
-  return { ...sheet, legend: marks, index, pens };
-}
-
 type Lines = readonly (readonly number[])[];
-
-/** A mark at the place of a change; `rest`: lines that changed inside of it and are none of its own. */
-interface Found {
-  mark: LegendMark;
-  box: Rect;
-  scale: number;
-  turn: Turn;
-  rest: boolean;
-}
-
-/** An upright box or a ring is a mark of many a sheet, and part of anything that is drawn. */
-function isPlain({ lines, box, letters, fill, beside }: LegendMark): boolean {
-  if (letters !== '' || fill !== '' || beside !== '') return false;
-  const { x, y } = middleOf(box);
-  const points = lines.flatMap(({ pts }) => pointsAlong(pts, sizeOf(box) / 4));
-  const isRing = points.every((point) => Math.abs(Math.hypot(point.x - x, point.y - y) - sizeOf(box) / 2) <= 0.06 * sizeOf(box));
-  const isBox = points.every((point) => Math.abs(Math.abs(point.x - x) - box.width / 2) < 0.3 || Math.abs(Math.abs(point.y - y) - box.height / 2) < 0.3);
-  return isRing || isBox;
-}
-
-/** Two pens are the same so many times as wide, give or take this share. */
-const PEN_SHARE = 0.25;
-
-/**
- * It is drawn as the marks of that legend are on the sheet: a crossed box with
- * a thin pen is a post, and with the pen of the ◇ and the ▽ around it the
- * mark of the table. Where none of the others is there, it is drawn as in the
- * legend itself; and so many more of it are on the sheet at its size.
- */
-function isUsed({ mark, scale, turn }: Found, pen: number, sheet: ReadSheet, params: MarkParams): boolean {
-  const ratio = pen / penWidth(mark);
-  const others = sheet.pens().filter((other) => other.mark.words.join() !== mark.words.join());
-  const like = others.length > 0 ? others.map((other) => other.ratio) : [1];
-  if (!like.some((one) => Math.abs(ratio - one) <= PEN_SHARE * one)) return false;
-  if (turn === 0 && Math.abs(scale - 1) <= params.sameSize) return true;
-  // The one that changed is one of them.
-  const least = 1 + (isPlain(mark) || turn !== 0 ? 2 : mark.lines.length <= 4 ? 1 : 0);
-  return least === 1 || mark.lines.length > MOST_LINES || drawnOn(mark, sheet.index(), params, least, scale).length >= least;
-}
-
-/** Lines are drawn over one another, but a mark is not so many times as long as it is. */
-const LONGEST = 1.5;
-
-/** Which mark of the legend some lines draw. Null for none, and where it could be one or another. */
-function markOf(changed: Lines, sheet: ReadSheet, params: MarkParams): Found | null {
-  if (changed.length === 0) return null;
-  const box = boundsOf(changed.map((pts) => ({ pts })));
-  const size = sizeOf(box);
-  if (size > params.scale * params.size[1] || size < params.size[0] / 2) return null;
-  const legend = sheet.legend();
-  if (legend.length === 0) return null;
-  const slack = slackOf(box, params);
-  const near = sheet.index().touching(box);
-  const middle = { x: box.x + box.width / 4, y: box.y + box.height / 4, width: box.width / 2, height: box.height / 2 };
-  const inside = insideOf(box, sheet);
-  const tags = tagsBeside(box, sheet.texts);
-  const matches = legend.flatMap((mark) => TURNS.flatMap((turn) => {
-    if (inside.letters !== mark.letters || inside.fill !== mark.fill) return [];
-    const drawn = near.filter(({ color }) => sameColour(color, mark.color, SAME_COLOUR));
-    const laid = laidIn(mark, box, turn, params);
-    if (!laid || !isDrawnIn(mark, box, turn, drawn, params)) return [];
-    const points = mark.lines.map(({ pts }) => pointsAlong(pts, sizeOf(mark.box) / 24).map(laid.put));
-    const isOwn = inkOf(points.flatMap((list) => list.slice(1).map((to, n) => [list[n]!.x, list[n]!.y, to.x, to.y])), slack);
-    const isOf = (pts: readonly number[]) => pointsAlong(pts, size / 12).every(isOwn);
-    // Drawn inside of it with its own pen, a line is part of the mark, and that is another one: a box is in a crossed box, too.
-    const own = drawn.filter(({ pts }) => isOf(pts));
-    const pen = Math.max(...own.map(({ width }) => width));
-    // So is one that goes through the middle of it and is not much longer.
-    const isPart = (line: StrokeEntity) => liesIn(box, line.pts, slack) || (sizeOf(strokeBounds(line)) <= LONGEST * size && pointsAlong(line.pts, size / 12).some((point) => containsPoint(middle, point)));
-    if (near.some((line) => isPart(line) && !isOf(line.pts) && Math.abs(line.width - pen) <= 0.2 * pen && sameColour(line.color, mark.color, SAME_COLOUR))) return [];
-    if (lengthOf(own.map(({ pts }) => pts)) > LONGEST * laid.scale * lengthOf(mark.lines.map(({ pts }) => pts))) return [];
-    return [{ mark, box, scale: laid.scale, turn, rest: !changed.every(isOf), pen }];
-  }));
-  // With what is written beside it: of two sockets the one with WP is the waterproof one.
-  const tagged = matches.filter(({ mark }) => mark.beside !== '' && tags.includes(mark.beside));
-  const found = tagged.length > 0 ? tagged : matches.filter(({ mark }) => mark.beside === '' && !(matches.some((other) => other.mark.beside !== '') && tags.length > 0));
-  // As the sheet draws it beside the words, before one that is only so when it is turned.
-  const best = found.some(({ turn }) => turn === 0) ? found.filter(({ turn }) => turn === 0) : found;
-  if (best.length === 0 || best.some(({ mark }) => mark.words.join() !== best[0]!.mark.words.join())) return null;
-  return isUsed(best[0]!, best[0]!.pen, sheet, params) ? best[0]! : null;
-}
-
-/** All of a mark is new (or gone), and not only a line that makes it one. */
-const isWhole = ({ mark, box, turn }: Found, changed: Lines, params: MarkParams) => {
-  const laid = laidIn(mark, box, turn, params)!;
-  const isNew = inkOf(changed, slackOf(box, params));
-  return mark.lines.every(({ pts }) => pointsAlong(pts, sizeOf(mark.box) / 12).every((point) => isNew(laid.put(point))));
-};
 
 /** Two lists of lines are the same ones, so far from one another; null where they are not. */
 function shiftOf(was: Lines, now: Lines, within: number): [number, number] | null {
@@ -265,32 +145,20 @@ function leaderOf({ was, now }: Changed, notes: readonly NoteThere[], params: Ma
   return { note: read.map(({ text }) => text).join('、'), kind: first.kind };
 }
 
-/** What there is no doubt of about a change of some lines; undefined where that is nothing. */
+/** What there is no doubt of about a change of some lines that are no mark of the legend; undefined where that is nothing. */
 export function knownOf(changed: Changed, sheets: { old: ReadSheet; new: ReadSheet }, notes: readonly NoteThere[], params: MarkParams): Known | undefined {
   const { kind, was, now } = changed;
   const within = params.off + 0.15;
-  const markOn = { old: (lines: Lines) => markOf(lines, sheets.old, params), new: (lines: Lines) => markOf(lines, sheets.new, params) };
-  const sameWords = (a: Found | null, b: Found | null) => a !== null && b !== null && a.mark.words.join() === b.mark.words.join();
+  const leader = leaderOf(changed, notes, params);
   if (was.length > 0 && now.length > 0) {
     // Three lines at least, or what the comparison found to have moved as it was: two are the same all over a sheet.
     const pieces = kind === 'moved' || was.length > 2 ? shiftOf(was, now, within) : null;
-    const from = wholeLines(was, sheets.old.index(), params.off);
+    const from = pieces ? null : wholeLines(was, sheets.old.index(), params.off);
     const to = from && wholeLines(now, sheets.new.index(), params.off);
     const shift = pieces ?? (from && to && from.length > 2 ? shiftOf(from, to, within) : null);
-    if (shift) {
-      // Which mark it is, from all of its lines: they are the same ones, so either side can tell.
-      const [a, b] = [markOn.old(from ?? was), markOn.new(to ?? now)];
-      const words = (b ?? a)?.mark.words;
-      const isSure = words && !a?.rest && !b?.rest && (!a || !b || sameWords(a, b));
-      const leader = isSure ? null : leaderOf(changed, notes, params);
-      return { shift: [rounded(shift[0]), rounded(shift[1])], ...(isSure ? { mark: { old: words, new: words } } : {}), ...(leader ? { leader } : {}) };
-    }
+    if (shift) return { shift: [rounded(shift[0]), rounded(shift[1])], ...(leader ? { leader } : {}) };
     const pen = penOf(changed, sheets, within);
     if (pen) return { pen };
   }
-  const [a, b] = [markOn.old(was), markOn.new(now)];
-  const isTold = a && b ? !sameWords(a, b) : a ? now.length === 0 && isWhole(a, was, params) : b ? was.length === 0 && isWhole(b, now, params) : false;
-  if (isTold) return { mark: { old: a?.mark.words ?? null, new: b?.mark.words ?? null }, ...(a?.rest || b?.rest ? { rest: true as const } : {}) };
-  const leader = leaderOf(changed, notes, params);
   return leader ? { leader } : undefined;
 }

@@ -1,6 +1,13 @@
+import { diffStrokes } from '../diffStrokes';
+import { diffText } from '../diffText';
 import type { TextEntity } from '../normalize';
+import { DEFAULT_PARAMS } from '../params';
 import type { StrokeEntity } from '../strokes';
-import type { MarkSheet } from './legend';
+import type { Changes } from './changed';
+import { fillsChanged } from './fills';
+import type { NoteThere } from './known';
+import type { Fill, MarkSheet } from './legend';
+import { boundsOf } from './shape';
 
 // Marks and legends made up for the tests of this folder.
 
@@ -33,6 +40,15 @@ export const circle = (x: number, y: number, r: number, pen?: Partial<typeof PEN
   ].map((pts) => ({ kind: 'curve', pts, ...PEN, ...pen }));
 };
 
+/** An area filled with a colour, as the lines of a mark go round it. */
+export const filled = (outline: readonly StrokeEntity[], color = '#000000'): Fill => ({ box: boundsOf(outline), color, outline: outline.map(({ pts }) => pts) });
+/** A box with a cross in it that does not touch it. */
+export const loose = (x: number, y: number, r: number, pen?: Partial<typeof PEN>) => [...square(x, y, r, pen), line(x - r / 2, y, x + r / 2, y, pen), line(x, y - r / 2, x, y + r / 2, pen)];
+/** A box with a triangle standing clear in it. */
+export const holding = (x: number, y: number, r: number, pen?: Partial<typeof PEN>) => [...square(x, y, r, pen), ...triangle(x, y, r * 0.4, pen)];
+/** A switch: a ring and a hook, another one in a mirror. */
+export const hook = (x: number, y: number, r: number, pen?: Partial<typeof PEN>) => [...circle(x - r / 2, y + r / 2, r / 2, pen), line(x - r / 6, y + r / 6, x + r / 2, y - r, pen), line(x + r / 2, y - r, x + r, y - 0.6 * r, pen)];
+
 /** A text that begins at `x`, the middle of its letters at `y`. */
 export const words = (text: string, x: number, y: number, size = 6): TextEntity => {
   const width = [...text].reduce((sum, char) => sum + (/[\u3000-\u9fff]/u.test(char) ? size : 0.55 * size), 0);
@@ -54,10 +70,10 @@ export function markTable(x: number, y: number, rows: readonly { mark: (x: numbe
   };
 }
 
-/** A legend with no rules: a mark, and words at its right; its rows 14 points apart. */
+/** A legend with no rules: its title, and a mark and words at its right; its rows 14 points apart. */
 export const plainLegend = (x: number, y: number, rows: readonly { mark: (x: number, y: number, r: number) => StrokeEntity[]; text: string }[]): MarkSheet => ({
   lines: rows.flatMap(({ mark }, n) => mark(x, y + 14 * n, 4)),
-  texts: rows.map(({ text }, n) => words(text, x + 12, y + 14 * n)),
+  texts: [words('凡例', x, y - 16), ...rows.map(({ text }, n) => words(text, x + 12, y + 14 * n))],
   fills: [],
 });
 
@@ -66,3 +82,19 @@ export const sheetOf = (...parts: readonly Partial<MarkSheet>[]): MarkSheet => (
   texts: parts.flatMap((part) => part.texts ?? []),
   fills: parts.flatMap((part) => part.fills ?? []),
 });
+
+/** What changed between two sheets, as the comparison finds it. */
+export function changesOf(old: MarkSheet, now: MarkSheet): Changes {
+  const far = Math.hypot(1200, 850);
+  const { changes } = diffStrokes(old.lines, now.lines, far, DEFAULT_PARAMS.strokes, { texts: { old: old.texts, new: now.texts } });
+  const texts = diffText(old.texts, now.texts, far, DEFAULT_PARAMS.text);
+  const note = (kind: NoteThere['kind'], i: number | null, j: number | null): NoteThere => {
+    const [was, is] = [i === null ? null : old.texts[i]!, j === null ? null : now.texts[j]!];
+    return { kind, text: (is ?? was)!.text, old: was && was.bbox, new: is && is.bbox, size: (is ?? was)!.size };
+  };
+  return {
+    strokes: changes,
+    texts: [...texts.changed.map(([i, j]) => note('changed', i, j)), ...texts.moved.map(([i, j]) => note('moved', i, j)), ...texts.removed.map((i) => note('removed', i, null)), ...texts.added.map((j) => note('added', null, j))],
+    fills: fillsChanged(old.fills, now.fills),
+  };
+}

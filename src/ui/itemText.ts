@@ -1,6 +1,7 @@
 import { distinctParts } from '../core/alike';
 import { isCjk } from '../core/flow/runs';
 import { shortenLeaders } from '../core/leaders';
+import { isSameMark, markNames } from '../core/marks/name';
 import { numbersOf } from '../core/notes/numbers';
 import { keyOf } from '../core/tables/align';
 import { isUnitNote } from '../core/tables/unit';
@@ -108,7 +109,7 @@ export function changeParts(items: readonly ChangeItem[], t: Messages): LinePart
   }
   // Beside how many items there are, no second number.
   if (items.length > 1 && first.figure) return { body: t.item.figureMoved(null), tail: '' };
-  if (items.length > 1 && first.target === 'stroke') return { body: strokesText(first.kind, null, t), tail: '' };
+  if (items.length > 1 && first.target === 'stroke' && !first.known?.mark) return { body: strokesText(first.kind, null, t), tail: '' };
   const one = asOne(items);
   const parts = distinctParts(one);
   if (parts.length > 0 && !isMovedOrRow(one)) {
@@ -466,6 +467,7 @@ export function searchText(item: ChangeItem, t: Messages): string {
     itemText(item, t),
     whereText(item, t),
     ...(isRestyled(item) ? [itemText(item, t, { room: true }), t.csv.restyled] : []),
+    ...(item.known?.mark ? [itemText(item, t, { room: true })] : []),
     item.oldValue,
     item.newValue,
     ...(item.parts ?? []).flatMap((part) => [part.oldValue, part.newValue, tableNames(part.column), tableNames(part.row)]),
@@ -500,6 +502,19 @@ function strokesText(kind: ChangeKind, count: number | null, t: Messages, was?: 
   return count !== null && was !== undefined && was !== count ? t.item.strokesReplaced(was, count) : t.item.strokesChanged(count);
 }
 
+/** What was done to a mark, by what the sheet calls it; `room`: by all it says of it. */
+export function markText({ kind, known }: ChangeItem, t: Messages, room: boolean): string {
+  const { mark, turn, flipped } = known!;
+  const names = markNames(mark!, room);
+  if (names.old === null) return t.item.markAdded(names.new!);
+  if (names.new === null) return t.item.markRemoved(names.old);
+  if (kind === 'moved') return t.item.markMoved(names.new);
+  if (isSameMark(mark!) && turn !== undefined) return t.item.markTurned(names.new, room ? t.item.turnedTo({ turn, flipped }) : t.item.turnedWay({ turn, flipped }));
+  // The legend has two of that name: as it is and as it is new.
+  if (isSameMark(mark!)) return t.item.markRedrawn(names.new);
+  return t.item.markChanged(names.old, names.new);
+}
+
 /** `stand`: put this in place of the item's (last) value. */
 function lineOf(item: ChangeItem, t: Messages, stand: string | null, options: ItemTextOptions): string {
   if (item.kind === 'unexplained') return t.item.unexplained;
@@ -509,6 +524,13 @@ function lineOf(item: ChangeItem, t: Messages, stand: string | null, options: It
   if (item.figure) {
     const text = t.item.figureMoved(percentOf(item.figure.scale));
     return options.room ? text + (item.figure.changed ? t.item.contentsApart : t.item.sameContents) : text;
+  }
+  if (item.known?.mark) {
+    // A letter in it is what one sees that changed: said after what that makes of it.
+    const text = markText(item, t, options.room === true);
+    if (item.target !== 'text') return text;
+    // …and one that is a character itself is said with that.
+    return t.item.markBy(text, item.kind === 'changed' ? lineOf({ ...item, known: undefined }, t, stand, options) : (item.newValue ?? item.oldValue ?? ''));
   }
   if (item.target === 'stroke') return strokesText(item.kind, item.count, t, item.oldCount);
   if (!isWhole(item) && item.parts && item.parts.length > 1) return partsLine(item.parts, t);

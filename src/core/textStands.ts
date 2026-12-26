@@ -1,4 +1,4 @@
-import type { Point, Rect } from './geometry';
+import { stretchIn, type Point, type Rect } from './geometry';
 import { Grid, type Interval } from './planar';
 
 /** A text on a sheet, as far as the lines around it go. */
@@ -15,24 +15,6 @@ export interface Stand {
   around: number;
   clear: Interval;
   size: number;
-}
-
-/** The stretch of the line through `a` in the direction (ux, uy) that lies in a box. */
-function stretchIn(box: Rect, a: Point, ux: number, uy: number): Interval | null {
-  let [from, to] = [-Infinity, Infinity];
-  for (const [start, rate, low, high] of [
-    [a.x, ux, box.x, box.x + box.width],
-    [a.y, uy, box.y, box.y + box.height],
-  ] as const) {
-    if (Math.abs(rate) < 1e-9) {
-      if (start < low || start > high) return null;
-      continue;
-    }
-    const [p, q] = [(low - start) / rate, (high - start) / rate];
-    from = Math.max(from, Math.min(p, q));
-    to = Math.min(to, Math.max(p, q));
-  }
-  return from < to ? [from, to] : null;
 }
 
 /**

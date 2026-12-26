@@ -110,6 +110,37 @@ describe('itemText', () => {
     expect(replaced(4)).toBe('線分 4 → 6本 変更');
     expect(replaced(6)).toBe('線分 6本 変更');
   });
+  it('writes a mark of the legend by what the sheet calls it', () => {
+    const SMOKE = ['煙感知器', '光電式2種'];
+    const HEAT = ['熱感知器', '差動式スポット型2種（露出形）'];
+    const mark = (kind: ChangeItem['kind'], old: string[] | null, now: string[] | null, over: Partial<ChangeItem> = {}, more: ChangeItem['known'] = {}) =>
+      item({ kind, target: 'stroke', count: 4, oldValue: null, newValue: null, ...over, known: { mark: { old, new: now }, ...more } });
+    expect(itemText(mark('added', null, SMOKE))).toBe('記号「煙感知器／光電式2種」追加');
+    expect(itemText(mark('removed', SMOKE, null))).toBe('記号「煙感知器／光電式2種」削除');
+    expect(itemText(mark('moved', SMOKE, SMOKE, {}, { shift: [60, 0] }))).toBe('記号「煙感知器／光電式2種」移動');
+    // Of a long row, what it is called; all of it where there is room, or where that alone tells the two apart.
+    expect(itemText(mark('changed', SMOKE, HEAT))).toBe('記号 煙感知器／光電式2種 → 熱感知器');
+    expect(changeText([mark('added', null, HEAT)], messages.ja)).toBe('記号「熱感知器／差動式スポット型2種（露出形）」追加');
+    expect(itemText(mark('changed', ['熱感知器', '定温式スポット型1種（露出形）'], HEAT))).toBe('記号 熱感知器／定温式スポット型1種（露出形） → 熱感知器／差動式スポット型2種（露出形）');
+    // The same one, turned.
+    expect(itemText(mark('changed', SMOKE, SMOKE, {}, { turn: 90 }))).toBe('記号「煙感知器／光電式2種」回転');
+    expect(itemText(mark('changed', SMOKE, SMOKE, {}, { turn: 0, flipped: true }))).toBe('記号「煙感知器／光電式2種」左右反転');
+    expect(changeText([mark('changed', SMOKE, SMOKE, {}, { turn: -90 })], messages.ja)).toBe('記号「煙感知器／光電式2種」左に 90° 回転');
+    // Only what is written in it changed: that is what one sees, and is said too.
+    const lettered = item({ oldValue: 'S', newValue: 'H', known: { mark: { old: ['煙感知器'], new: ['熱感知器'] } } });
+    expect(itemText(lettered)).toBe('記号 煙感知器 → 熱感知器（S → H）');
+    expect(itemTextIn(lettered, messages.zh)).toBe('符号 煙感知器 → 熱感知器（S → H）');
+    expect(itemTextIn(lettered, messages.en)).toBe('Symbol 煙感知器 → 熱感知器 (S → H)');
+    // One that is a character is said with it.
+    expect(itemText(item({ kind: 'added', oldValue: null, newValue: '◎', known: { mark: { old: null, new: ['床コンセント'] } } }))).toBe('記号「床コンセント」追加（◎）');
+    expect(itemText(item({ kind: 'moved', oldValue: '◎', newValue: '◎', known: { mark: { old: ['床コンセント'], new: ['床コンセント'] }, shift: [9, 0] } }))).toBe('記号「床コンセント」移動（◎）');
+    // Two of one name in the legend, as it is and as it is new.
+    expect(itemText(mark('changed', ['HYDRANT'], ['HYDRANT']))).toBe('記号「HYDRANT」の描き方を変更');
+    expect(itemTextIn(mark('changed', ['HYDRANT'], ['HYDRANT']), messages.en)).toBe('Symbol “HYDRANT” drawn differently');
+    // Several of the same are one change, and said with their name.
+    expect(changeText([mark('added', null, SMOKE), mark('added', null, SMOKE)], messages.ja)).toBe('記号「煙感知器／光電式2種」追加');
+    expect(searchText(mark('added', null, HEAT), messages.ja)).toContain('差動式スポット型2種');
+  });
   it('writes a figure that stands elsewhere as one thing, and how large it is now', () => {
     const figure = (scale: number, changed = false) => item({ kind: 'moved', target: 'stroke', count: 159, figure: { scale, texts: 3, ...(changed && { changed }) }, oldValue: null, newValue: null });
     expect(itemText(figure(1))).toBe('図の移動');

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_PARAMS } from '../params';
 import { legendOf, type MarkSheet } from './legend';
-import { circle, crossed, diamond, line, markTable, plainLegend, sheetOf, square, triangle, upended, words } from './testMarks';
+import { circle, crossed, diamond, filled, holding, hook, line, loose, markTable, plainLegend, sheetOf, square, triangle, upended, words } from './testMarks';
 
 const read = (sheet: MarkSheet) => legendOf(sheet, DEFAULT_PARAMS.marks).map((mark) => mark.words);
 
@@ -87,7 +87,7 @@ describe('legendOf', () => {
       { mark: triangle, text: 'WALL MOUNTED' },
       { mark: circle, text: 'DOWNLIGHT' },
     ]);
-    const apart = sheetOf({ lines: legend.lines.map((one) => ({ ...one, pts: one.pts.map((v, n) => (n % 2 === 1 && v > 107 ? v + 10 : v)) })) }, { texts: [words('WALL MOUNTED', 72, 100), words('SOCKET OUTLET', 72, 107), words('DOWNLIGHT', 72, 124)] });
+    const apart = sheetOf({ lines: legend.lines.map((one) => ({ ...one, pts: one.pts.map((v, n) => (n % 2 === 1 && v > 107 ? v + 10 : v)) })) }, { texts: [words('LEGEND', 60, 84), words('WALL MOUNTED', 72, 100), words('SOCKET OUTLET', 72, 107), words('DOWNLIGHT', 72, 124)] });
     expect(read(apart)).toEqual([['WALL MOUNTED SOCKET OUTLET'], ['DOWNLIGHT']]);
   });
 
@@ -125,5 +125,150 @@ describe('legendOf', () => {
     expect(legendOf(filled, DEFAULT_PARAMS.marks)).toHaveLength(2);
     const lettered = { ...plain, texts: [...plain.texts, words('E', 58.5, 100, 5), words('S', 58.5, 114, 5)] };
     expect(legendOf(lettered, DEFAULT_PARAMS.marks).map(({ letters, words: said }) => [letters, ...said])).toEqual([['E', '換気扇'], ['S', '照明']]);
+  });
+
+  it('reads a mark whose lines do not touch one another as one', () => {
+    const rows = [{ mark: loose, text: '電話用端子' }, { mark: circle, text: '照明' }];
+    const marks = legendOf(plainLegend(60, 100, rows), DEFAULT_PARAMS.marks);
+    expect(marks.map((mark) => [mark.lines.length, ...mark.words])).toEqual([[6, '電話用端子'], [4, '照明']]);
+    const table = markTable(40, 100, [{ mark: loose, cells: ['電話用端子', 'RJ11'] }, { mark: circle, cells: ['照明', '6A'] }]);
+    expect(read(table)).toEqual([['電話用端子', 'RJ11'], ['照明', '6A']]);
+  });
+
+  it('does not take what stands in a mark for the mark', () => {
+    // The triangle keeps clear of the box all round it: alone it would be another mark.
+    const marks = legendOf(plainLegend(60, 100, [{ mark: (x, y, r) => holding(x, y, 1.6 * r), text: '検出器' }, { mark: circle, text: '照明' }]), DEFAULT_PARAMS.marks);
+    expect(marks.map((mark) => [mark.lines.length, ...mark.words])).toEqual([[7, '検出器'], [4, '照明']]);
+  });
+
+  it('keeps marks apart that one box is drawn round, each on a line of its own', () => {
+    const legend = plainLegend(60, 100, [{ mark: triangle, text: '点検口' }, { mark: circle, text: '照明' }]);
+    const box = [line(52, 92, 68, 92), line(68, 92, 68, 122), line(52, 122, 68, 122), line(52, 92, 52, 122)];
+    expect(read(sheetOf(legend, { lines: box }))).toEqual([['点検口'], ['照明']]);
+  });
+
+  it('reads a mark that is only filled, by its outline', () => {
+    const solid = (x: number, y: number, shape: typeof circle) => ({ fills: [filled(shape(x, y, 4))] });
+    const legend = sheetOf(plainLegend(60, 100, [{ mark: circle, text: '屋内灯' }]), solid(60, 114, circle), solid(60, 128, upended), { texts: [words('庭園灯', 72, 114), words('スピーカ', 72, 128)] });
+    const marks = legendOf(legend, DEFAULT_PARAMS.marks);
+    expect(marks.map(({ solid: isSolid, words: said }) => [isSolid ?? false, ...said])).toEqual([[false, '屋内灯'], [true, '庭園灯'], [true, 'スピーカ']]);
+  });
+
+  it('takes nothing that is written in another mark for the words of one', () => {
+    // Two units side by side in the drawing, each with its name in it, and two more below.
+    const unit = (x: number, y: number, name: string) => ({ lines: circle(x, y, 9), texts: [words(name, x - 7, y, 5)] });
+    const sheet = sheetOf(unit(100, 100, 'AC-1'), unit(140, 100, 'AC-2'), unit(100, 130, 'FE-1'), unit(140, 130, 'FE-2'));
+    expect(read(sheet)).toEqual([]);
+  });
+
+  it('takes the letters right beside a mark for part of it where what it is comes after them', () => {
+    const socket = (x: number, y: number, r: number) => [...circle(x, y, r), line(x - r, y, x + r, y)];
+    const legend = plainLegend(60, 100, [{ mark: socket, text: '' }, { mark: triangle, text: '' }]);
+    const said = (...texts: ReturnType<typeof words>[]) => legendOf({ ...legend, texts: [words('凡例', 60, 84), ...texts] }, DEFAULT_PARAMS.marks).map((mark) => [mark.beside, ...mark.words]);
+    expect(said(words('WP', 65, 100, 5), words('壁付コンセント(防雨形)', 90, 100), words('点検口', 90, 114))).toEqual([['WP', '壁付コンセント(防雨形)'], ['', '点検口']]);
+    // Nothing after them: they are its name.
+    expect(said(words('HD', 72, 100), words('SD', 72, 114))).toEqual([['', 'HD'], ['', 'SD']]);
+  });
+
+  it('knows a column of marks by the other rows, where one row has something else in it', () => {
+    const table = markTable(100, 100, [
+      { mark: diamond, cells: ['電灯分電盤', '既設', '', '電線A'] },
+      { mark: crossed, cells: ['動力分電盤', '既設', '', '電線B'] },
+      { mark: triangle, cells: ['リモコンスイッチ', '既設', '【注記】', '特記なき配線は対象外とする。'] },
+    ], [16, 90, 40, 40, 90]);
+    const wires = { lines: [0, 1].flatMap((n) => [line(250, 107 + 14 * n, 280, 107 + 14 * n), line(262, 109 + 14 * n, 266, 105 + 14 * n)]) };
+    expect(read(sheetOf(table, wires))).toEqual([['電灯分電盤', '既設'], ['動力分電盤', '既設'], ['リモコンスイッチ', '既設']]);
+  });
+
+  it('gives the words between two columns of marks to both, as where it is and where it is new', () => {
+    const table = markTable(100, 100, [{ mark: diamond, cells: ['HYDRANT', '', '', 'REDUCER'] }, { mark: crossed, cells: ['VALVE', '', '', 'COUPLING'] }, { mark: square, cells: ['MANHOLE', '', '', 'TREE'] }], [16, 90, 16, 16, 90]);
+    const more = [holding, triangle, upended].flatMap((mark, n) => [{ lines: mark(214, 107 + 14 * n, 3) }, { lines: [circle, loose, hook][n]!(230, 107 + 14 * n, 4) }]);
+    const said = Object.fromEntries(legendOf(sheetOf(table, ...more), DEFAULT_PARAMS.marks).map(({ box, words: own }) => [`${Math.round(box.x + box.width / 2)},${Math.round(box.y + box.height / 2)}`, own.join('/')]));
+    expect(said).toEqual({ '108,107': 'HYDRANT', '108,121': 'VALVE', '108,135': 'MANHOLE', '214,107': 'HYDRANT', '214,121': 'VALVE', '214,135': 'MANHOLE', '230,107': 'REDUCER', '230,121': 'COUPLING', '230,135': 'TREE' });
+  });
+
+  it('reads the marks of a frame that has several rows in it and no rules between them', () => {
+    const rows = plainLegend(70, 120, [{ mark: diamond, text: 'DUPLEX RECEPTACLE' }, { mark: crossed, text: 'PANELBOARD' }, { mark: triangle, text: 'JUNCTION BOX' }]);
+    const frame = { lines: [...[90, 104, 160].map((y) => line(50, y, 300, y)), line(50, 90, 50, 160), line(300, 90, 300, 160)] };
+    const parted = { lines: [line(79, 104, 79, 160)] };
+    const said = [['DUPLEX RECEPTACLE'], ['PANELBOARD'], ['JUNCTION BOX']];
+    const title = { texts: [words('POWER SYMBOLS LEGEND', 60, 97)] };
+    expect(read(sheetOf(rows, frame, title))).toEqual(said);
+    expect(read(sheetOf(rows, frame, parted, title))).toEqual(said);
+  });
+
+  it('does not take the letter of the next mark in the row for words, nor what comes after that', () => {
+    const rows = [
+      { mark: diamond, cells: ['差動式感知器', '28', '', '金屬滅火器'] },
+      { mark: crossed, cells: ['偵煙式感知器', '2', '', '緊急照明燈'] },
+    ];
+    const table = markTable(100, 100, rows, [16, 90, 30, 16, 90]);
+    // It touches the rule of its cell, so it is no mark that stands by itself.
+    const lettered = { lines: circle(244, 107, 7), texts: [words('D', 242.4, 107)] };
+    expect(read(sheetOf(table, lettered))[0]).toEqual(['差動式感知器']);
+  });
+
+  it('reads once what is written twice at one place', () => {
+    const legend = plainLegend(60, 100, [{ mark: diamond, text: '双极开关' }, { mark: crossed, text: '配电箱' }]);
+    const twice = { texts: legend.texts.map((text) => ({ ...text, bbox: { ...text.bbox, x: text.bbox.x + 0.3 } })) };
+    expect(read(sheetOf(legend, twice))).toEqual([['双极开关'], ['配电箱']]);
+  });
+
+  it('puts the words of the row above where one says that they are the same', () => {
+    const table = markTable(100, 100, [
+      { mark: diamond, cells: ['埋込コンセント', '2P15A×1'] },
+      { mark: crossed, cells: ['〃', '2P15A×2'] },
+      { mark: triangle, cells: ['〃', '〃'] },
+      { mark: square, cells: ['プルボックス', '〃'] },
+    ]);
+    // Of the third all would be as of the second: that says nothing of what is other in it.
+    expect(read(table)).toEqual([['埋込コンセント', '2P15A×1'], ['埋込コンセント', '2P15A×2'], ['プルボックス', '2P15A×2']]);
+  });
+
+  it('reads a mark that is a character, and no sign before the items of a list', () => {
+    const at = (signs: readonly [string, string][]) => ({ lines: [], fills: [], texts: signs.flatMap(([sign, text], n) => [words(sign, 60, 100 + 14 * n), words(text, 76, 100 + 14 * n)]) });
+    expect(legendOf(at([['◎', '床コンセント'], ['●', 'スイッチ'], ['△', '換気扇']]), DEFAULT_PARAMS.marks).map(({ letters, glyph, words: own }) => [letters, glyph, ...own])).toEqual([['◎', true, '床コンセント'], ['●', true, 'スイッチ'], ['△', true, '換気扇']]);
+    expect(read(at([['●', '既存を撤去する。'], ['●', '新設とする。'], ['■', '適用'], ['□', '適用しない'], ['■', '電気工事'], ['□', '機械工事']]))).toEqual([]);
+    expect(read(at([['※', '特記による。'], ['＋', '加算'], ['Ａ', '分電盤']]))).toEqual([]);
+    const table = markTable(100, 100, [{ mark: diamond, cells: ['分電盤', '既設'] }, { mark: () => [], cells: ['床コンセント', '15A'] }]);
+    expect(read(sheetOf(table, { texts: [words('◎', 105, 121)] }))).toEqual([['分電盤', '既設'], ['床コンセント', '15A']]);
+  });
+
+  it('takes no two boxes of a diagram for a legend, but on a sheet that says it has one', () => {
+    const boxes = sheetOf({ lines: [...holding(60, 100, 5), ...loose(60, 130, 5)], texts: [words('SEE NOTE', 72, 100), words('PANEL FEED', 72, 130)] });
+    expect(read(boxes)).toEqual([]);
+    expect(read(sheetOf(boxes, { texts: [words('SYMBOLS', 60, 80)] }))).toEqual([['SEE NOTE'], ['PANEL FEED']]);
+    expect(read(sheetOf(boxes, { lines: crossed(60, 160, 5), texts: [words('JUNCTION BOX', 72, 160)] }))).toHaveLength(3);
+  });
+
+  it('leaves out how many there are, unless that is all that tells two apart', () => {
+    const rows = (...cells: string[][]) => read(markTable(60, 100, cells.map((of, n) => ({ mark: [diamond, crossed, triangle][n]!, cells: of })), [16, 90, 30]));
+    expect(rows(['差動式感知器', '28'], ['偵煙式感知器', '2 只'], ['EXIT SIGN', '7 EA'])).toEqual([['差動式感知器'], ['偵煙式感知器'], ['EXIT SIGN']]);
+    expect(rows(['引寄せ金物', '15'], ['引寄せ金物', '25'], ['柱脚金物', '10'])).toEqual([['引寄せ金物', '15'], ['引寄せ金物', '25'], ['柱脚金物', '10']]);
+  });
+
+  it('takes no boxes of a diagram that have words in them for a table', () => {
+    const boxed = (x: number, y: number) => [line(x - 8, y - 8, x + 60, y - 8), line(x - 8, y + 8, x + 60, y + 8), line(x - 8, y - 8, x - 8, y + 8), line(x + 60, y - 8, x + 60, y + 8)];
+    const diagram = sheetOf({ lines: [...boxed(60, 100), ...holding(60, 100, 4), ...boxed(60, 150), ...loose(60, 150, 4)], texts: [words('ASSD', 72, 100), words('PANEL', 72, 150)] });
+    expect(read(diagram)).toEqual([]);
+    expect(read(sheetOf(diagram, { texts: [words('LEGEND', 60, 80)] }))).toEqual([['ASSD'], ['PANEL']]);
+  });
+
+  it('takes no room with its name under what is in it for a row', () => {
+    const room = (y: number) => [line(40, y - 20, 140, y - 20), line(40, y + 30, 140, y + 30), line(40, y - 20, 40, y + 30), line(140, y - 20, 140, y + 30)];
+    const rooms = sheetOf({ lines: [...room(100), ...room(150), ...room(200), ...circle(90, 100, 6), ...square(90, 150, 6), ...triangle(90, 200, 6)], texts: [words('SECURITY', 72, 114), words('OFFICE', 76, 164), words('TOILET', 76, 214)] });
+    expect(read(rooms)).toEqual([]);
+  });
+
+  it('leaves out what is only said to be as the one above', () => {
+    expect(read(plainLegend(60, 100, [{ mark: circle, text: '照明' }, { mark: triangle, text: '同上（壁付き）' }, { mark: crossed, text: '柱' }]))).toEqual([['照明'], ['柱']]);
+  });
+
+  it('does not go on with the words of a mark it could not make out', () => {
+    const legend = plainLegend(60, 100, [{ mark: circle, text: '照明' }, { mark: triangle, text: '点検口' }]);
+    // A sign of two lines, too few for a mark, with its own words close below.
+    const sign = { lines: [line(56, 122, 64, 122), line(57, 125, 63, 125)], texts: [words('接地端子', 72, 123)] };
+    expect(read(sheetOf(legend, sign))).toEqual([['照明'], ['点検口']]);
+    expect(read(sheetOf(legend, { texts: sign.texts }))).toEqual([['照明'], ['点検口接地端子']]);
   });
 });

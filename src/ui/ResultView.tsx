@@ -189,6 +189,8 @@ export function ResultView({
   // Flowing text is read side by side: no page of one file is a page of the other.
   const [view, setMode] = useState<ViewMode>(back?.view ?? (asked === 'flow' ? 'side' : 'single'));
   const mode: ViewMode = flow && view === 'overlay' ? 'side' : view;
+  /** The pages in their own colours, not in grey (see ColourSwitch). It stays from page to page. */
+  const [coloured, setColoured] = useState(false);
   // …and so are files the tool takes for flowing text, once it says so.
   const foundFlow = asked === 'auto' && !back && comparison.recognized?.mode === 'flow';
   useEffect(() => {
@@ -1129,6 +1131,8 @@ export function ResultView({
             picked={standing}
             focus={flowFocusRequest}
             showOld={showOld}
+            coloured={coloured}
+            onColoured={setColoured}
             onPick={(id, side, event) => pressMarker(id, event, (item) => showBeside(item, side))}
           />
         ) : (
@@ -1143,6 +1147,8 @@ export function ResultView({
             focus={focus}
             fit={fit}
             showOld={showOld}
+            coloured={coloured}
+            onColoured={setColoured}
             sheets={sheets}
             onPick={(id, event) => pressMarker(id, event, (item) => setSelectedId(item.id))}
           />

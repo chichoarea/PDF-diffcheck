@@ -1,9 +1,12 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { PdfDocument } from '../core/engine';
 import { IDENTITY, type Rect } from '../core/geometry';
+import { DEFAULT_PARAMS } from '../core/params';
 import type { Marker, Side } from '../viewer/markers';
+import { PictureWorker } from '../viewer/PictureWorker';
 import { pageSource } from '../viewer/source';
 import { SyncViewer } from '../viewer/SyncViewer';
+import { ColourSwitch } from './ColourSwitch';
 import { PageNumber } from './PageNumber';
 import { useMessages } from './useMessages';
 import { printedText, type Printed } from './sheetText';
@@ -44,6 +47,9 @@ interface Props {
   focus: FlowFocusRequest | null;
   /** 単体 only: show the old file for as long as this is true. */
   showOld: boolean;
+  /** The pages in their own colours, where they have any (see ColourSwitch). */
+  coloured: boolean;
+  onColoured: (coloured: boolean) => void;
   /** A marker pressed on a page of one of the files, with the click that did. */
   onPick: (id: string, side: Side, event: PointerEvent) => void;
 }
@@ -66,13 +72,20 @@ function FilePane(props: {
   hint?: string;
   /** The number printed on each page of this file. */
   printed: readonly (string | undefined)[];
+  coloured: boolean;
+  /** Whether the page shown has colours. */
+  onColour: (has: boolean) => void;
+  /** At the end of the bar. */
+  end?: ReactNode;
 }) {
-  const { side, doc, page, onPage, markers, dim, selectedId, picked, focus } = props;
+  const { side, doc, page, onPage, markers, dim, selectedId, picked, focus, coloured } = props;
   const t = useMessages();
   const hostRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<SyncViewer | null>(null);
   const onPickRef = useRef(props.onPick);
   onPickRef.current = props.onPick;
+  const onColourRef = useRef(props.onColour);
+  onColourRef.current = props.onColour;
   /** The page was put up in this very update: arrive in place, do not glide. */
   const fresh = useRef(false);
   /** The page about to be shown was turned to from the top of the one after it. */
@@ -90,13 +103,19 @@ function FilePane(props: {
   // The effects below run in this order after every render, so each one
   // finds the viewer and the page that the ones before it set up.
   useEffect(() => {
+    const pictures = new PictureWorker(DEFAULT_PARAMS.pixel);
     const viewer = new SyncViewer([hostRef.current!], {
       onPick: (id, event) => onPickRef.current(id, event),
       fit: 'width',
       onTurn: (step) => onTurnRef.current(step),
+      grey: (picture) => pictures.grey(picture),
+      onColour: (has) => onColourRef.current(has),
     });
     viewerRef.current = viewer;
-    return () => viewer.destroy();
+    return () => {
+      viewer.destroy();
+      pictures.destroy();
+    };
   }, []);
 
   useEffect(() => {
@@ -113,6 +132,10 @@ function FilePane(props: {
   useEffect(() => {
     viewerRef.current!.setSelected(selectedId, picked);
   }, [doc, shown, selectedId, picked]);
+
+  useEffect(() => {
+    viewerRef.current!.setColoured(coloured);
+  }, [coloured]);
 
   const target = focus?.[side] ?? null;
   useEffect(() => {
@@ -158,6 +181,7 @@ function FilePane(props: {
             ›
           </button>
         </nav>
+        {props.end}
       </header>
       <div className="pane" ref={hostRef} />
     </section>
@@ -170,8 +194,13 @@ function FilePane(props: {
  * file may be anywhere in the new one.
  */
 export function FlowDrawing(props: Props) {
-  const { view, older, newer, pages, onPage, marks, selectedId, focus, showOld, onPick } = props;
+  const { view, older, newer, pages, onPage, marks, selectedId, focus, showOld, onPick, onColoured } = props;
   const t = useMessages();
+  /** The page shown of each file has colours. */
+  const [hasColour, setHasColour] = useState({ old: false, new: false });
+  const shows: readonly Side[] = view === 'side' ? ['old', 'new'] : [showOld ? 'old' : 'new'];
+  const switching = shows.some((side) => hasColour[side]);
+  const coloured = props.coloured && switching;
   const pane = (side: Side) => (
     <FilePane
       // 単体 swaps the file in one pane; a pane of its own for each file otherwise.
@@ -181,13 +210,16 @@ export function FlowDrawing(props: Props) {
       page={pages[side]}
       onPage={(page) => onPage(side, page)}
       markers={marks?.[side].get(pages[side]) ?? NONE}
-      dim={view === 'single'}
+      dim={view === 'single' && !coloured}
       selectedId={selectedId}
       picked={props.picked}
       focus={focus}
       onPick={(id, event) => onPick(id, side, event)}
       hint={view === 'single' && side === 'new' ? t.view.holdSpace : undefined}
       printed={props.printed[side]}
+      coloured={coloured}
+      onColour={(has) => setHasColour((before) => (before[side] === has ? before : { ...before, [side]: has }))}
+      end={side === shows.at(-1) && switching && <ColourSwitch coloured={coloured} onColoured={onColoured} />}
     />
   );
   return (

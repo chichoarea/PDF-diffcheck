@@ -67,13 +67,6 @@ let hatchCount = 0;
 export class MarkerLayer {
   readonly #svg: SVGSVGElement;
   readonly #group: SVGGElement;
-  /**
-   * Takes the colours out of what did not change (see .veil-grey in app.css).
-   * An svg of its own: a blend mode reaches no further than the svg it is in,
-   * and the page is under it.
-   */
-  readonly #grey: SVGSVGElement;
-  readonly #greyGroup: SVGGElement;
   /** Lowers the contrast of what did not change: under the marks, and not multiplied as they are. */
   readonly #veil: SVGSVGElement;
   readonly #veilGroup: SVGGElement;
@@ -112,15 +105,12 @@ export class MarkerLayer {
     const defs = svg('defs', {});
     defs.append(this.#hatch);
     this.#svg.append(defs, this.#group);
-    this.#grey = svg('svg', { class: 'markers veil-grey' });
-    this.#greyGroup = svg('g', {});
-    this.#grey.append(this.#greyGroup);
     this.#veil = svg('svg', { class: 'markers' });
     this.#veilGroup = svg('g', {});
     this.#veil.append(this.#veilGroup);
     this.#labels = document.createElement('div');
     this.#labels.className = 'marker-labels';
-    host.append(this.#grey, this.#veil, this.#svg, this.#labels);
+    host.append(this.#veil, this.#svg, this.#labels);
   }
 
   get markers(): readonly Marker[] {
@@ -132,7 +122,7 @@ export class MarkerLayer {
     this.#rebuild();
   }
 
-  /** `dim` lowers the contrast of everything outside the markers, and takes its colours away. */
+  /** `dim` lowers the contrast of everything outside the markers. */
   setMarkers(markers: readonly Marker[], dim: boolean): void {
     this.#markers = markers;
     this.#dim = dim;
@@ -142,7 +132,7 @@ export class MarkerLayer {
   setView(view: ViewTransform, pane: Size): void {
     this.#view = view;
     this.#pane = pane;
-    for (const group of [this.#group, this.#greyGroup, this.#veilGroup]) {
+    for (const group of [this.#group, this.#veilGroup]) {
       group.setAttribute('transform', `matrix(${view.scale} 0 0 ${view.scale} ${view.tx} ${view.ty})`);
     }
     // The hatch keeps its spacing on screen, whatever the zoom.
@@ -174,14 +164,12 @@ export class MarkerLayer {
   setVisible(visible: boolean): void {
     this.#visible = visible;
     this.#svg.toggleAttribute('hidden', !visible);
-    this.#grey.toggleAttribute('hidden', !visible);
     this.#veil.toggleAttribute('hidden', !visible);
     this.#labels.hidden = !visible;
     if (visible) this.#placeLabels();
   }
 
   destroy(): void {
-    this.#grey.remove();
     this.#veil.remove();
     this.#svg.remove();
     this.#labels.remove();
@@ -196,16 +184,17 @@ export class MarkerLayer {
     const labels: HTMLDivElement[] = [];
     const page = this.#page;
 
-    this.#greyGroup.replaceChildren();
     this.#veilGroup.replaceChildren();
     if (page && this.#dim) {
       // One path: the page, with a hole at every marker (even-odd), so the
-      // changes keep the drawing's full contrast, and its colours.
+      // changes keep the drawing's full contrast. None where something is
+      // only missing: what is there did not change, and on a grey area the
+      // hole looked like a mark of its own.
       let d = `M0 0H${page.width}V${page.height}H0Z`;
-      for (const hole of mergeOverlapping(this.#markers.map((m) => pad(m.box)))) {
+      const there = this.#markers.filter((marker) => !marker.absent);
+      for (const hole of mergeOverlapping(there.map((m) => pad(m.box)))) {
         d += `M${hole.x} ${hole.y}h${hole.width}v${hole.height}h${-hole.width}Z`;
       }
-      this.#greyGroup.append(svg('path', { d, 'fill-rule': 'evenodd' }));
       this.#veilGroup.append(svg('path', { class: 'veil', d, 'fill-rule': 'evenodd' }));
     }
 

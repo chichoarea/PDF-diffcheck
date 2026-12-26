@@ -10,6 +10,7 @@ import {
   type ReviewStatus,
   type SidePages,
   type StyleChange,
+  type Known,
   type SuggestReason,
   type Where,
 } from '../core/report';
@@ -59,6 +60,9 @@ const restyledTo = ({ size, turn }: StyleChange) =>
   ]
     .filter(Boolean)
     .join('、');
+/** How far a mark was turned, and that it was turned over before. */
+const turnedTo = ({ turn, flipped }: Pick<Known, 'turn' | 'flipped'>) =>
+  [flipped && '左右反転', turn && `${turn === 180 ? '' : turn > 0 ? '右に ' : '左に '}${Math.abs(turn)}° 回転`].filter(Boolean).join('・');
 /** The two file names for the name of an export: once, where both are the same. */
 export const stems = (oldName: string, newName: string) =>
   stem(oldName) === stem(newName) ? stem(newName) : `${stem(oldName)}_${stem(newName)}`;
@@ -156,6 +160,14 @@ export const ja = {
     /** Back to all of the page, after zooming in or going to an item. */
     fit: 'ページ全体',
     fitHint: 'ページ全体を表示します（ページをダブルクリックしても同じ）',
+    /**
+     * In the corner of a page that has colours, which is shown in grey: shows
+     * it in its own, and back again. Why it is grey is said when the pointer
+     * rests on it.
+     */
+    inColour: '元の色で表示',
+    inGrey: 'グレーで表示',
+    greyHint: '変更の色が分かるように、ページはグレーで表示しています。下の「旧」「新」の図は元の色のままです',
   },
   progress: (done: number, total: number) => `${done} / ${total} ページ`,
   list: {
@@ -186,7 +198,7 @@ export const ja = {
       any: 'すべての対象',
       text: '文字',
       table: '表',
-      stroke: '線分',
+      stroke: '線・記号',
       page: 'ページの追加・削除',
     },
     /** The choice of state. */
@@ -402,6 +414,18 @@ export const ja = {
     /** Lines in the place of others, of which there were not as many. */
     strokesReplaced: (was: number, now: number) => `線分 ${was} → ${now}本 変更`,
     strokesMoved: (count: number | null) => `${strokes(count)} 移動`,
+    /** Page by page, a mark (記号) that the legend of the sheet explains, by what it is called there. */
+    markAdded: (name: string) => `記号「${name}」追加`,
+    markRemoved: (name: string) => `記号「${name}」削除`,
+    markMoved: (name: string) => `記号「${name}」移動`,
+    markChanged: (was: string, now: string) => `記号 ${was} → ${now}`,
+    /** …that was turned where it stands (`how`: one of the two below, which way and, where there is room, how far). */
+    markRedrawn: (name: string) => `記号「${name}」の描き方を変更`,
+    markTurned: (name: string, how: string) => `記号「${name}」${how}`,
+    turnedWay: ({ turn, flipped }: Pick<Known, 'turn' | 'flipped'>) => [flipped && '左右反転', turn && '回転'].filter(Boolean).join('・'),
+    turnedTo,
+    /** …and of which only what is written in it changed, or beside it: `text` says what. */
+    markBy: (mark: string, text: string) => `${mark}（${text}）`,
     /** Page by page, a figure as a whole that stands elsewhere; and how large it is now, of what it was (percent; null: the same). */
     figureMoved: (percent: number | null) =>
       percent === null ? '図の移動' : `図の移動・${percent > 100 ? '拡大' : '縮小'} ${percent}%`,
@@ -705,6 +729,8 @@ export const ja = {
     markAdded: '記号を追加',
     markRemoved: '記号を削除',
     markMoved: (mark) => `「${mark}」の記号の位置を変更`,
+    markTurned: (mark) => `「${mark}」の記号の向きを変更`,
+    flipped: '左右反転',
     andInside: (text) => `${text}（記号の中の線も変更）`,
     shapeMoved: '図形の位置を変更',
     leaderMoved: (note) => `注記「${note}」の引出線を変更`,
@@ -855,6 +881,8 @@ export const ja = {
     /** Page by page: the column that says where on its sheet a change is (the words for that: see `where`). */
     place: '位置',
     strokes,
+    mark: (name: string) => `記号「${name}」`,
+    markTurned: turnedTo,
     figure: (lines: number, texts: number) => `図（線分 ${lines}本${texts > 0 ? `、文字 ${texts}件` : ''}）`,
     figureScaled: (percent: number) => `図の大きさ ${percent}%`,
     page: 'ページ',

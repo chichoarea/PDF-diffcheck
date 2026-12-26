@@ -75,6 +75,18 @@ describe('marks that the sheet explains, real PDFs', () => {
     for (const words of [MARK_WORDS.en, MARK_WORDS.zh]) expect(await known('markOther', { words })).toEqual([{ mark: { old: words.slim, new: words.base } }]);
   });
 
+  it('asks the sheet of the set that has the legend, where the plan has none', async () => {
+    const plan = (revisions: MarkRevision[]) => markSheet(revisions, { parts: 'plan' });
+    const legend = markSheet([], { parts: 'legend' });
+    const knownOf = async (old: Sheets, now: Sheets) => (await compare(old, now)).map((item) => item.known ?? null);
+    expect(await knownOf([legend, plan([])], [legend, plan(['markOther'])])).toEqual([{ mark: { old: slim, new: base } }]);
+    expect(await knownOf([plan([]), legend], [plan(['markNew']), legend])).toEqual([{ mark: { old: null, new: corner } }]);
+    // A star is not in it, and a post is drawn with another pen and smaller than the mark of it.
+    expect(await knownOf([legend, plan([])], [legend, plan(['markUnknown'])])).toEqual([null]);
+    expect(await knownOf([legend, plan([])], [legend, plan(['postNew'])])).toEqual([null]);
+    expect(await knownOf([plan([])], [plan(['markOther'])])).toEqual([null]);
+  });
+
   it('is written for the change history in the language of the sheet, whatever the page is in', async () => {
     const said = async (words: (typeof MARK_WORDS)[keyof typeof MARK_WORDS]) => {
       const { language, pages, items } = await reportOf([markSheet([], { words })], [markSheet(['markOther'], { words })]);
