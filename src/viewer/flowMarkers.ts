@@ -1,20 +1,20 @@
 import type { Rect } from '../core/geometry';
 import { changesInMoved, type ChangeItem, type ChangeKind, type PageSpan } from '../core/report';
 import { lineBlocks } from './lineBlocks';
-import { isAlone, isOfCells, kindOfPart, type Marker, type Side } from './markers';
+import { isOfCells, kindOfPart, type Marker, type Side } from './markers';
 
 // What to draw on the pages of each file for the items of a flowing-text
 // Report. Pure, like markers.ts; the two files have no pages in common, so
 // every file gets its own markers, page by page.
 
 /**
- * The markers of one file, by page (0-based). On the old pages the words
- * that were taken out are framed as removed, on the new pages the words that
- * were put in as added; moved text is marked as moved on both, and what
- * changed in it on the way like any other change, inside that. Words that
- * only one file has, and no others in their place, are `alone`. Where a file
- * has nothing of an item, a caret stands at the place: on an old page for
- * something put in there, on a new page for something taken out.
+ * The markers of one file, by page (0-based). Words that only the old file
+ * has are marked as removed there, words that only the new one has as added,
+ * and those that took the place of others as changed, in both; moved text is
+ * marked as moved in both, and what changed in it on the way like any other
+ * change, inside that. Where a file has nothing of an item, a caret stands at
+ * the place: on an old page for something put in there, on a new page for
+ * something taken out.
  *
  * `labels`: write the old value beside a change on the new pages, for a view
  * that does not show the old page next to it.
@@ -52,13 +52,11 @@ export function flowMarkers(
           markers.push({ ...base, kind: side === 'old' ? 'added' : 'removed', caret: true });
           continue;
         }
-        const kind = of === 'moved' ? 'moved' : side === 'old' ? 'removed' : of === 'changed' ? 'changed' : 'added';
         markers.push({
           ...base,
-          kind,
+          kind: of === 'moved' || of === 'changed' ? of : side === 'old' ? 'removed' : 'added',
           label: labelled ? null : before,
           flowing: true,
-          ...(isAlone(of, side) ? { alone: true } : {}),
           ...(isOfCells(item) ? { cell: true } : {}),
         });
         labelled = true;

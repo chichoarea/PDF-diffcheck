@@ -7,7 +7,7 @@ import { cropRegions, flowCropRegions } from '../viewer/crop';
 import { OverlayCompositor } from '../viewer/OverlayCompositor';
 import { flowMarkers } from '../viewer/flowMarkers';
 import { caretPath, pad } from '../viewer/MarkerLayer';
-import { cropMarks, frameClass, type Marker } from '../viewer/markers';
+import { cropMarks, largestFirst, markClass, type Marker } from '../viewer/markers';
 import { BarTools, NoteAsk, Verdicts } from './BarParts';
 import { HistoryFields } from './HistoryFields';
 import { itemParts, itemWhole } from './itemText';
@@ -145,17 +145,11 @@ function Crop(props: {
       {region && width >= 1 && height >= 1 && marks.length > 0 && (
         <svg className="crop-marks" aria-hidden>
           <g transform={`matrix(${scale} 0 0 ${scale} ${-x * scale} ${-y * scale})`}>
-            <g className="marker-washes">
-              {marks.map(
-                (mark, n) =>
-                  mark.alone && <rect key={n} className={mark.round ? 'marker-wash is-round' : 'marker-wash'} data-kind={mark.kind} {...pad(mark.box)} />,
-              )}
-            </g>
-            {marks.map((mark, n) =>
+            {largestFirst(marks).map((mark, n) =>
               mark.caret ? (
-                <path key={n} className="marker-caret" data-kind={mark.kind} d={caretPath(mark.box)} />
+                <path key={n} className={markClass(mark)} data-kind={mark.kind} d={caretPath(mark.box)} />
               ) : (
-                <rect key={n} className={`${frameClass(mark)} is-flowing`} data-kind={mark.kind} {...pad(mark.box)} />
+                <rect key={n} className={markClass(mark)} data-kind={mark.kind} {...pad(mark.box)} />
               ),
             )}
           </g>

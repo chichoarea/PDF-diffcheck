@@ -38,22 +38,16 @@ export interface Marker {
    */
   caret?: boolean;
   /**
-   * Only this version has what is in the box. It is filled, and the box of a
-   * change is not: both are framed in the colour of their version, and lines
-   * that changed have no old value beside them to tell them from new ones.
-   */
-  alone?: boolean;
-  /**
-   * …which are lines that go round a good part of the page, such as the border
-   * of a sheet: only the edge is coloured, as what is in there is not new.
+   * It goes round a good part of the page, as the border of a sheet does:
+   * only the edge is coloured, as what is in there did not change.
    */
   round?: boolean;
   /**
-   * Only the other version has it: the box is where it would be. Its line is
-   * broken, or on the old page what comes there looks like what changes there.
+   * Only the other version has it: the box is where it would be. There is
+   * nothing to be coloured, so a broken line goes round the place.
    */
   absent?: boolean;
-  /** Flowing text: a thinner frame, as line stands under line. */
+  /** Flowing text: coloured no further than the words, as line stands under line. */
   flowing?: boolean;
   /** The box is a cell of a table, with another cell right above it, not the text itself. */
   cell?: boolean;
@@ -67,13 +61,22 @@ export type Side = 'old' | 'new';
 export const overlaps = (a: Rect, b: Rect) =>
   a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 
-/** Lines whose box is more of the page than this go round other things (Marker.round). */
+/** What has a box of more of the page than this goes round other things (Marker.round). */
 const ROUND_OF_PAGE = 0.05;
 
-/** The class names of a marker's frame (app.css). */
-export const frameClass = ({ flowing, absent }: Marker): string => `marker${flowing ? ' is-flowing' : ''}${absent ? ' is-absent' : ''}`;
+/**
+ * How a marker is drawn (app.css). What this version has is coloured over, as
+ * with a felt pen: a frame would lie on the lines beside it, and round a small
+ * mark there would be more of the frame to be seen than of the mark.
+ */
+export const markClass = ({ caret, absent, round, flowing, cell }: Marker): string =>
+  caret ? 'marker-caret' : absent ? 'marker-place' : `marker-wash${round ? ' is-round' : ''}${flowing || cell ? ' is-flowing' : ''}`;
 
-/** Whether what a frame of this kind has in it, on this side, is in this version only. */
+/** The larger ones first: a small one on a large one is drawn over it, and seen. */
+export const largestFirst = (markers: readonly Marker[]): Marker[] =>
+  [...markers].sort((a, b) => b.box.width * b.box.height - a.box.width * a.box.height);
+
+/** Whether what a marker of this kind has in it, on this side, is in this version only. */
 export const isAlone = (kind: ChangeKind, side: Side): boolean => kind === (side === 'new' ? 'added' : 'removed');
 
 /** What one of the changes in a text that moved is: words for others, put in, or taken out. */
@@ -201,17 +204,13 @@ export function markersFor(
         const kind = kindOfPart(part);
         lineBlocks((side === 'new' ? part.newSpans : part.oldSpans).map((span) => span.box), true).forEach(({ box }, line) => {
           const label = side === 'new' && kind === 'changed' && line === 0 ? labelOf(part, item.room?.[n]) : {};
-          const shape = box.width === 0 ? { caret: true } : isAlone(kind, side) ? { alone: true } : {};
+          const shape = box.width === 0 ? { caret: true } : {};
           markers.push({ ...base, kind, box, ...label, ...shape });
         });
       });
       continue;
     }
-    const where: Pick<Marker, 'alone' | 'absent'> = isAlone(item.kind, side)
-      ? { alone: true }
-      : isAlone(item.kind, side === 'new' ? 'old' : 'new')
-        ? { absent: true }
-        : {};
+    const where: Pick<Marker, 'absent'> = isAlone(item.kind, side === 'new' ? 'old' : 'new') ? { absent: true } : {};
     if (spans && spans.length > 0) {
       for (const { box, change, at } of placesOf(item, spans, side)) {
         const label = side === 'new' && item.kind === 'changed' && change ? labelOf(change, item.room?.[at]) : { label: null };
@@ -233,7 +232,9 @@ export function markersFor(
       link: other && !item.table?.relaid && !item.relaid ? (side === 'new' ? linkBetween(other, box) : linkBetween(box, other)) : null,
       ghost: other,
       ...where,
-      ...(where.alone && item.target === 'stroke' && size && box.width * box.height > ROUND_OF_PAGE * size.width * size.height ? { round: true } : {}),
+      ...(!where.absent && (item.target === 'stroke' || !isAlone(item.kind, side)) && size && box.width * box.height > ROUND_OF_PAGE * size.width * size.height
+        ? { round: true }
+        : {}),
     });
   }
   return markers;

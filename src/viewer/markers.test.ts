@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChangeItem, PageReport } from '../core/report';
-import { cropMarks, markersFor, mergeOverlapping, pickMarker, referenceBox, type Marker } from './markers';
+import { cropMarks, largestFirst, markClass, markersFor, mergeOverlapping, pickMarker, referenceBox, type Marker } from './markers';
 
 const page = (transform = { scale: 1, dx: 0, dy: 0 }): PageReport => ({
   index: 0,
@@ -125,15 +125,9 @@ describe('markersFor', () => {
     expect(m!.box).toEqual({ x: 100, y: 150, width: 15, height: 5 });
   });
 
-  it('says of what only one version has that it does, on the page that has it', () => {
+  it('says of what only one version has that it is not there, on the page of the other', () => {
     const added = item({ kind: 'added', oldValue: null, oldBox: null });
     const removed = item({ kind: 'removed', newValue: null, newBox: null });
-    const alone = (of: ChangeItem, side: 'old' | 'new') => markersFor([of], page(), side, { showMoved: true }).map((m) => m.alone ?? false);
-    expect(alone(added, 'new')).toEqual([true]);
-    expect(alone(removed, 'old')).toEqual([true]);
-    // Where it is not, the frame is of a place, with other things in it or none.
-    expect(alone(added, 'old')).toEqual([false]);
-    expect(alone(removed, 'new')).toEqual([false]);
     const absent = (of: ChangeItem, side: 'old' | 'new') => markersFor([of], page(), side, { showMoved: true }).map((m) => m.absent ?? false);
     expect(absent(added, 'old')).toEqual([true]);
     expect(absent(removed, 'new')).toEqual([true]);
@@ -142,22 +136,37 @@ describe('markersFor', () => {
     // What changed or moved is in both.
     for (const side of ['old', 'new'] as const) {
       expect(absent(item({}), side)).toEqual([false]);
-      expect(alone(item({}), side)).toEqual([false]);
-      expect(alone(item({ kind: 'moved' }), side)).toEqual([false]);
-      expect(alone(item({ kind: 'unexplained' }), side)).toEqual([false]);
+      expect(absent(item({ kind: 'moved' }), side)).toEqual([false]);
+      expect(absent(item({ kind: 'unexplained' }), side)).toEqual([false]);
     }
   });
 
   it('says of lines that go round much of the page that they do, for they have not all that is in there', () => {
     const lines = (newBox: ChangeItem['newBox'], over: Partial<ChangeItem> = {}) =>
       markersFor([item({ kind: 'added', target: 'stroke', oldValue: null, oldBox: null, newBox, ...over })], page(), 'new', show)[0];
-    expect(lines(box(10, 10, 980, 780))).toMatchObject({ alone: true, round: true });
+    expect(lines(box(10, 10, 980, 780))).toMatchObject({ round: true });
     expect(lines(box(10, 10, 100, 80))).not.toHaveProperty('round');
     // Long, but with nothing in it.
     expect(lines(box(10, 10, 980, 4))).not.toHaveProperty('round');
-    // Text is all there is in its box, however large; and the lines of a change are not filled anyway.
+    expect(lines(box(10, 10, 980, 780), { kind: 'changed' })).toMatchObject({ round: true });
+    // New text is all there is in its box, however large; of what only changed or moved, most may be as it was.
     expect(lines(box(10, 10, 980, 780), { target: 'text' })).not.toHaveProperty('round');
-    expect(lines(box(10, 10, 980, 780), { kind: 'changed' })).not.toHaveProperty('round');
+    expect(lines(box(10, 10, 980, 780), { target: 'text', kind: 'changed' })).toMatchObject({ round: true });
+  });
+
+  it('draws over what is there, goes round the place of what is not, and puts a caret between words', () => {
+    const base = { id: 'a', kind: 'changed', box: box(0, 0), label: null, link: null, ghost: null } as const;
+    expect(markClass(base)).toBe('marker-wash');
+    expect(markClass({ ...base, round: true })).toBe('marker-wash is-round');
+    expect(markClass({ ...base, flowing: true })).toBe('marker-wash is-flowing');
+    expect(markClass({ ...base, cell: true })).toBe('marker-wash is-flowing');
+    expect(markClass({ ...base, absent: true })).toBe('marker-place');
+    expect(markClass({ ...base, caret: true })).toBe('marker-caret');
+  });
+
+  it('draws the small ones last, or a large one would hide them', () => {
+    const of = (id: string, width: number) => ({ id, kind: 'changed', box: box(0, 0, width), label: null, link: null, ghost: null }) as const;
+    expect(largestFirst([of('b', 20), of('a', 300), of('c', 5)]).map(({ id }) => id)).toEqual(['a', 'b', 'c']);
   });
 
   it('marks the same change on several pages on each of them, and on no other', () => {
@@ -340,7 +349,7 @@ describe('markersFor', () => {
       expect(markersFor([words], page(), 'new', show).map(({ box: { y, height }, label }) => [y, height, label])).toEqual([[100, 24, 'a'], [128, 10, 'c']]);
     });
 
-    it('frames what changed in one that moved, inside the frame of all of it', () => {
+    it('marks what changed in one that moved, inside all of it', () => {
       const all = (y: number) => [span(box(50, y, 330)), span(box(50, y + 14, 330))];
       const went = item({
         sentence: true,
@@ -359,7 +368,7 @@ describe('markersFor', () => {
       expect(markersFor([{ ...went, room }], page(), 'new', show)).toEqual([
         { id: 'p1-1', kind: 'moved', box: box(50, 300, 330, 24), label: null, link: null, ghost: null },
         { id: 'p1-1', kind: 'changed', box: box(90, 300), label: '1/150', room: room[0], link: null, ghost: null },
-        { id: 'p1-1', kind: 'added', box: box(120, 314), label: null, link: null, ghost: null, alone: true },
+        { id: 'p1-1', kind: 'added', box: box(120, 314), label: null, link: null, ghost: null },
       ]);
       expect(markersFor([went], page(), 'old', show)).toEqual([
         { id: 'p1-1', kind: 'moved', box: box(50, 100, 330, 24), label: null, link: null, ghost: null },

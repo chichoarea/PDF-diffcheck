@@ -12,7 +12,7 @@
 
 ![Two revisions of a floor plan compared: a door is checked against the old version, and items are marked off](.github/readme-en.gif)
 
-<p align="center"><sub>Unchanged parts are grey, changes have a blue box, and the old value is in red.</sub></p>
+<p align="center"><sub>Unchanged parts are grey. Changes are yellow, new things are blue, and removed things are red. The old value is next to the new one, in red.</sub></p>
 
 I made it because I wanted to find the changes right away.
 
@@ -32,9 +32,9 @@ I made it because I wanted to find the changes right away.
 
 It doesn't matter if the plan was moved on the sheet or plotted at another scale, or if a sheet was added in the middle of the set.
 
-On drawings, each change is listed under the number and title of its sheet. In a bound book without title blocks, you get the page number printed on the paper. Where the tool cannot read them, it shows the page of the PDF only.
+On drawings, each change is listed under the number and title of its sheet. In a bound book without title blocks, you get the page number printed on the paper. If neither can be read, you only get the page number of the PDF.
 
-Two editions of a 175-page set of standard drawings took about 20 seconds on my Mac.
+Comparing two editions of a 175-page set of standard drawings took about 20 seconds on my Mac.
 
 ## Contracts and reports
 
@@ -46,22 +46,56 @@ Page breaks don't matter here. If someone adds a sentence and everything after i
 
 ## Draft the descriptions (optional)
 
-Press "Draft text" at the top of the results to write what changed, what it was before and what it is now, for each item. You can edit the text on the page, and it goes into the CSV.
+"Draft text" at the top of the results writes three things for each item: what changed, how it was before, and how it is now. You can edit the text on the page, and it goes into the CSV.
 
-On drawings, the tool writes changed text and values, things that moved, and symbols explained in a legend on the same sheet. That is free, and nothing is sent anywhere.
+![Drafting the descriptions: the tool writes seven, then an AI service is filled in and writes the other four](.github/readme-en-draft.gif)
 
-If you have an API key for OpenAI, Anthropic, Google or a similar service, an AI can draft the rest. If you use it, pictures of the changed places, their text and position, and the sheet number and title go to the service you entered. The PDFs themselves are not sent. Your key isn't saved and is gone once you close the tab. The service charges you as usual.
+<p align="center"><sub>This plan has 11 changes. The tool described 7 of them. Claude Sonnet 5.6 described the other 4, in about 7 seconds and for about $0.02.</sub></p>
 
-These are drafts. Always check them against the drawing.
+### What the tool writes
+
+On drawings, that's changed text and values, things that moved, and symbols that are in the legend of the same sheet. Press "Draft text", then the button under "Drafts by the tool". You don't need an API key, nothing is sent anywhere, and it's free.
+
+### What the AI writes
+
+If a shape isn't in a legend, the tool can tell which lines changed, but not what they are. "16 line segments changed" in the list above is really a door that now opens the other way. An AI looks at the old and the new picture and says so. In contracts and reports, all of the descriptions come from the AI.
+
+1. Get an API key. Anthropic, OpenAI, Google, OpenRouter and a few others are in the list. For any other service with an OpenAI-compatible API, enter the URL yourself.
+2. Press "Draft text" and fill in the URL, the key and the model. For drawings, pick a model that can read images.
+3. Press "Start". You can go on reviewing in the meantime. The descriptions show up in the list as they're written.
+
+Drafts the AI wasn't sure about are marked "check it", with a "?" in the list.
+
+Pictures of the changed places, their text and position, and the sheet number and title go to the service you entered. The PDFs themselves are not sent. Your key isn't saved and is gone once you close the tab. The service bills you for what you use.
+
+### Examples
+
+**A machine part.** The AI described the keyway and the rounded edge, and the tool the change of fit.
+
+![Drafts for a shaft holder: a keyway added to the bore, a chamfer changed to a radius, and a fit changed from P7 to H7](.github/readme-en-part.gif)
+
+**An electrical plan.** The tool looks each symbol up in the legend. No AI here.
+
+![Drafts for a lighting and power plan: a downlight replaced by an emergency light, a socket added, a data outlet removed](.github/readme-en-electric.gif)
+
+**A member schedule.** You get the row and the column. No AI here either.
+
+![Drafts for a schedule of steel members: a quantity changed, a row added and a row removed](.github/readme-en-members.gif)
+
+**A contract.** The AI says what happened to the clause.
+
+![Drafts for a building contract: the payment term, the cost of variations, and the defects period](.github/readme-en-contract.gif)
 
 ## How to use it
 
 1. Open [the page](https://chichoarea.github.io/PDF-diffcheck/) and drop in both PDFs. If old and new are the wrong way round, press ⇄.
 2. The tool works out whether they are drawings or documents and starts comparing. If it can't tell, it asks you. You can switch afterwards with "Drawings" and "Documents" at the top.
 3. Go through the list on the right. Hold the space bar to see the old version.
-4. Mark items OK or Needs action, and export the list as a CSV for Excel.
+4. Mark items OK, Needs action or False alarm.
+5. If you have to write a change history, press "Draft text" (see [Draft the descriptions](#draft-the-descriptions-optional)).
+6. Press "Export" to save the list as a CSV, with the descriptions in it, and open it in Excel.
 
-The marks are gone once you close the tab. To carry on later, export the review record. Drop it in with the two PDFs next time, and your marks are back.
+Your marks and the descriptions are gone once you close the tab. To carry on later, save the review record first (also under "Export"). Drop it in with the two PDFs next time, and everything is back.
 
 ## Limitations
 

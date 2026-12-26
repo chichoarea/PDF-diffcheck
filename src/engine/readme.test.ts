@@ -45,4 +45,21 @@ describe('the samples in the pictures of the READMEs', () => {
     const files = readmeSamples(language);
     expect(await said(files['contract-old'], files['contract-new'], 'flow')).toEqual(items);
   });
+
+  // The table that only moved comes after these, then the row more in the revisions.
+  it.each([
+    ['ja', '間柱', 'ブレース'],
+    ['en', 'Post', 'Brace'],
+    ['zh', '小柱', '支撑'],
+  ] as const)('the members (%s): a column, two rows and a cell of the schedule', async (language, post, brace) => {
+    const files = readmeSamples(language);
+    const listed = await said(files['members-old'], files['members-new'], 'fixed');
+    expect(listed.slice(0, 4)).toEqual([
+      ' → 94.0 | 72.4 | 49.9 | 66.0 | 49.6 | 21.3',
+      ` → C3 | ${post} | H-150x150x7x10 | 49.9 | 6`,
+      '10 → 12',
+      `V1 | ${brace} | L-65x65x6 | 8 → `,
+    ]);
+    expect(listed).toHaveLength(6);
+  });
 });

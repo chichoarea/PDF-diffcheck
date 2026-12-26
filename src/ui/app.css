@@ -10,12 +10,25 @@
   --disabled: #969690;
   --unpressed: #4d4d49;
   --paper: #ffffff;
-  /* Change markers: the only colours in the interface. Each also has its own
-     line style, so none is told apart by colour alone. */
+  /* Change markers: the only colours in the interface. Blue is the new version
+     and red the old one, wherever lines or words are in a colour… */
   --added: #1a63d1;
   --removed: #d1362b;
   --moved: #84847e;
   --unexplained: #d97400;
+  /* …and what is marked is coloured over: what only one version has in the
+     colour of that, and what both have and changed in yellow. The second of
+     each is for the selected one. */
+  --added-wash: #cbdefc;
+  --added-strong: #8fbafb;
+  --removed-wash: #fad0cc;
+  --removed-strong: #f59d95;
+  --changed-wash: #ffeb96;
+  --changed-strong: #ffd03d;
+  --moved-wash: #e6e6e1;
+  --moved-strong: #c9c9c2;
+  --unexplained-wash: #ffe9d1;
+  --unexplained-strong: #ffcf9c;
   /* A line of the list that is picked; the selected one is darker. */
   --picked: #efefec;
   color-scheme: light;
@@ -1541,38 +1554,29 @@ div.list-row {
   border-color: var(--muted);
 }
 
-/* The same frame the item has on the drawing. */
+/* The colour the item has on the drawing. */
 .swatch {
   flex: none;
   width: 12px;
-  height: 9px;
-  border: 1.5px solid var(--added);
+  height: 10px;
+  border-radius: 1px;
+  background: var(--changed-strong);
 }
 
 .swatch[data-kind='added'] {
-  background: color-mix(in srgb, var(--added) 28%, transparent);
+  background: var(--added-strong);
 }
 
 .swatch[data-kind='removed'] {
-  border-style: dashed;
-  border-color: var(--removed);
-  background: color-mix(in srgb, var(--removed) 20%, transparent);
+  background: var(--removed-strong);
 }
 
 .swatch[data-kind='moved'] {
-  border-width: 1px;
-  border-style: dashed;
-  border-color: var(--moved);
+  background: var(--moved-strong);
 }
 
 .swatch[data-kind='unexplained'] {
-  border-width: 1px;
-  border-color: var(--unexplained);
-  background: repeating-linear-gradient(
-    135deg,
-    var(--unexplained) 0 1.5px,
-    transparent 1.5px 4px
-  );
+  background: repeating-linear-gradient(135deg, var(--unexplained) 0 1.5px, var(--unexplained-wash) 1.5px 4px);
 }
 
 /* ---- The detail bar ---- */
@@ -2641,87 +2645,112 @@ button.review-whole[aria-expanded='true'] {
   }
 }
 
-.marker,
-.marker-ghost,
-.marker-link {
-  fill: none;
+/* The marks: multiplied with the page, as a felt pen is. Paper takes the
+   colour, and the lines of the drawing stay as black as they are. */
+.markers.is-multiplied,
+.crop-marks {
+  mix-blend-mode: multiply;
+}
+
+/* What this version has: coloured over, with no line round it. The colour goes
+   a little beyond the box: over a rail or a wall, a few pixels high, there
+   would be nothing of it to be seen. */
+.marker-wash {
+  --wash: var(--changed-wash);
+  fill: var(--wash);
+  stroke: var(--wash);
+  stroke-width: 6;
+  stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
 }
 
-.marker {
-  stroke: var(--added);
-  stroke-width: 1.5;
+.marker-wash[data-kind='added'] {
+  --wash: var(--added-wash);
 }
 
-.marker[data-kind='removed'] {
-  stroke: var(--removed);
-  stroke-dasharray: 5 3;
+.marker-wash[data-kind='removed'] {
+  --wash: var(--removed-wash);
 }
 
-.marker[data-kind='moved'],
-.marker-ghost,
-.marker-link {
-  stroke: var(--moved);
-  stroke-width: 1;
-  stroke-dasharray: 3 3;
+.marker-wash[data-kind='moved'] {
+  --wash: var(--moved-wash);
 }
 
-.marker[data-kind='unexplained'] {
-  stroke: var(--unexplained);
-  stroke-width: 1;
+.marker-wash[data-kind='unexplained'] {
+  --wash: var(--unexplained-wash);
 }
 
-/* 未説明: filled with a diagonal hatch (the pattern lives in MarkerLayer). */
+/* The selected one is darker, and larger by a little. */
+.marker-wash.is-selected {
+  --wash: var(--changed-strong);
+  stroke-width: 10;
+}
+
+.marker-wash.is-selected[data-kind='added'] {
+  --wash: var(--added-strong);
+}
+
+.marker-wash.is-selected[data-kind='removed'] {
+  --wash: var(--removed-strong);
+}
+
+.marker-wash.is-selected[data-kind='moved'] {
+  --wash: var(--moved-strong);
+}
+
+.marker-wash.is-selected[data-kind='unexplained'] {
+  --wash: var(--unexplained-strong);
+}
+
+/* Flowing text and the cells of a table: no further than that, as line stands
+   under line and cell beside cell. */
+.marker-wash.is-flowing {
+  stroke-width: 0;
+}
+
+.marker-wash.is-flowing.is-selected {
+  stroke-width: 3;
+}
+
+/* Round a good part of the page: what is in there did not change. */
+.marker-wash.is-round {
+  fill: none;
+}
+
+/* 未説明: a diagonal hatch over its colour (the pattern lives in MarkerLayer).
+   Pale, as it goes across what is written there. */
 .marker-hatch {
   stroke: none;
 }
 
 .hatch-line {
   stroke: var(--unexplained);
-  stroke-width: 1.6;
-  stroke-opacity: 0.75;
+  stroke-width: 1.2;
+  stroke-opacity: 0.3;
 }
 
-/* What only this version has is filled; what is in both and changed is an
-   empty frame. The wash goes a little beyond the frame: in that of a rail or a
-   wall, a few pixels high, there is nothing of it to be seen. */
-.marker-washes {
-  opacity: 0.2;
-}
-
-.marker-wash {
-  fill: var(--added);
+/* Not in this version: a broken line round where it would be, or where it was
+   before it moved. There is nothing there to be coloured. */
+.marker-place,
+.marker-link {
+  fill: none;
   stroke: var(--added);
-  stroke-width: 7;
-  stroke-linejoin: round;
+  stroke-width: 1;
+  stroke-dasharray: 3 2;
   vector-effect: non-scaling-stroke;
 }
 
-.marker-wash[data-kind='removed'] {
-  fill: var(--removed);
+.marker-place[data-kind='removed'] {
   stroke: var(--removed);
 }
 
-/* Lines round a good part of the page: what is in there is not new. */
-.marker-wash.is-round {
-  fill: none;
+.marker-place[data-kind='moved'],
+.marker-link {
+  stroke: var(--moved);
 }
 
-/* Not in this version: where it would be. Short dashes: a post seen from
-   afar is a few pixels wide, and must still be a frame. */
-.marker.is-absent {
-  stroke-dasharray: 3 2;
-}
-
-/* Flowing text: a thin frame, as line stands under line. */
-.marker.is-flowing {
-  stroke-width: 1;
-}
-
-.marker.is-flowing[data-kind='moved'] {
-  fill: var(--moved);
-  fill-opacity: 0.14;
-  stroke-width: 1.5;
+.marker-place.is-selected {
+  stroke-width: 1.75;
 }
 
 /* Where the other file has words and this one has none. */
@@ -2738,41 +2767,30 @@ button.review-whole[aria-expanded='true'] {
   stroke: var(--removed);
 }
 
-.marker.is-selected {
-  stroke-width: 3;
-}
-
-.marker.is-flowing.is-selected {
-  stroke-width: 2.5;
-}
-
-.marker.is-flowing[data-kind='moved'].is-selected {
-  fill-opacity: 0.22;
-}
-
 .marker-caret.is-selected {
   stroke-width: 3;
 }
 
-.marker[data-kind='moved'].is-selected {
-  stroke-width: 2;
-}
-
-.marker.is-flash,
-.marker-caret.is-flash {
+.is-flash {
   animation: marker-flash 0.9s ease-out;
 }
 
 @keyframes marker-flash {
-  0%,
-  40%,
-  80% {
-    stroke-width: 7;
-  }
   20%,
-  60%,
-  100% {
-    stroke-width: 3;
+  60% {
+    stroke-width: 20;
+  }
+}
+
+.marker-place.is-flash,
+.marker-caret.is-flash {
+  animation-name: marker-flash-line;
+}
+
+@keyframes marker-flash-line {
+  20%,
+  60% {
+    stroke-width: 7;
   }
 }
 
@@ -2783,19 +2801,18 @@ button.review-whole[aria-expanded='true'] {
   pointer-events: none;
 }
 
-/* 重ね: the picture shows in colour what changed. The frames only say where
-   the items are, thin, and leave the colours to be seen: no hatch, no wash, no old
+/* 重ね: red and blue say there which version a line is of. The marks only say
+   where the items are, in a grey, which leaves those two as they are; no old
    value over the red it is already drawn in. */
-.panes[data-view='overlay'] .marker {
-  stroke-width: 1;
+.panes[data-view='overlay'] .marker-wash[data-kind] {
+  --wash: #eeeeea;
 }
 
-.panes[data-view='overlay'] .marker.is-selected {
-  stroke-width: 2;
+.panes[data-view='overlay'] .marker-wash.is-selected[data-kind] {
+  --wash: #d6d6d0;
 }
 
 .panes[data-view='overlay'] .marker-hatch,
-.panes[data-view='overlay'] .marker-washes,
 .panes[data-view='overlay'] .marker-labels {
   display: none;
 }
@@ -2816,13 +2833,11 @@ button.review-whole[aria-expanded='true'] {
   white-space: nowrap;
   color: var(--removed);
   text-decoration: line-through;
-  background: var(--paper);
-  border: 1px solid var(--removed);
+  background: #fdeae8;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .marker.is-flash,
-  .marker-caret.is-flash {
+  .is-flash {
     animation-duration: 0.01s;
   }
   .progress-fill {
