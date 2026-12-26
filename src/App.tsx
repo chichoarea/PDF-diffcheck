@@ -13,6 +13,7 @@ import { newerByName } from './core/fileOrder';
 import { DropPage, type Refusal } from './ui/DropPage';
 import { ResultView, type LeftView, type LoadedPdf } from './ui/ResultView';
 import { NO_SETTINGS, type AiSettings } from './ui/useAi';
+import { PagingContext, choosePaging, withPaging, type Paging } from './ui/paging';
 import { PaletteContext, choosePalette, withPalette } from './ui/palette';
 import { MessagesContext } from './ui/useMessages';
 
@@ -108,6 +109,18 @@ export function App() {
       },
     }),
     [palette],
+  );
+  /** How a document is gone through: kept in the address in the same way (see paging.ts). */
+  const [paging, setPaging] = useState(() => choosePaging(window.location.search));
+  const goingThrough = useMemo(
+    () => ({
+      paging,
+      onPaging: (next: Paging) => {
+        setPaging(next);
+        window.history.replaceState(null, '', withPaging(window.location.href, next));
+      },
+    }),
+    [paging],
   );
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -278,46 +291,48 @@ export function App() {
   return (
     <MessagesContext.Provider value={t}>
       <PaletteContext.Provider value={colours}>
-        {ready && pair ? (
-          <ResultView
-            key={`${pair}:${mode}`}
-            older={ready[0]}
-            newer={ready[1]}
-            ordered={state.ordered}
-            mode={mode}
-            onMode={(next, left, from) => {
-              if (from) setKept((last) => keep(last, pair, from, left));
-              pickMode(next);
-            }}
-            // Nothing was left yet of two files the tool is still to look at.
-            back={mode === 'auto' ? undefined : keptOf(kept, pair, mode)}
-            other={mode === 'auto' ? undefined : keptOf(kept, pair, mode === 'flow' ? 'fixed' : 'flow')}
-            onSwap={swap}
-            onNew={startOver}
-            dropped={offered}
-            onTakeDropped={() => {
-              following.current = offered ?? [];
-              startOver();
-            }}
-            onLeaveDropped={() => setOffered(null)}
-            resume={resume}
-            onResumed={resumed}
-            aiSettings={aiSettings}
-            onAiSettings={setAiSettings}
-          />
-        ) : (
-          <DropPage
-            slots={state.slots}
-            dragging={dragging}
-            refusal={refusal}
-            resume={resume}
-            onFiles={takeFiles}
-            onSwap={swap}
-            onRemove={remove}
-            language={language}
-            onLanguage={pickLanguage}
-          />
-        )}
+        <PagingContext.Provider value={goingThrough}>
+          {ready && pair ? (
+            <ResultView
+              key={`${pair}:${mode}`}
+              older={ready[0]}
+              newer={ready[1]}
+              ordered={state.ordered}
+              mode={mode}
+              onMode={(next, left, from) => {
+                if (from) setKept((last) => keep(last, pair, from, left));
+                pickMode(next);
+              }}
+              // Nothing was left yet of two files the tool is still to look at.
+              back={mode === 'auto' ? undefined : keptOf(kept, pair, mode)}
+              other={mode === 'auto' ? undefined : keptOf(kept, pair, mode === 'flow' ? 'fixed' : 'flow')}
+              onSwap={swap}
+              onNew={startOver}
+              dropped={offered}
+              onTakeDropped={() => {
+                following.current = offered ?? [];
+                startOver();
+              }}
+              onLeaveDropped={() => setOffered(null)}
+              resume={resume}
+              onResumed={resumed}
+              aiSettings={aiSettings}
+              onAiSettings={setAiSettings}
+            />
+          ) : (
+            <DropPage
+              slots={state.slots}
+              dragging={dragging}
+              refusal={refusal}
+              resume={resume}
+              onFiles={takeFiles}
+              onSwap={swap}
+              onRemove={remove}
+              language={language}
+              onLanguage={pickLanguage}
+            />
+          )}
+        </PagingContext.Provider>
       </PaletteContext.Provider>
     </MessagesContext.Provider>
   );

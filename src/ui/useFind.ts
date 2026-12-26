@@ -50,7 +50,7 @@ export interface Finding {
   type: (text: string, typing: boolean) => void;
   step: (delta: 1 | -1) => void;
   pickSide: (side: Side) => void;
-  /** The words on a page, to be marked there: the same object as long as they are the same. */
+  /** The words on a page, to be marked there: the same object as long as they are the same. Another function where any may be others. */
   foundOn: (side: Side, page: number | null) => Found | null;
 }
 
@@ -197,16 +197,19 @@ export function useFind(docs: Record<Side, Doc>, rows: boolean, start: () => Rec
 
   /** What was handed out for the places of a page: the same again as long as nothing else is to be marked. */
   const handed = useRef(new WeakMap<object, Found>());
-  const foundOn = (of: Side, page: number | null): Found | null => {
-    const places = page === null ? undefined : hits[of][page];
-    if (!open || !places || places.length === 0) return null;
-    const at = current?.side === of && current.page === page ? current.n : -1;
-    const last = handed.current.get(places);
-    if (last?.at === at) return last;
-    const found = { places, at };
-    handed.current.set(places, found);
-    return found;
-  };
+  const foundOn = useCallback(
+    (of: Side, page: number | null): Found | null => {
+      const places = page === null ? undefined : hits[of][page];
+      if (!open || !places || places.length === 0) return null;
+      const at = current?.side === of && current.page === page ? current.n : -1;
+      const last = handed.current.get(places);
+      if (last?.at === at) return last;
+      const found = { places, at };
+      handed.current.set(places, found);
+      return found;
+    },
+    [open, hits, current],
+  );
 
   const at = current ? hits[current.side].slice(0, current.page).reduce((sum, page) => sum + (page?.length ?? 0), 0) + current.n + 1 : 0;
   const textlessOf = (of: Side) => texts.current[of].filter((page) => page && page.key === '').length;

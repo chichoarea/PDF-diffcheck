@@ -2676,6 +2676,63 @@ button.review-whole[aria-expanded='true'] {
   border-color: var(--muted);
 }
 
+/* A document: its pages one after the other, or one at a time. In the corner
+   of the pages that is free: names and tools are over them, and the button
+   that folds the bar below is in the bar, under its edge. One above the
+   other, they are as narrow as the margin of a page: side by side they lay on
+   the ends of the last lines. */
+.paging-switch {
+  position: absolute;
+  z-index: 2;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.paging-switch button {
+  width: 30px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  color: var(--unpressed);
+}
+
+.paging-switch button + button {
+  border-top: 1px solid var(--line);
+}
+
+.paging-switch button:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Under the pointer only the picture is darker: filled, both looked pressed in. */
+.paging-switch button:hover:not(:disabled) {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.paging-switch button[aria-pressed='true'],
+.paging-switch button[aria-pressed='true']:hover {
+  background: var(--desk);
+  color: var(--text);
+}
+
+.paging-switch svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 /* 並列 of a document: whether the two files are scrolled in step. Next to the
    other file, whose bar begins where this one ends. */
 .together-switch {
@@ -3005,6 +3062,12 @@ button.review-whole[aria-expanded='true'] {
   inset: 0;
   overflow: hidden;
   pointer-events: none;
+}
+
+/* One page after the other: the old value over the first line of a page
+   reaches into the page before it, and stands over that one too. */
+.file-pane .marker-labels {
+  z-index: 1;
 }
 
 /* 重ね: red and green say there which version a line is of. The marks only say

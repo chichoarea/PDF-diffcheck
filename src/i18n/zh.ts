@@ -109,6 +109,13 @@ export const zh: Messages = {
     toSingle: '切到单页',
     together: '一起滚动',
     togetherHint: '滚动一边，另一边也跟到同一段文字。取消勾选后，两边分开滚动',
+    paging: {
+      label: '页面显示方式',
+      options: {
+        continuous: { name: '连续滚动', hint: '各页上下相连，可以一直往下滚' },
+        single: { name: '一次一页', hint: '滚到页尾会先停住，再滚一下才翻到下一页。收藏现在的网址，下次打开也是这样' },
+      },
+    },
     fit: '整页',
     fitHint: '显示整页（双击页面也一样）',
     inColour: '显示原色',
@@ -131,7 +138,7 @@ export const zh: Messages = {
     numbersHint: '只显示数字有变化的项（不含编号顺延）',
     /** The box to tick beside the kinds, for the colours of eyes weak in red and green (see PaletteSwitch), and what it does. */
     support: '色弱模式',
-    supportHint: '换成红绿色弱也容易分辨的配色：新增为蓝色，查找到的字加框。这个选择会留在网址里',
+    supportHint: '换成红绿色弱也容易分辨的配色：新增为蓝色，查找到的字加框。收藏现在的网址，下次打开也是这套配色',
     targets: {
       label: '按对象筛选',
       any: '全部对象',

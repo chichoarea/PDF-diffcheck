@@ -24,6 +24,9 @@ export function pointIn(el: HTMLElement, event: MouseEvent): Point {
   return { x: event.clientX - rect.left, y: event.clientY - rect.top };
 }
 
+/** A press on a button that lies over the picture is not for the picture. */
+export const isOnControl = (event: Event): boolean => event.target instanceof Element && event.target.closest('button') !== null;
+
 export function listenGestures(el: HTMLElement, handlers: GestureHandlers, signal: AbortSignal): void {
   /** The button or the fingers held down, and where they are. */
   const down = new Map<number, Point>();
@@ -35,7 +38,7 @@ export function listenGestures(el: HTMLElement, handlers: GestureHandlers, signa
   el.addEventListener(
     'pointerdown',
     (event) => {
-      if (event.button !== 0 && event.button !== 1) return;
+      if ((event.button !== 0 && event.button !== 1) || isOnControl(event)) return;
       // Its button was let go where nothing said so, as over a menu.
       down.delete(event.pointerId);
       if (down.size === 2) return;
