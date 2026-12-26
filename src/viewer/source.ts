@@ -3,7 +3,7 @@ import type { Rect } from '../core/geometry';
 import { unionRect } from '../core/geometry';
 import type { PlacedApart } from '../core/apart';
 import { registerRect, type Registration } from '../core/registration';
-import type { OverlayCompositor } from './OverlayCompositor';
+import type { PictureWorker } from './PictureWorker';
 import { registeredRegionOnPage, type RenderWindow } from './viewMath';
 
 type Doc = PdfDocument<HTMLCanvasElement>;
@@ -41,7 +41,7 @@ function free(canvas: HTMLCanvasElement): void {
 
 /**
  * 重ね: the old and the new page on one sheet, in the new page's coordinates.
- * Both are rendered onto the same pixel grid and handed to the compositor,
+ * Both are rendered onto the same pixel grid and handed to the worker,
  * which colours what only one of them has.
  *
  * @param registration old page coordinates → new page coordinates, as the
@@ -54,7 +54,7 @@ export function overlaySource(
   older: PageRef,
   registration: Registration,
   newer: PageRef,
-  compositor: OverlayCompositor,
+  pictures: PictureWorker,
   apart: readonly PlacedApart[] = [],
 ): Source {
   const oldPage = pageSource(older);
@@ -127,7 +127,7 @@ export function overlaySource(
           newBitmap.close();
           return false;
         }
-        const picture = await compositor.compose(oldBitmap, newBitmap);
+        const picture = await pictures.compose(oldBitmap, newBitmap);
         if (cancelled) {
           picture.close();
           return false;

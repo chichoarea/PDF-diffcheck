@@ -71,9 +71,19 @@ describe('draftOf', () => {
     const [slim, base] = [['引寄せ金物S', '接合A'], ['柱脚金物', '接合C']];
     expect(lines({ mark: { old: slim, new: base } })).toEqual(['記号を変更', '引寄せ金物S／接合A', '柱脚金物／接合C']);
     expect(lines({ mark: { old: slim, new: base }, rest: true })![0]).toBe('記号を変更（記号の中の線も変更）');
+    // Of one name in the legend, and drawn another way: it does not say what that means.
+    expect(lines({ mark: { old: base, new: base } })).toBeNull();
     expect(lines({ mark: { old: null, new: base } }, 'added')).toEqual(['記号を追加', 'なし', '柱脚金物／接合C']);
     expect(lines({ mark: { old: base, new: null } }, 'removed')).toEqual(['記号を削除', '柱脚金物／接合C', 'なし']);
     expect(lines({ mark: { old: ['柱脚金物'], new: ['柱脚金物'] }, shift: [0, -28.35] })).toEqual(['「柱脚金物」の記号の位置を変更', '元の位置', '元の位置から上へ 10 mm（紙面上）']);
+    // Turned where it is; turned over; and turned on its way.
+    const lamp = { old: ['スイッチ', '1P'], new: ['スイッチ', '1P'] };
+    expect(lines({ mark: lamp, turn: 90 })).toEqual(['「スイッチ／1P」の記号の向きを変更', '元の向き', '右に 90° 回転']);
+    expect(lines({ mark: lamp, turn: 0, flipped: true })).toEqual(['「スイッチ／1P」の記号の向きを変更', '元の向き', '左右反転']);
+    expect(lines({ mark: lamp, turn: -90, flipped: true })![2]).toBe('左右反転 ／ 左に 90° 回転');
+    expect(lines({ mark: lamp, turn: 90, shift: [28.35, 0] })).toEqual(['「スイッチ／1P」の記号の位置を変更', '元の位置', '元の位置から右へ 10 mm（紙面上） ／ 右に 90° 回転']);
+    // Only the letter in it is another: that makes it another mark, and that is what is told.
+    expect(told({ oldValue: 'S', newValue: 'H', known: { mark: { old: ['煙感知器'], new: ['熱感知器'] } } })).toEqual(['記号を変更', '煙感知器', '熱感知器']);
   });
 
   it('writes what went with a note, and lines drawn with another pen', () => {

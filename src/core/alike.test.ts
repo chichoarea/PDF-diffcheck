@@ -117,6 +117,23 @@ describe('tallyChanges', () => {
   });
 });
 
+describe('marks of the legend', () => {
+  const mark = (old: string[] | null, now: string[] | null, more: ChangeItem['known'] = {}) =>
+    item({ kind: old === null ? 'added' : now === null ? 'removed' : 'changed', target: 'stroke', oldValue: null, newValue: null, known: { mark: { old, new: now }, ...more } });
+
+  it('are the same change where the same one was put in, taken out or put in the place of the same other', () => {
+    const items = [mark(null, ['煙感知器']), mark(null, ['熱感知器']), mark(null, ['煙感知器']), mark(['煙感知器'], null), mark(['煙感知器'], ['煙感知器'], { turn: 90 }), mark(['煙感知器'], ['煙感知器'], { turn: 180 })];
+    expect(counts(items)).toEqual([2, 1, 1, 1, 1]);
+    expect(eachItsOwn(tallyChanges(items)[0]!)).toBe(false);
+    expect(sameChange(items[0]!, items)).toEqual([items[0], items[2]]);
+  });
+
+  it('are not where only the letter changed, and it stands for something else', () => {
+    const letter = (mark?: { old: string[]; new: string[] }) => item({ oldValue: 'S', newValue: 'H', ...(mark ? { known: { mark } } : {}) });
+    expect(counts([letter(), letter({ old: ['煙感知器'], new: ['熱感知器'] }), letter({ old: ['煙感知器'], new: ['熱感知器'] })])).toEqual([2, 1]);
+  });
+});
+
 describe('eachItsOwn', () => {
   const lines = () => item({ kind: 'changed', target: 'stroke', oldValue: null, newValue: null });
 

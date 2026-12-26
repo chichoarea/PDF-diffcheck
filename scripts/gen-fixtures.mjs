@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { A1, A3, Content, MM, buildPdf } from './lib/pdf-writer.mjs';
+import { colourPair } from './lib/colour-samples.mjs';
 import { coveredPairs } from './lib/covered-samples.mjs';
 import { figureSheet } from './lib/figure-samples.mjs';
 import { letteredSheet } from './lib/lettering-samples.mjs';
@@ -213,6 +214,9 @@ const fixtures = {
   // Posts with marks round them, and a table on the sheet that says what they are.
   'marks-old.pdf': buildPdf(markPair().old),
   'marks-new.pdf': buildPdf(markPair().new),
+  // Pipes and rooms in colours, which the marks have to be told apart on; the second page is black.
+  'colour-old.pdf': buildPdf(colourPair().old),
+  'colour-new.pdf': buildPdf(colourPair().new),
   // The plan and the contract in the pictures of the READMEs, for each language.
   ...Object.fromEntries(['ja', 'en', 'zh'].flatMap((language) => Object.entries(readmeSamples(language)).map(([name, bytes]) => [`readme-${language}-${name}.pdf`, bytes]))),
   // Nothing but pictures: compared by pixels only.

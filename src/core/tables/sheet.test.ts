@@ -347,8 +347,68 @@ describe('readSheets', () => {
     expect(plan.items).toEqual([]);
     expect(plan.tables).toMatchObject({ pairs: [], lone: { old: [], new: [] }, named: { old: [], new: [] } });
     expect(plan.tables.aside.new.size).toBe(0);
-    // The same with nothing in the rooms but their names is a table, as far as one can see.
+    // The same set as close as in a table, with nothing in the rooms but their names, is one, as far as one can see.
     expect(compare(sheet([{ rows: ROOMS }]), sheet([{ rows: newer }])).items).toHaveLength(1);
+  });
+
+  /** A grid of its own rows and columns, a name 8 points into each place; what is said there on several lines, 12 points apart. */
+  const ruled = (xs: number[], ys: number[], rows: string[][], strokes: VisibleStroke[] = []) =>
+    sheet(
+      [],
+      rows.flatMap((row, r) => row.flatMap((said, c) => (said === '' ? [] : said.split('\n').map((str, n) => raw(str, xs[c]! + 8, ys[r]! + 5 + 12 * n))))),
+      [...ys.map((y) => line(xs[0]!, y, xs.at(-1)!, y)), ...xs.map((x) => line(x, ys[0]!, x, ys.at(-1)!)), ...strokes],
+    );
+  const nothing = { pairs: [], lone: { old: [], new: [] }, named: { old: [], new: [] } };
+
+  it('takes rooms with nothing in them but their names for a drawing, by the room round the names', () => {
+    const plan = (room: string) => ruled([50, 170, 310, 400, 520], [80, 170, 240, 330], [['厨房', '洗面室', '倉庫', '事務室'], ['廊下', '廊下', '便所', '玄関'], ['機械室', room, '会議室', '湯沸室']]);
+    const { items, tables } = compare(plan('書庫'), plan('倉庫'));
+    expect(items).toEqual([]);
+    expect(tables).toMatchObject(nothing);
+    expect(tables.aside.new.size).toBe(0);
+  });
+
+  it('counts what runs through the walls into the rooms of a plan', () => {
+    // Rooms no larger than their names need, and pipes from one into the next below it.
+    const [xs, ys] = [[50, 130, 210, 290, 370], [100, 140, 180, 220]];
+    const pipes = [90, 170, 250, 330].flatMap((x) => [line(x, 125, x + 15, 160), line(x + 15, 165, x, 205)]);
+    const plan = (room: string) => ruled(xs, ys, [['厨房', '洗面室', '倉庫', '事務室'], ['廊下', '廊下', '便所', '玄関'], ['機械室', room, '会議室', '湯沸室']], pipes);
+    const { items, tables } = compare(plan('書庫'), plan('倉庫'));
+    expect(items).toEqual([]);
+    expect(tables).toMatchObject(nothing);
+  });
+
+  it('takes rooms with their areas for a drawing, however close they are set', () => {
+    // At a small scale the rooms are no larger than what is written in them.
+    const [xs, ys] = [[50, 130, 210, 290], [100, 135, 170, 205]];
+    for (const area of ['45.20㎡', '12.5 m²', '1,250 SF', '8帖', '20.5平方米', '310 sq ft']) {
+      const plan = (room: string) => ruled(xs, ys, [['厨房', '洗面室', '倉庫'], ['便所', '玄関', '会議室'], ['機械室', room, '湯沸室']].map((row) => row.map((name) => `${name}\n${area}`)));
+      const { items, tables } = compare(plan('書庫'), plan('倉庫'));
+      expect(items, area).toEqual([]);
+      expect(tables).toMatchObject(nothing);
+    }
+    // A table of rooms says what is in its columns by names, though half its cells hold an area; and so does one with no names over them, whose cells give areas alone.
+    const list = (area: string) => [['階', '専有面積', '共用面積'], ['1階', '45.20㎡', '12.00㎡'], ['2階', area, '12.00㎡'], ['3階', '38.75㎡', '9.50㎡']];
+    expect(compare(sheet([{ rows: list('45.20㎡') }]), sheet([{ rows: list('52.80㎡') }])).items.map(said)).toEqual(['cell changed 2階 45.20m2 → 52.80m2']);
+    const bare = (area: string) => list(area).slice(1);
+    expect(compare(sheet([{ rows: bare('45.20㎡') }]), sheet([{ rows: bare('52.80㎡') }])).tables.pairs).toHaveLength(1);
+  });
+
+  it('takes a table for one though its rows are high, its cells crossed out or its text set far apart', () => {
+    const rows = (kW: string) => [['記号', '名称', 'kW'], ['P-1', '加圧給水ポンプ', '15'], ['P-2', '消火ポンプ', kW], ['P-3', '排水ポンプ', '2.2']];
+    const said15 = (older: Sheet, newer: Sheet) => compare(older, newer).items.map(said);
+    // Room below what each row says, for what is drawn or written there later; the header is as high as its text.
+    const [xs, high] = [[50, 130, 290, 370], [100, 120, 200, 280, 360]];
+    expect(said15(ruled(xs, high, rows('15')), ruled(xs, high, rows('18')))).toEqual(['cell changed P-2 15 → 18']);
+    // Crossed out from corner to corner, on both sheets and on the new one alone: the lines go through 5 of its 9 cells.
+    const [even, close] = [[50, 150, 250, 350], [100, 120, 140, 160]];
+    const cross = [line(50, 100, 350, 160), line(50, 160, 350, 100)];
+    const three = (kW: string, strokes: VisibleStroke[] = []) => ruled(even, close, rows(kW).slice(0, 3), strokes);
+    expect(said15(three('15', cross), three('18', cross))).toEqual(['cell changed P-2 15 → 18']);
+    expect(said15(three('15'), three('18', cross))).toEqual(['cell changed P-2 15 → 18']);
+    // A header set as high as a title, and wide columns: room beside the text is no room round it.
+    const [wide, tall] = [[50, 250, 550, 750], [100, 150, 170, 190, 210]];
+    expect(said15(ruled(wide, tall, rows('15')), ruled(wide, tall, rows('18')))).toEqual(['cell changed P-2 15 → 18']);
   });
 
   it('counts the rooms of a plan, not the lines of text in them', () => {

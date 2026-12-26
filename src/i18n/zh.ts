@@ -1,5 +1,5 @@
 import { wayText } from '../core/draft';
-import { pageRuns, type SidePages, type StyleChange } from '../core/report';
+import { pageRuns, type Known, type SidePages, type StyleChange } from '../core/report';
 import { partOf, stems, type Messages } from './ja';
 
 const day = (iso: string) => new Date(iso).toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' });
@@ -27,6 +27,9 @@ const restyledTo = ({ size, turn }: StyleChange) =>
   ]
     .filter(Boolean)
     .join('，');
+
+const turnedTo = ({ turn, flipped }: Pick<Known, 'turn' | 'flipped'>) =>
+  [flipped && '左右镜像', turn && `${turn === 180 ? '' : turn > 0 ? '顺时针' : '逆时针'}转 ${Math.abs(turn)}°`].filter(Boolean).join('并');
 
 /** Simplified Chinese. */
 export const zh: Messages = {
@@ -100,6 +103,9 @@ export const zh: Messages = {
     holdSpace: '按住空格看旧版',
     fit: '整页',
     fitHint: '显示整页（双击页面也一样）',
+    inColour: '显示原色',
+    inGrey: '显示灰色',
+    greyHint: '为了看清改动的颜色，页面用灰色显示。下面旧、新两张图保持原色',
   },
   progress: (done, total) => `${done} / ${total} 页`,
   list: {
@@ -120,7 +126,7 @@ export const zh: Messages = {
       any: '全部对象',
       text: '文字',
       table: '表格',
-      stroke: '线段',
+      stroke: '线条和符号',
       page: '整页新增、删除',
     },
     statuses: {
@@ -248,6 +254,15 @@ export const zh: Messages = {
     strokesChanged: (count) => `变更${strokes(count)}`,
     strokesReplaced: (was, now) => `变更线段 ${was} → ${now} 条`,
     strokesMoved: (count) => `移动${strokes(count)}`,
+    markAdded: (name) => `新增符号“${name}”`,
+    markRemoved: (name) => `删除符号“${name}”`,
+    markMoved: (name) => `移动符号“${name}”`,
+    markChanged: (was, now) => `符号 ${was} → ${now}`,
+    markRedrawn: (name) => `符号“${name}”换了画法`,
+    markTurned: (name, how) => `符号“${name}”${how}`,
+    turnedWay: ({ turn, flipped }) => [flipped && '左右镜像', turn && '旋转'].filter(Boolean).join('并'),
+    turnedTo,
+    markBy: (mark, text) => `${mark}（${text}）`,
     figureMoved: (percent) => (percent === null ? '整张图移动' : `整张图移动并${percent > 100 ? '放大' : '缩小'}到 ${percent}%`),
     pageAdded: '新增页',
     pageRemoved: '删除页',
@@ -427,6 +442,8 @@ export const zh: Messages = {
     markAdded: '新增符号',
     markRemoved: '删除符号',
     markMoved: (mark) => `“${mark}”的符号移位`,
+    markTurned: (mark) => `“${mark}”的符号改变方向`,
+    flipped: '左右镜像',
     andInside: (text) => `${text}（符号内的线条也有改动）`,
     shapeMoved: '图形移位',
     leaderMoved: (note) => `修改注释“${note}”的引线`,
@@ -549,6 +566,8 @@ export const zh: Messages = {
     printed: ['旧版纸面页码', '新版纸面页码'],
     place: '位置',
     strokes,
+    mark: (name) => `符号“${name}”`,
+    markTurned: turnedTo,
     figure: (lines, texts) => `图（线段 ${lines} 条${texts > 0 ? `、文字 ${texts} 处` : ''}）`,
     figureScaled: (percent) => `图的大小 ${percent}%`,
     page: '整页',

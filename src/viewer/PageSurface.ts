@@ -9,11 +9,30 @@ const BASE_MAX_PX = 4096;
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
-function discard(canvas: HTMLCanvasElement | null): void {
-  if (!canvas) return;
-  canvas.remove();
-  canvas.width = 0; // frees the backing store right away
-  canvas.height = 0;
+/** What is drawn of the source, and the same without its colours, where it has any. */
+interface Picture {
+  canvas: HTMLCanvasElement;
+  grey: HTMLCanvasElement | null;
+}
+
+function discard(...canvases: (HTMLCanvasElement | null | undefined)[]): void {
+  for (const canvas of canvases) {
+    if (!canvas) continue;
+    canvas.remove();
+    canvas.width = 0; // frees the backing store right away
+    canvas.height = 0;
+  }
+}
+
+const parts = (picture: Picture | null): HTMLCanvasElement[] =>
+  picture ? [picture.canvas, ...(picture.grey ? [picture.grey] : [])] : [];
+
+/** How a source is shown without its colours. */
+export interface Greying {
+  /** The picture without its colours, null where it has none (see PictureWorker). Takes over the bitmap. */
+  grey(picture: ImageBitmap): Promise<ImageBitmap | null>;
+  /** Whether the source has colours, each time more of it is known. */
+  onColour(has: boolean): void;
 }
 
 /**
@@ -27,17 +46,22 @@ function discard(canvas: HTMLCanvasElement | null): void {
  *
  * Both sit inside `paper`, a box of 1 CSS px per PDF point that covers the
  * source's bounds, so a single transform on the paper places everything.
+ *
+ * With `greying`, each of the two is shown without its colours. The coloured
+ * one is kept beside it, so that going from one to the other is instant.
  */
 export class PageSurface {
   readonly #paper: HTMLDivElement;
   #source: Source | null = null;
-  #base: HTMLCanvasElement | null = null;
-  #detail: HTMLCanvasElement | null = null;
+  #base: Picture | null = null;
+  #detail: Picture | null = null;
   #baseJob: RenderJob | null = null;
   #detailJob: RenderJob | null = null;
   #visible = true;
+  readonly #greying: Greying | null;
 
-  constructor(host: HTMLElement) {
+  constructor(host: HTMLElement, greying: Greying | null = null) {
+    this.#greying = greying;
     this.#paper = document.createElement('div');
     this.#paper.className = 'paper';
     this.#paper.hidden = true;
@@ -75,12 +99,13 @@ export class PageSurface {
 
     const job = source.render(canvas, { scale, x: bounds.x, y: bounds.y });
     this.#baseJob = job;
-    job.done.then(
-      (finished) => {
-        if (!finished || this.#baseJob !== job) return discard(canvas);
+    this.#drawn(canvas, job).then(
+      (picture) => {
+        if (!picture || this.#baseJob !== job) return discard(canvas, picture?.grey);
         this.#baseJob = null;
-        this.#base = canvas;
-        this.#paper.prepend(canvas);
+        this.#base = picture;
+        this.#paper.prepend(...parts(picture));
+        this.#greying?.onColour(picture.grey !== null);
       },
       (error: unknown) => {
         discard(canvas);
@@ -93,6 +118,11 @@ export class PageSurface {
   setVisible(visible: boolean): void {
     this.#visible = visible;
     this.#paper.hidden = !this.#source || !visible;
+  }
+
+  /** In its own colours, or without them. */
+  setColoured(coloured: boolean): void {
+    this.#paper.classList.toggle('is-coloured', coloured);
   }
 
   /** Cheap: called on every wheel and pointer event. */
@@ -126,14 +156,16 @@ export class PageSurface {
       y: bounds.y + region.y,
     });
     this.#detailJob = job;
-    job.done.then(
-      (finished) => {
-        if (!finished || this.#detailJob !== job) return discard(canvas);
+    this.#drawn(canvas, job).then(
+      (picture) => {
+        if (!picture || this.#detailJob !== job) return discard(canvas, picture?.grey);
         this.#detailJob = null;
         // Swap only now, so the previous detail stays up until this is ready.
-        discard(this.#detail);
-        this.#detail = canvas;
-        this.#paper.append(canvas);
+        discard(...parts(this.#detail));
+        this.#detail = picture;
+        this.#paper.append(...parts(picture));
+        // Of a part without colours, nothing follows for the rest.
+        if (picture.grey) this.#greying?.onColour(true);
       },
       (error: unknown) => {
         discard(canvas);
@@ -145,6 +177,27 @@ export class PageSurface {
   destroy(): void {
     this.#clear();
     this.#paper.remove();
+  }
+
+  /** The picture once it is drawn, and without its colours; null if that was called off. */
+  async #drawn(canvas: HTMLCanvasElement, job: RenderJob): Promise<Picture | null> {
+    if (!(await job.done)) return null;
+    let bitmap: ImageBitmap | null = null;
+    try {
+      bitmap = (await this.#greying?.grey(await createImageBitmap(canvas))) ?? null;
+    } catch (error) {
+      // Closed in the meantime; or else the page in its colours is better than none.
+      if (this.#source) console.error(error);
+    }
+    if (!bitmap) return { canvas, grey: null };
+    const grey = document.createElement('canvas');
+    grey.width = bitmap.width;
+    grey.height = bitmap.height;
+    grey.style.cssText = canvas.style.cssText;
+    grey.className = 'without-colours';
+    canvas.className = 'with-colours';
+    grey.getContext('bitmaprenderer')!.transferFromImageBitmap(bitmap);
+    return { canvas, grey };
   }
 
   /** The view for paper coordinates, whose origin is the bounds' corner. */
@@ -163,8 +216,7 @@ export class PageSurface {
     this.#detailJob?.cancel();
     this.#baseJob = null;
     this.#detailJob = null;
-    discard(this.#base);
-    discard(this.#detail);
+    discard(...parts(this.#base), ...parts(this.#detail));
     this.#base = null;
     this.#detail = null;
     this.#source?.release();

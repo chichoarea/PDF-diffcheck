@@ -1,5 +1,6 @@
 import { layerAt } from './apart';
 import { shortenLeaders } from './leaders';
+import { isSameMark } from './marks/name';
 import { numbersOf } from './notes/numbers';
 import { registerRect } from './registration';
 import { isRestyled, isWhole, sheetOf, styleChange, type ChangeItem, type ChangePart, type HistoryText, type Known, type PageReport, type StyleChange } from './report';
@@ -70,6 +71,8 @@ export interface DraftWords {
   markAdded: string;
   markRemoved: string;
   markMoved: (mark: string) => string;
+  markTurned: (mark: string) => string;
+  flipped: string;
   /** After those: other lines inside of the mark changed as well. */
   andInside: (text: string) => string;
   shapeMoved: string;
@@ -122,15 +125,19 @@ function wayOf(item: ChangeItem, page: PageReport): Way | null {
 const isFar = (way: Way | null): way is Way => way !== null && Math.hypot(...way) >= 0.3;
 
 function ofLines(known: Known, words: DraftWords): Omit<HistoryText, 'by'> | null {
-  const { mark, rest, shift, leader, pen } = known;
+  const { mark, rest, shift, leader, pen, turn, flipped } = known;
   const said = (cells: string[] | null) => (cells ? oneLine(cells.join(words.cells)) : words.none);
   const inside = (text: string) => (rest ? words.andInside(text) : text);
+  const turned = turn === undefined ? '' : [flipped ? words.flipped : '', turn === 0 ? '' : words.degrees(turn)].filter(Boolean).join(words.separator);
   if (shift) {
     const way: Way = [shift[0] * MM, shift[1] * MM];
     if (!isFar(way)) return null;
     const what = mark ? words.markMoved(said(mark.new)) : leader ? words.leaderMoved(oneLine(leader.note)) : words.shapeMoved;
-    return { what, before: words.oldPlace, after: words.away(way) };
+    return { what: mark ? inside(what) : what, before: words.oldPlace, after: [words.away(way), turned].filter(Boolean).join(words.separator) };
   }
+  if (mark && turned) return { what: inside(words.markTurned(said(mark.new))), before: words.asBefore, after: turned };
+  // Of one name, and drawn another way: what that means the legend does not say.
+  if (mark && isSameMark(mark)) return null;
   if (mark) {
     const what = mark.old === null ? words.markAdded : mark.new === null ? words.markRemoved : words.markChanged;
     return { what: inside(what), before: said(mark.old), after: said(mark.new) };
@@ -256,6 +263,8 @@ export function draftOf(item: ChangeItem, page: PageReport | undefined, words: D
       case 'table':
         return item.table ? ofTable(item, page, words) : null;
       case 'text':
+        // Only what is written in a mark is another, or beside it: that made it another mark.
+        if (item.known?.mark) return ofLines(item.known, words);
         return ofText(item, page, words);
       default:
         return null;

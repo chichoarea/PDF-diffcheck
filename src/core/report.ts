@@ -195,20 +195,26 @@ export interface HistoryText {
 
 /**
  * Page by page, of lines that changed: what there is no doubt of, told
- * without anyone looking at the pictures (see marks/known.ts). At least one
- * of `mark`, `shift`, `pen` and `leader` is there.
+ * without anyone looking at the pictures (see marks/changed.ts and
+ * marks/known.ts). At least one of `mark`, `shift`, `pen` and `leader` is
+ * there.
  */
 export interface Known {
   /**
    * The mark there was and the mark there is, each by what the sheet itself
    * says it is, in a table of its marks or a legend: the cells of its row.
-   * Null for the side that has none.
+   * Null for the side that has none. What is written in it and beside it, and
+   * what it is filled with, is part of it, and told with it.
    */
   mark?: { old: string[] | null; new: string[] | null };
   /** With `mark`: other lines inside of it changed as well. */
   rest?: true;
   /** The same lines, so far to the right and so far down from where they were, in points on the paper. */
   shift?: [right: number, down: number];
+  /** With `mark`: it was turned so far with the clock, in degrees (90, 180, -90, or 0 where it was only turned over)… */
+  turn?: number;
+  /** …after it was turned over, left for right. */
+  flipped?: true;
   /** The same lines at the same place, drawn with another pen: dashed now or no more, so wide before and now (points), in another colour. */
   pen?: { dashed?: boolean; width?: [old: number, now: number]; colour?: true };
   /** The leader of a note that was put in, taken out or moved, and what that note says. */

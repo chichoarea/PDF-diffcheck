@@ -2,7 +2,7 @@ import type { Rect, Similarity } from '../core/geometry';
 import { applyToRect } from '../core/geometry';
 import { MarkerLayer } from './MarkerLayer';
 import { pickMarker, type Marker } from './markers';
-import { PageSurface } from './PageSurface';
+import { PageSurface, type Greying } from './PageSurface';
 import type { Source } from './source';
 import {
   arriveAt,
@@ -78,6 +78,9 @@ export class SyncViewer {
   /** What "fitted" is: all of the page, or its width from the top (a document to read). */
   readonly #fitTo: 'page' | 'width';
   readonly #onTurn: ((step: 1 | -1) => void) | null;
+  readonly #greying: ((picture: ImageBitmap) => Promise<ImageBitmap | null>) | null;
+  readonly #onColour: (has: boolean) => void;
+  #coloured = false;
   readonly #resizeObserver: ResizeObserver;
   readonly #abort = new AbortController();
   #paneSize: Size = { width: 0, height: 0 };
@@ -103,6 +106,9 @@ export class SyncViewer {
    * `onTurn`: the panes show a document, read page by page. The wheel scrolls
    * it (Ctrl or ⌘ with the wheel, or a pinch, zooms), and turning the wheel
    * on at the bottom or the top of the page asks for the page after or before.
+   *
+   * `grey`: the pages are shown without their colours, unless `setColoured`
+   * says otherwise. `onColour` says whether what is shown has any.
    */
   constructor(
     panes: HTMLElement[],
@@ -111,12 +117,16 @@ export class SyncViewer {
       onPick: (id: string, event: PointerEvent) => void;
       fit?: 'page' | 'width';
       onTurn?: (step: 1 | -1) => void;
+      grey?: (picture: ImageBitmap) => Promise<ImageBitmap | null>;
+      onColour?: (has: boolean) => void;
     },
   ) {
     this.#panes = panes.map((el) => ({ el, layers: [], active: 0 }));
     this.#onPick = options.onPick;
     this.#fitTo = options.fit ?? 'page';
     this.#onTurn = options.onTurn ?? null;
+    this.#greying = options.grey ?? null;
+    this.#onColour = options.onColour ?? (() => {});
     for (const pane of this.#panes) this.#listen(pane);
 
     const first = panes[0]!;
@@ -142,6 +152,7 @@ export class SyncViewer {
   show(contents: PaneContent[], center: ViewCenter | null = null, at: 'start' | 'end' = 'start'): void {
     this.#stopAnimation();
     const keep = this.#fitTo === 'width' && !this.#fitted && this.#paneSize.width > 0 ? this.#view : null;
+    const greying = this.#greyingOf(contents);
     this.#panes.forEach((pane, i) => {
       for (const layer of pane.layers) {
         layer.surface.destroy();
@@ -149,12 +160,39 @@ export class SyncViewer {
       }
       pane.layers = (contents[i] ?? []).map((content) => ({
         content,
-        surface: new PageSurface(pane.el),
+        surface: new PageSurface(pane.el, greying),
         marks: new MarkerLayer(pane.el),
       }));
+      for (const { surface } of pane.layers) surface.setColoured(this.#coloured);
     });
     this.#pending = { center, focus: null, at, keep };
     if (this.#paneSize.width > 0) this.#showAll();
+  }
+
+  /**
+   * What these pages are shown without their colours by. One page with
+   * colours is enough to say that there are some; that there are none, only
+   * once all of them are there, so that what depends on it does not go and
+   * come back with each page turned.
+   */
+  #greyingOf(contents: readonly PaneContent[]): Greying | null {
+    const grey = this.#greying;
+    if (!grey) return null;
+    let open = contents.flat().filter((content) => content !== null).length;
+    let found = false;
+    const onColour = (has: boolean) => {
+      open--;
+      if (found) return;
+      found = has;
+      if (found || open === 0) this.#onColour(found);
+    };
+    return { grey, onColour };
+  }
+
+  /** The pages in their own colours, or without them. */
+  setColoured(coloured: boolean): void {
+    this.#coloured = coloured;
+    for (const pane of this.#panes) for (const { surface } of pane.layers) surface.setColoured(coloured);
   }
 
   /** Markers per pane and layer, in the same shape as the contents. */

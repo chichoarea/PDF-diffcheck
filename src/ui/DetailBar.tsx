@@ -4,10 +4,10 @@ import type { Size } from '../core/geometry';
 import { DEFAULT_PARAMS } from '../core/params';
 import type { ChangeItem, HistoryText, PageReport, ReviewStatus, SidePages } from '../core/report';
 import { cropRegions, flowCropRegions } from '../viewer/crop';
-import { OverlayCompositor } from '../viewer/OverlayCompositor';
 import { flowMarkers } from '../viewer/flowMarkers';
 import { caretPath, pad } from '../viewer/MarkerLayer';
 import { cropMarks, largestFirst, markClass, type Marker } from '../viewer/markers';
+import { PictureWorker } from '../viewer/PictureWorker';
 import { BarTools, NoteAsk, Verdicts } from './BarParts';
 import { HistoryFields } from './HistoryFields';
 import { itemParts, itemWhole } from './itemText';
@@ -68,7 +68,8 @@ const PLACE_LINE = 18;
 type Side = 'old' | 'new';
 
 /**
- * A region of a page, drawn sharp for this screen. `marks` (page
+ * A region of a page, drawn sharp for this screen, in its own colours: that
+ * something was black and is red now is only seen here. `marks` (page
  * coordinates) are drawn over it: in running text, the words in question; in
  * a table, the cells.
  */
@@ -366,14 +367,14 @@ export function DetailBar({
   // 未説明: nothing in the list says what differs there. Within its region,
   // the pixels that differ are marked on both crops in the colours of 重ね,
   // red on the old one and blue on the new one, once both are drawn; worked
-  // out by the overlay worker.
+  // out by the picture worker.
   const unexplained = page !== null && item.kind === 'unexplained' && item.newBox !== null;
   const subject = useRef(id);
   subject.current = id;
   const drawn = useRef<{ subject: string } & Partial<Record<Side, HTMLCanvasElement>>>({ subject: '' });
-  const compositor = useRef<OverlayCompositor | null>(null);
+  const pictures = useRef<PictureWorker | null>(null);
   const [tints, setTints] = useState<({ subject: string } & Record<Side, ImageBitmap>) | null>(null);
-  useEffect(() => () => compositor.current?.destroy(), []);
+  useEffect(() => () => pictures.current?.destroy(), []);
   useEffect(
     () => () => {
       tints?.old.close();
@@ -397,7 +398,7 @@ export function DetailBar({
     };
     const asked = id;
     void Promise.all([createImageBitmap(old), createImageBitmap(now)])
-      .then(([a, b]) => (compositor.current ??= new OverlayCompositor(DEFAULT_PARAMS.pixel)).masks(a, b, within))
+      .then(([a, b]) => (pictures.current ??= new PictureWorker(DEFAULT_PARAMS.pixel)).masks(a, b, within))
       .then(
         (masks) => {
           if (subject.current === asked) setTints({ subject: asked, ...masks });

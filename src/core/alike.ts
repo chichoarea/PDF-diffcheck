@@ -32,12 +32,14 @@ export function countParts(items: readonly ChangeItem[]): (part: ChangePart) => 
   return (part) => counts.get(partKey(part)) ?? 0;
 }
 
-/** Lines, pages and what no rule explains have no words to tell them apart by. */
-const isWordless = (item: ChangeItem) => item.kind === 'unexplained' || item.target === 'stroke' || item.target === 'page';
+/** Lines, but for the marks a sheet explains, pages and what no rule explains have no words to tell them apart by. */
+const isWordless = (item: ChangeItem) => item.kind === 'unexplained' || (item.target === 'stroke' && !item.known?.mark) || item.target === 'page';
 
 /** What changed in an item, wherever it is: the same for two items that say the same change. */
 function changeOf(item: ChangeItem): string {
   if (isWordless(item)) return `${item.figure ? 'figure' : item.target} ${item.kind}`;
+  const { mark, turn, flipped } = item.known ?? {};
+  if (mark && item.target === 'stroke') return JSON.stringify(['mark', item.kind, mark.old, mark.new, turn, flipped]);
   if (isRestyled(item)) return JSON.stringify(['look', styleChange(item)]);
   const parts = distinctParts(item);
   const moved = item.kind === 'moved';
@@ -51,6 +53,8 @@ function changeOf(item: ChangeItem): string {
     moved ? [item.oldValue, item.newValue, (item.relaid ?? item.table?.relaid) === true] : [],
     // The only change of its sentence has no parts: the values of the item are the change.
     (moved || parts.length > 0 ? parts : [item]).map((part) => [part.oldValue, part.newValue]),
+    // A letter in a mark: what the mark was and is.
+    ...(mark ? [mark.old, mark.new] : []),
   ]);
 }
 

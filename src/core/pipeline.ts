@@ -10,8 +10,14 @@ import { sha256Hex } from './ingest';
 import { kindOfPage, pagesToLookAt, recognize, type FileLook } from './kind';
 import { languageOf, noLetters, tallyLetters } from './language';
 import { mistaken, type Saying } from './lettering';
-import { knownOf, readSheet, type NoteThere } from './marks/known';
-import { fillsOf } from './marks/fills';
+import { marksChanged } from './marks/changed';
+import { fillsChanged, fillsOf, layFill, touchedBy } from './marks/fills';
+import { knownOf, type NoteThere } from './marks/known';
+import type { LegendMark, MarkSheet } from './marks/legend';
+import { readSheet } from './marks/placed';
+import { legendForAll, legendPages, poolOf, type Pool } from './marks/pool';
+import { titleRank } from './marks/title';
+import { tagsChanged } from './marks/tags';
 import { changedBefore, type ChangedIndex } from './marks/again';
 import { normalizeTexts, type TextEntity } from './normalize';
 import { compareSheetNotes } from './notes/sheet';
@@ -147,6 +153,7 @@ async function comparePage(
   newPage: number,
   params: PipelineParams,
   warnings: string[],
+  legends: Record<'old' | 'new', (page: number) => Promise<Pool>>,
 ): Promise<{ page: PageReport; drafts: Draft[]; looks: { old: SheetLook; new: SheetLook }; texts: readonly TextEntity[] }> {
   // extract → visibility → normalize
   const [oldContent, newContent] = await Promise.all([
@@ -289,7 +296,7 @@ async function comparePage(
 
   const base = { page: pageIndex, target: 'text' as const, count: 1 };
   const titled = withTitles(cells, diff, notes.items, { old: oldTexts, new: newTexts }, registration);
-  const drafts: Draft[] = titled.items.map((item) => ({ page: pageIndex, ...item, review: unreviewed() }));
+  let drafts: Draft[] = titled.items.map((item) => ({ page: pageIndex, ...item, review: unreviewed() }));
   // A figure that stands elsewhere is one item, whatever is in it: that has
   // items of its own only where it changed. Framed is what both sheets have of
   // it, so that the two frames are round the same thing.
@@ -372,27 +379,86 @@ async function comparePage(
     new: [...cells.anew.new, ...notes.told.new, ...other.map(([, j]) => newTexts[j]!), ...diff.added.map((j) => newTexts[j]!)],
     moved: [...notes.told.moved, ...diff.moved.map(([i, j]) => [oldInNew[i]!, newTexts[j]!] as const)],
   };
-  const lines = withoutUnderlines(untold(strokeDiff.changes, cells.put, params), told, { old: oldStrokesInNew, new: newLines }, params);
-  const backFrom = layers.back(oldLines, oldStrokesInNew);
   // What the tool can say of them by itself, by the marks the sheets explain
-  // and by the notes that went (see marks/known.ts). The old sheet's marks are
-  // read as it lies in its own file, and found as it lies on the new one.
+  // (see marks/changed.ts) and by the notes that went (see marks/known.ts).
+  // The old sheet's marks are read as it lies in its own file, and found as it
+  // lies on the new one.
   const oldFills = fillsOf(oldContent, params.marks);
+  const newFills = fillsOf(newContent, params.marks);
+  const laidOut = { registration, apart: placedApart };
+  const oldFillsInNew = transformed ? oldFills.map((fill) => layFill(layerAt(laidOut, 'old', fill.box), fill)) : oldFills;
+  const filled = fillsChanged(oldFillsInNew, newFills);
+  const strokesLeft = untold(strokeDiff.changes, cells.put, params);
+  // Those of the other sheets are only asked for where there is anything they could say.
+  const isDrawn = strokesLeft.length > 0 || filled.old.length > 0 || filled.new.length > 0;
+  const [oldPool, newPool] = isDrawn ? await Promise.all([legends.old(oldPage), legends.new(newPage)]) : [[], []];
   const oldMarks = { lines: oldStrokes, texts: allOldTexts, fills: oldFills };
   const marked = {
-    old: transformed
-      ? readSheet({ lines: layers.strokes(oldStrokes), texts: layers.texts(allOldTexts), fills: oldFills.map((fill) => ({ ...fill, box: registerRect(registration, fill.box) })) }, params.marks, oldMarks)
-      : readSheet(oldMarks, params.marks),
-    new: readSheet({ lines: newStrokes, texts: allNewTexts, fills: fillsOf(newContent, params.marks) }, params.marks),
+    old: transformed ? readSheet({ lines: layers.strokes(oldStrokes), texts: layers.texts(allOldTexts), fills: oldFillsInNew }, params.marks, { asFiled: oldMarks, pool: oldPool }) : readSheet(oldMarks, params.marks, { pool: oldPool }),
+    new: readSheet({ lines: newStrokes, texts: allNewTexts, fills: newFills }, params.marks, { pool: newPool }),
   };
-  const notesThere = drafts.flatMap(({ target, kind, oldValue, newValue, oldBox, newBox, relaid, oldAttrs, newAttrs }): NoteThere[] => {
-    if (target !== 'text' || kind === 'unexplained' || relaid) return [];
-    const old = oldBox && registerRect(layerAt({ registration, apart: placedApart }, 'old', oldBox), oldBox);
+  const noted = new Map<NoteThere, Draft>();
+  for (const draft of drafts) {
+    const { target, kind, oldValue, newValue, oldBox, newBox, relaid, oldAttrs, newAttrs } = draft;
     const size = newAttrs?.size ?? oldAttrs?.size;
-    return size === undefined ? [] : [{ kind, text: (newValue ?? oldValue)!, old, new: newBox, size }];
-  });
+    if (target !== 'text' || kind === 'unexplained' || relaid || size === undefined) continue;
+    noted.set({ kind, text: (newValue ?? oldValue)!, old: oldBox && registerRect(layerAt(laidOut, 'old', oldBox), oldBox), new: newBox, size }, draft);
+  }
+  const symbols = marksChanged({ strokes: strokesLeft, texts: [...noted.keys()], fills: filled }, marked, params.marks);
+  const backFrom = layers.back(oldLines, oldStrokesInNew);
+  for (const { kind, known, was, now, lines, texts, fills } of symbols.marks) {
+    const here = texts.map((text) => noted.get(text)!);
+    if (lines.was.length + lines.now.length + fills.length === 0 && here.length === 1) {
+      // Only what is written in it is another, or it is a character itself: that is said, and what it makes of the mark.
+      here[0]!.known = known;
+      continue;
+    }
+    for (const text of texts) noted.delete(text);
+    const gone = new Set(here);
+    drafts = drafts.filter((draft) => !gone.has(draft));
+    const [before, after] = [lines.was.length, lines.now.length];
+    drafts.push({
+      page: pageIndex,
+      target: 'stroke',
+      kind,
+      count: Math.max(1, kind === 'removed' ? before : after),
+      ...(kind === 'changed' && before !== after && before > 0 && after > 0 ? { oldCount: before } : {}),
+      oldValue: null,
+      newValue: null,
+      oldBox: was && unregisterRect(backFrom(was), was),
+      newBox: now,
+      oldAttrs: null,
+      newAttrs: null,
+      known,
+      review: unreviewed(),
+      at: (now ?? was)!,
+      lines,
+    });
+  }
+  // …and a number with the outline round it: in one item, whatever is written in it.
+  const others = [...noted].filter(([, draft]) => !draft.known && !draft.table && !draft.context && !draft.parts).map(([text]) => text);
+  const outlined = tagsChanged({ ...symbols, texts: others }, params.marks);
+  for (const { texts, was, now } of outlined.tags) {
+    const [first, ...rest] = texts.map((text) => noted.get(text)!) as [Draft, ...Draft[]];
+    const joined = (side: 'oldValue' | 'newValue') => (first[side] === null ? null : [first, ...rest].map((draft) => draft[side]).join(' '));
+    Object.assign(first, { oldValue: joined('oldValue'), newValue: joined('newValue'), oldBox: was && unregisterRect(backFrom(was), was), newBox: now, at: (now ?? was)! });
+    const gone = new Set(rest);
+    if (rest.length > 0) drafts = drafts.filter((draft) => !gone.has(draft));
+    for (const text of texts) noted.delete(text);
+    noted.set({ ...texts[0]!, text: (first.newValue ?? first.oldValue)!, old: was, new: now }, first);
+  }
+  const notesThere = [...noted.keys()];
+  const lines = withoutUnderlines(outlined.strokes, told, { old: oldStrokesInNew, new: newLines }, params);
+  // The filled head of an arrow, and what else is filled and touches lines that changed, is told with them.
+  const heads = { was: outlined.fills.old.map(({ box }) => box), now: outlined.fills.new.map(({ box }) => box) };
+  const withHeads: Rect[] = [];
   for (const group of groupStrokeChanges(lines, params.strokes)) {
     const known = knownOf({ kind: group.kind, ...group.lines }, marked, notesThere, params.marks);
+    const [was, now] = (['was', 'now'] as const).map((side) => {
+      const touching = touchedBy(group.lines[side], heads[side], params.strokes.groupDistance);
+      withHeads.push(...touching);
+      return group[side] && touching.reduce(unionRect, group[side]);
+    }) as [Rect | null, Rect | null];
     drafts.push({
       page: pageIndex,
       target: 'stroke',
@@ -401,13 +467,13 @@ async function comparePage(
       ...(group.oldCount === undefined ? {} : { oldCount: group.oldCount }),
       oldValue: null,
       newValue: null,
-      oldBox: group.was && unregisterRect(backFrom(group.was), group.was),
-      newBox: group.now,
+      oldBox: was && unregisterRect(backFrom(was), was),
+      newBox: now,
       oldAttrs: null,
       newAttrs: null,
       ...(known ? { known } : {}),
       review: unreviewed(),
-      at: (group.now ?? group.was)!,
+      at: (now ?? was)!,
       lines: group.lines,
     });
   }
@@ -444,7 +510,7 @@ async function comparePage(
   const oldPixels = apartFrom.length > 0 ? new Uint8ClampedArray(oldAll) : oldAll;
   putApart(oldPixels, grid, registration, placedApart, 'cut');
   for (const figure of placedApart) putApart(oldPixels, grid, registration, [figure], await oldAs(figure.registration));
-  const rects: Rect[] = [...cells.rects, ...notes.rects];
+  const rects: Rect[] = [...cells.rects, ...notes.rects, ...symbols.marks.flatMap(({ fills }) => fills), ...outlined.tags.flatMap(({ fills }) => fills), ...withHeads];
   // What stayed on the sheet is drawn elsewhere in the aligned old picture:
   // that difference is accounted for as well.
   for (const [i, j] of [...diff.changed, ...diff.moved, ...diff.kept]) {
@@ -631,15 +697,48 @@ function once<T>(read: () => T): () => T {
 /** The one in the middle; 0 of none. */
 const median = (values: readonly number[]) => [...values].sort((a, b) => a - b)[values.length >> 1] ?? 0;
 
-/** What the pairing needs of a page: what to recognise it by, and how much is on it. */
+/** What the marks of a legend are read from, of a sheet by itself. */
+async function sheetWithLegend(doc: ExtractionDocument, index: number, params: PipelineParams): Promise<MarkSheet> {
+  const content = await doc.extract(index);
+  const visible = resolveVisibility(content, params.visibility, { unread: new Set(), isPicture: imageShare(content.images, doc.pages[index]!) >= A_PICTURE });
+  return { lines: normalizeStrokes(visible.strokes, params.strokes), texts: normalizeTexts(visible.texts, params.normalize), fills: fillsOf(content, params.marks) };
+}
+
+/** What the other sheets of a file explain, for each of its sheets: each is read when it is first asked, and once. */
+function legendsOf(doc: ExtractionDocument, ranks: readonly number[], params: PipelineParams): (page: number) => Promise<Pool> {
+  const read = new Map<number, Promise<LegendMark[]>>();
+  const legendAt = (page: number) => {
+    const known = read.get(page) ?? sheetWithLegend(doc, page, params).then((sheet) => legendForAll(sheet, params.marks));
+    read.set(page, known);
+    return known;
+  };
+  const [asked, looked] = params.marks.legends;
+  return async (page) => {
+    const legends: LegendMark[][] = [];
+    for (const other of legendPages(ranks, page).slice(0, looked)) {
+      const legend = await legendAt(other);
+      if (legend.length > 0) legends.push(legend);
+      if (legends.length === asked) break;
+    }
+    return poolOf(legends, params.marks);
+  };
+}
+
+/** What tells two changes apart that are drawn alike: the marks they are, and what is written in them. */
+const saidOf = ({ target, known, oldValue, newValue }: Pick<ChangeItem, 'target' | 'known' | 'oldValue' | 'newValue'>): string =>
+  JSON.stringify([known?.mark ?? null, known?.turn ?? null, known?.flipped ?? null, target === 'text' ? [oldValue, newValue] : null]);
+
+/** What the pairing needs of a page: what to recognise it by, and how much is on it; and whether it says that a legend is on it. */
 interface Surveyed {
   signature: PageSignature;
   objects: number;
+  legend: number;
 }
 
-const surveyOf = (content: Parameters<typeof pageSignature>[0]): Surveyed => ({
+const surveyOf = (content: PageContent, params: PipelineParams): Surveyed => ({
   signature: pageSignature(content),
   objects: objectCount(content),
+  legend: titleRank(normalizeTexts(content.texts, params.normalize)),
 });
 
 /**
@@ -649,16 +748,19 @@ const surveyOf = (content: Parameters<typeof pageSignature>[0]): Surveyed => ({
  */
 async function surveyPages(
   doc: ExtractionDocument,
+  params: PipelineParams,
   known: ReadonlyMap<number, Surveyed> = new Map(),
-): Promise<{ signatures: PageSignature[]; objects: number }> {
+): Promise<{ signatures: PageSignature[]; objects: number; legends: number[] }> {
   const signatures: PageSignature[] = [];
+  const legends: number[] = [];
   let objects = 0;
   for (let i = 0; i < doc.pages.length; i++) {
-    const page = known.get(i) ?? surveyOf(await doc.extract(i));
+    const page = known.get(i) ?? surveyOf(await doc.extract(i), params);
     signatures.push(page.signature);
+    legends.push(page.legend);
     objects += page.objects;
   }
-  return { signatures, objects };
+  return { signatures, objects, legends };
 }
 
 /**
@@ -673,7 +775,7 @@ async function lookAtFile(
   const surveyed = new Map<number, Surveyed>();
   for (const index of pagesToLookAt(doc.pages.length, params.kind.pages)) {
     const content = await doc.extract(index);
-    surveyed.set(index, surveyOf(content));
+    surveyed.set(index, surveyOf(content, params));
     const kind = kindOfPage(content, doc.pages[index]!, params);
     if (kind !== 'thin') look[kind]++;
   }
@@ -775,7 +877,7 @@ export async function runPipeline(
 
     // Which page is which: by what is on them, since a revised set of sheets
     // seldom keeps every sheet at its old page number.
-    const [oldSurvey, newSurvey] = await Promise.all([surveyPages(oldDoc, looked?.old), surveyPages(newDoc, looked?.new)]);
+    const [oldSurvey, newSurvey] = await Promise.all([surveyPages(oldDoc, params, looked?.old), surveyPages(newDoc, params, looked?.new)]);
     const pairs = pairPagesByContent(oldSurvey.signatures, newSurvey.signatures, params.pairing);
     hooks.onStart?.(pairs);
 
@@ -786,6 +888,7 @@ export async function runPipeline(
     // Lines that changed just as others did, on any page (see marks/again.ts).
     const changed: ChangedIndex = new Map();
     const letters = noLetters();
+    const legends = { old: legendsOf(oldDoc, oldSurvey.legends, params), new: legendsOf(newDoc, newSurvey.legends, params) };
     // Texts and paths per file, to tell a file that is nothing but pictures.
     const objects = { old: oldSurvey.objects, new: newSurvey.objects };
 
@@ -804,6 +907,7 @@ export async function runPipeline(
           pair.new,
           params,
           warnings,
+          legends,
         );
         ({ page, drafts } = compared);
         looks.old[pair.old] = compared.looks.old;
@@ -854,7 +958,7 @@ export async function runPipeline(
       // the same change as on the pages before: ids do not depend on that.
       const numbered = drafts.map(({ at: _at, lines, ...item }, n) => {
         const id = `p${index + 1}-${n + 1}`;
-        const first = lines && changedBefore(changed, id, item.kind, lines, params.marks);
+        const first = lines && changedBefore(changed, id, item.kind, lines, saidOf(item), params.marks);
         return { id, ...item, ...(first ? { alike: first } : {}) };
       });
       const { kept, repeated, absorbed } = takeRepeats(repeats, index, numbered, params.repeat);

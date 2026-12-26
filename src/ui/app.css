@@ -2474,11 +2474,12 @@ button.review-whole[aria-expanded='true'] {
   grid-auto-columns: 1fr;
   gap: 1px;
   background: var(--line);
+  position: relative;
 }
 
 .pane {
   position: relative;
-  /* What is laid over the page to take its colours away takes them from nothing else. */
+  /* The marks are multiplied with the page, and with nothing else. */
   isolation: isolate;
   overflow: hidden;
   background: var(--desk);
@@ -2511,6 +2512,38 @@ button.review-whole[aria-expanded='true'] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The page in its own colours, and back in grey: in the other corner, where
+   the page has any. In a document, at the end of the bar over the page. */
+.colour-switch {
+  position: absolute;
+  z-index: 2;
+  top: 8px;
+  right: 8px;
+  height: 22px;
+  padding: 0 8px;
+  font-size: 12px;
+  line-height: 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+/* Under the pointer only the line is darker: filled, it looked pressed in,
+   and as if it said what is on. */
+.colour-switch:hover:not(:disabled) {
+  background: var(--surface);
+  border-color: var(--muted);
+}
+
+.pane-bar .colour-switch {
+  top: 6px;
+}
+
+.panes[data-switch] .pane:last-of-type .pane-label {
+  max-width: calc(100% - 140px);
 }
 
 /* 単体: how to see the other file, after the name of the one shown. */
@@ -2573,6 +2606,7 @@ button.review-whole[aria-expanded='true'] {
 }
 
 .pane-bar {
+  position: relative;
   flex: none;
   height: 34px;
   display: flex;
@@ -2614,6 +2648,12 @@ button.review-whole[aria-expanded='true'] {
   display: none;
 }
 
+/* Of a page with colours both pictures are there, and one of them shows. */
+.paper:not(.is-coloured) .with-colours,
+.paper.is-coloured .without-colours {
+  display: none;
+}
+
 /* ---- Change markers ---- */
 
 .markers {
@@ -2625,28 +2665,16 @@ button.review-whole[aria-expanded='true'] {
   pointer-events: none;
 }
 
-/* 単体: everything that did not change steps back… */
+/* 単体: everything that did not change steps back. */
 .veil {
   fill: var(--paper);
   fill-opacity: 0.66;
 }
 
-/* …and is grey: colour on the page means a change. (An area that a drawing
-   fills with a colour stood out more than what changed.) */
-.veil-grey {
-  display: none;
-  mix-blend-mode: color;
-  fill: gray;
-}
-
-@supports (mix-blend-mode: color) {
-  .veil-grey:not([hidden]) {
-    display: block;
-  }
-}
-
 /* The marks: multiplied with the page, as a felt pen is. Paper takes the
-   colour, and the lines of the drawing stay as black as they are. */
+   colour, and the lines of the drawing stay as black as they are. The page
+   itself is in grey for that (see core/grey.ts): on a fill of a colour, a
+   mark would be of another. */
 .markers.is-multiplied,
 .crop-marks {
   mix-blend-mode: multiply;

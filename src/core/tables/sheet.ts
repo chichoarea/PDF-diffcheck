@@ -1,8 +1,8 @@
 import type { StrokeChange } from '../diffStrokes';
 import type { TextDiff } from '../diffText';
 import type { RawText } from '../engine';
-import { flowRuns, isCjk } from '../flow/runs';
-import { center, containsPoint, distance, liesIn, unionRect, type Point, type Rect, type Size } from '../geometry';
+import { flowRuns, isCjk, type FlowRun } from '../flow/runs';
+import { center, containsPoint, distance, liesIn, stretchIn, unionRect, type Point, type Rect, type Size } from '../geometry';
 import { normalizeTexts, type TextEntity } from '../normalize';
 import type { PipelineParams, TableParams } from '../params';
 import { Grid, mergeIntervals, subtractIntervals, type Interval } from '../planar';
@@ -88,14 +88,57 @@ function rulesAt(table: Table, there: Rect): { xs: number[]; ys: number[] } {
 
 const centerIn = (box: Rect, text: { bbox: Rect }) => containsPoint(box, center(text.bbox));
 
-/** The places of a table that hold text and that no rule parts, though its text may part them into more cells. */
-function saying(table: Table): Rect[] {
+/** A place of a table that holds text and that no rule parts, though its text may part it into more cells. */
+interface Place {
+  box: Rect;
+  /** The text in it, as Table.runs counts it. */
+  runs: readonly number[];
+}
+
+function placesOf(table: Table): Place[] {
   const { drawn } = table;
-  if (!drawn) return table.cells.filter((cell) => cell.text !== '').map((cell) => cell.box);
+  if (!drawn) return table.cells.filter((cell) => cell.text !== '');
   const { xs, ys, regions } = drawn;
   return regions
     .filter((region) => region.runs.length > 0)
-    .map(({ c0, c1, r0, r1 }) => ({ x: xs[c0]!, y: ys[r0]!, width: xs[c1 + 1]! - xs[c0]!, height: ys[r1 + 1]! - ys[r0]! }));
+    .map(({ c0, c1, r0, r1, runs }) => ({
+      box: { x: xs[c0]!, y: ys[r0]!, width: xs[c1 + 1]! - xs[c0]!, height: ys[r1 + 1]! - ys[r0]! },
+      runs: runs.map(({ run }) => run),
+    }));
+}
+
+/** A measured area, as rooms are given theirs (「45.20 m²」, 「8帖」): NFKC has made m2 of ㎡. */
+const AREA = /[\d.,]*\d ?(?:m ?[2²]|sq\.? ?(?:ft|m)\.?|sf|帖|畳|坪|平米|平方米)(?![\p{L}\p{N}])/iu;
+
+/** Whether a place gives a name and an area, as a room does; a cell of a list of areas gives the one or the other. */
+function tellsArea({ runs }: Place, texts: readonly FlowRun[]): boolean {
+  const said = runs.map((run) => texts[run]!.text).join(' ');
+  return AREA.test(said) && /\p{L}/u.test(said.replace(AREA, ''));
+}
+
+/** Whether a place has much room all round its text: a room of a plan has, a cell of a table is no higher than what it says takes, or no wider. */
+function isRoomy({ box, runs }: Place, texts: readonly FlowRun[], params: TableParams): boolean {
+  const said = runs.map((run) => texts[run]!);
+  if (said.length === 0) return false;
+  const ink = said.map((text) => text.bbox).reduce(unionRect);
+  const size = said.map((text) => text.size).sort((a, b) => a - b)[said.length >> 1]!;
+  return box.height - ink.height > params.roomHigh * size && box.width - ink.width > params.roomWide * size;
+}
+
+/**
+ * Whether a line runs through a place, in at a side of it or out: a pipe goes
+ * through the walls. Not one from edge to edge of the whole table, which
+ * crosses it out.
+ */
+function runsThrough({ box }: Place, table: Table, pts: readonly number[], params: TableParams): boolean {
+  const [a, b] = [{ x: pts[0]!, y: pts[1]! }, { x: pts[2]!, y: pts[3]! }];
+  const inner = (rect: Rect, by: number): Rect => ({ x: rect.x + by, y: rect.y + by, width: rect.width - 2 * by, height: rect.height - 2 * by });
+  const [inside, middle] = [inner(box, params.join), inner(table.box, params.minCell)];
+  if (inside.width <= 0 || inside.height <= 0) return false;
+  if (!containsPoint(middle, a) && !containsPoint(middle, b)) return false;
+  const length = distance(a, b);
+  const stretch = stretchIn(inside, a, (b.x - a.x) / length, (b.y - a.y) / length);
+  return stretch !== null && Math.min(stretch[1], length) - Math.max(stretch[0], 0) >= params.minRule;
 }
 
 /**
@@ -105,9 +148,16 @@ function saying(table: Table): Rect[] {
  * table, also one of symbols or sections, most places that say something only
  * say it. A level line is nothing drawn (one under a text, a rule that goes
  * part of the way), nor are the dots of a dotted rule.
+ *
+ * Where less is drawn, rooms still tell by the room there is round their
+ * names, and by what goes through their walls. A table may have high rows, or
+ * a line through some of its cells, but the names in its header are set close:
+ * they are asked by themselves too. At a small scale rooms are no larger than
+ * what is written in them, but then it is their names and areas as a rule, and
+ * no column is named so.
  */
-function tablesAmong(grids: readonly Table[], strokes: readonly VisibleStroke[], params: TableParams): Table[] {
-  const asked = grids.map((table) => ({ table, places: saying(table), drawn: new Set<Rect>() }));
+function tablesAmong(grids: readonly Table[], texts: readonly FlowRun[], strokes: readonly VisibleStroke[], params: TableParams): Table[] {
+  const asked = grids.map((table) => ({ table, places: placesOf(table), drawn: new Set<Place>(), crossed: new Set<Place>() }));
   const slack = params.straight;
   for (const { kind, pts } of strokes) {
     const [x, y] = [pts[0]!, pts[1]!];
@@ -115,14 +165,27 @@ function tablesAmong(grids: readonly Table[], strokes: readonly VisibleStroke[],
       const [across, down] = [Math.abs(pts[2]! - x), Math.abs(pts[3]! - y)];
       if (down <= slack || (across <= slack && down < params.minRule)) continue;
     }
-    for (const { table, places, drawn } of asked) {
-      const { box } = table;
-      if (x < box.x - slack || x > box.x + box.width + slack || y < box.y - slack || y > box.y + box.height + slack) continue;
-      const place = places.find((one) => liesIn(one, pts, slack));
-      if (place && !drawn.has(place) && !isRuleOf(table, pts, params)) drawn.add(place);
+    const ends = [{ x, y }, { x: pts.at(-2)!, y: pts.at(-1)! }];
+    for (const { table, places, drawn, crossed } of asked) {
+      if (!ends.some((end) => containsPoint(table.box, end, slack))) continue;
+      const place = places.find((one) => liesIn(one.box, pts, slack));
+      if (place) {
+        if (!drawn.has(place) && !isRuleOf(table, pts, params)) drawn.add(place);
+      } else if (kind === 'line' && !isRuleOf(table, pts, params)) {
+        for (const one of places) if (!crossed.has(one) && runsThrough(one, table, pts, params)) crossed.add(one);
+      }
     }
   }
-  return asked.filter(({ places, drawn }) => drawn.size <= params.drawnShare * places.length).map(({ table }) => table);
+  const most = (places: readonly Place[], are: (place: Place) => boolean) => places.filter(are).length > params.drawnShare * places.length;
+  return asked
+    .filter(({ table, places, drawn, crossed }) => {
+      if (most(places, (place) => drawn.has(place))) return false;
+      const names = table.cells.filter((cell) => cell.row < table.head && cell.text !== '').map((cell) => center(cell.box));
+      const header = places.filter(({ box }) => names.some((name) => containsPoint(box, name)));
+      const isRoom = (place: Place) => drawn.has(place) || crossed.has(place) || isRoomy(place, texts, params) || tellsArea(place, texts);
+      return !most(places, isRoom) || (header.length > 0 && !most(header, isRoom));
+    })
+    .map(({ table }) => table);
 }
 
 /**
@@ -183,8 +246,9 @@ export interface SheetsRead {
  */
 export function readSheets(older: Sheet, newer: Sheet, params: PipelineParams): SheetsRead {
   const tablesOn = (sheet: Sheet) => {
-    const grids = findTables(sheet.strokes, flowRuns(runsOf(sheet), sheet.page), sheet.page, sheet.size, params.tables, true);
-    return tablesAmong(grids, sheet.strokes, params.tables);
+    const texts = flowRuns(runsOf(sheet), sheet.page);
+    const grids = findTables(sheet.strokes, texts, sheet.page, sheet.size, params.tables, true);
+    return tablesAmong(grids, texts, sheet.strokes, params.tables);
   };
   const read = (given: Sheet) => {
     const found = tablesOn(given);

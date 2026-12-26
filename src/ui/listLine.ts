@@ -1,8 +1,9 @@
 import { distinctParts } from '../core/alike';
 import { ordinal } from '../core/flow/numbers';
 import { shortenLeaders } from '../core/leaders';
+import { isSameMark, markNames } from '../core/marks/name';
 import { numbersOf } from '../core/notes/numbers';
-import { isRestyled, isWhole, type ChangeItem, type ChangePart } from '../core/report';
+import { isRestyled, isWhole, type ChangeItem, type ChangePart, type Known } from '../core/report';
 import { isFigure } from '../core/tables/grid';
 import type { Messages } from '../i18n';
 import {
@@ -15,6 +16,7 @@ import {
   differ,
   isShortSentence,
   itemParts,
+  markText,
   partText,
   pieces,
   wholeTableText,
@@ -63,6 +65,8 @@ export function listLine(item: ChangeItem, t: Messages, fit: Fit): LineParts {
     if (item.target === 'table' && (item.parts?.length ?? 0) > 1) return cellsOfRow(item, item.parts!, t, fit);
     return oneCell(item, t, fit);
   }
+  // A mark: what is written in it gives way to what it is.
+  if (item.known?.mark) return ofMark(item, item.known.mark, t, fit);
   if (!isWhole(item) && item.parts && item.parts.length > 1) return sentenceParts(item.parts, t, fit);
   // What changed, also of a sentence that is given whole where there is room
   // for it: 「「受注者は、…」を5か所変更」 says nothing of that. One short enough
@@ -97,7 +101,7 @@ export function listLine(item: ChangeItem, t: Messages, fit: Fit): LineParts {
 export function changeLine(items: readonly ChangeItem[], t: Messages, fit: Fit): LineParts {
   const all = changeParts(items, t);
   if (fits(all, fit)) return all;
-  if (items.length > 1 && (isRestyled(items[0]!) || items[0]!.target === 'stroke')) return cutText([all], fit);
+  if (items.length > 1 && (isRestyled(items[0]!) || (items[0]!.target === 'stroke' && !items[0]!.known?.mark))) return cutText([all], fit);
   const one = asOne(items);
   // A sentence that changed in many places: what changed, as in all of the line, however short it is.
   return (one.sentence ? rewritten(one, t, fit) : null) ?? listLine(one, t, fit);
@@ -108,15 +112,19 @@ export function changeLine(items: readonly ChangeItem[], t: Messages, fit: Fit):
  * than there is room for: what changed, with as much around it as there is
  * room for, after where in a table it is. Cut at its end instead, it is the
  * beginning of the old text, which mostly is that of the new one too. `fits`
- * tells of a line whether there is room for it. Null for anything else.
+ * tells of a line whether there is room for it. A mark with a long name keeps
+ * what was done to it (see ofMark). Null for anything else.
  */
 export function changeToFit(item: ChangeItem, t: Messages, fits: (line: LineParts) => boolean): LineParts | null {
   const { oldValue, newValue } = item;
+  const mark = item.known?.mark;
   const text = item.target === 'text' || item.target === 'table';
-  if (!text || item.kind !== 'changed' || oldValue === null || newValue === null || oldValue === newValue) return null;
-  if (item.sentence || item.renumbered || (item.parts?.length ?? 0) > 1 || numbersOf(item)) return null;
+  if (!mark && (!text || item.kind !== 'changed' || oldValue === null || newValue === null || oldValue === newValue)) return null;
+  if (!mark && (item.sentence || item.renumbered || (item.parts?.length ?? 0) > 1 || numbersOf(item))) return null;
   const line = (room: number): LineParts => {
     const fit: Fit = { room, width: widthOf };
+    if (mark) return ofMark(item, mark, t, fit, true);
+    if (oldValue === null || newValue === null) return { body: '', tail: '' };
     if (!item.table) return change(oldValue, newValue, t, fit);
     // Where it is gives way first: said in few words, and cut to a third of the room; more than that only where what changed leaves it.
     const [all, few] = [cellNames(item, t, true), cellNames(item, t, false)];
@@ -244,6 +252,18 @@ function cutRow([row, , own]: CellNames, fit: Fit): string {
   const outer = row.length - own.length;
   if (start === row || outer <= 0 || start.length - DOTS.length >= outer + 2 || IN_BRACKETS.test(own)) return start;
   return fit.width(DOTS + own) <= fit.room ? DOTS + own : cut(own, fit);
+}
+
+/** What was done to a mark stays in sight, and a long name gives way: of two, but for where they are not the same. `whole`: all the sheet says of it is its name. */
+function ofMark(item: ChangeItem, mark: NonNullable<Known['mark']>, t: Messages, fit: Fit, whole = false): LineParts {
+  const names = markNames(mark, whole);
+  if (names.old !== null && names.new !== null && !isSameMark(mark)) {
+    const [before = ''] = around((name) => t.item.markChanged(name, ''));
+    const { body, tail } = change(names.old, names.new, t, less(fit, before));
+    return { body: before + body, tail };
+  }
+  const [before = '', after = ''] = around((name) => markText({ ...item, known: { ...item.known, mark: { old: mark.old && [name], new: mark.new && [name] } } }, t, whole));
+  return cutText([{ body: before + (names.new ?? names.old), tail: after }], fit);
 }
 
 /** What changed, after where in a table it is, cut short: or alone, where next to nothing would be left of that. */

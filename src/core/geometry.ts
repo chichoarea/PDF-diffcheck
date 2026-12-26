@@ -73,6 +73,24 @@ export function liesIn(box: Rect, pts: readonly number[], slack: number): boolea
   return true;
 }
 
+/** The stretch of the line through `a` in the direction (ux, uy) that lies in a box, in lengths of it from `a`; null if none does. */
+export function stretchIn(box: Rect, a: Point, ux: number, uy: number): [number, number] | null {
+  let [from, to] = [-Infinity, Infinity];
+  for (const [start, rate, low, high] of [
+    [a.x, ux, box.x, box.x + box.width],
+    [a.y, uy, box.y, box.y + box.height],
+  ] as const) {
+    if (Math.abs(rate) < 1e-9) {
+      if (start < low || start > high) return null;
+      continue;
+    }
+    const [p, q] = [(low - start) / rate, (high - start) / rate];
+    from = Math.max(from, Math.min(p, q));
+    to = Math.min(to, Math.max(p, q));
+  }
+  return from < to ? [from, to] : null;
+}
+
 export function boundsOfPoints(points: readonly Point[]): Rect {
   let minX = Infinity;
   let minY = Infinity;

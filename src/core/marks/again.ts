@@ -39,12 +39,12 @@ function sameLines(a: readonly (readonly number[])[], b: readonly (readonly numb
   });
 }
 
-/** The id of the first item whose lines changed just so; null where this is it. `index` takes it up then. */
-export function changedBefore(index: ChangedIndex, id: string, kind: ChangeKind, lines: Lines, params: MarkParams): string | null {
+/** The id of the first item whose lines changed just so, with the same said of it; null where this is it. `index` takes it up then. */
+export function changedBefore(index: ChangedIndex, id: string, kind: ChangeKind, lines: Lines, said: string, params: MarkParams): string | null {
   const [before, after] = [lines.was.length, lines.now.length];
   if (Math.max(before, after) < FEW || before + after > 4 * params.lines) return null;
   const one = fromCorner(lines);
-  const key = `${kind}|${before}|${after}`;
+  const key = `${kind}|${before}|${after}|${said}`;
   const others = index.get(key) ?? [];
   const same = others.find((other) => sameLines(one.was, other.was, params.off) && sameLines(one.now, other.now, params.off));
   if (same) return same.id;

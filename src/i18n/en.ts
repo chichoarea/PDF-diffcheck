@@ -1,5 +1,5 @@
 import { wayText } from '../core/draft';
-import { pageRuns, type SidePages, type StyleChange } from '../core/report';
+import { pageRuns, type Known, type SidePages, type StyleChange } from '../core/report';
 import { partOf, stems, type Messages } from './ja';
 
 const day = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -28,6 +28,9 @@ const restyledTo = ({ size, turn }: StyleChange) =>
   ]
     .filter(Boolean)
     .join(', ');
+
+const turnedTo = ({ turn, flipped }: Pick<Known, 'turn' | 'flipped'>) =>
+  [flipped && 'mirrored', turn && `rotated ${Math.abs(turn)}°${turn === 180 ? '' : turn > 0 ? ' clockwise' : ' counterclockwise'}`].filter(Boolean).join(' and ');
 
 export const en: Messages = {
   appTitle: 'PDF Diff',
@@ -101,6 +104,9 @@ export const en: Messages = {
     holdSpace: 'Hold Space for old',
     fit: 'Whole page',
     fitHint: 'Show the whole page (double-clicking the page does the same)',
+    inColour: 'Show colors',
+    inGrey: 'Show in gray',
+    greyHint: 'Pages are shown in gray so that the colors of the changes stand out. The old and new pictures at the bottom keep their colors',
   },
   progress: (done, total) => `${done} / ${total} pages`,
   list: {
@@ -123,7 +129,7 @@ export const en: Messages = {
       any: 'All content',
       text: 'Text',
       table: 'Tables',
-      stroke: 'Line segments',
+      stroke: 'Lines and symbols',
       page: 'Added or removed pages',
     },
     statuses: {
@@ -261,6 +267,15 @@ export const en: Messages = {
     strokesChanged: (count) => `${strokes(count)} changed`,
     strokesReplaced: (was, now) => `${was} → ${now} line segments changed`,
     strokesMoved: (count) => `${strokes(count)} moved`,
+    markAdded: (name) => `Symbol “${name}” added`,
+    markRemoved: (name) => `Symbol “${name}” removed`,
+    markMoved: (name) => `Symbol “${name}” moved`,
+    markChanged: (was, now) => `Symbol ${was} → ${now}`,
+    markRedrawn: (name) => `Symbol “${name}” drawn differently`,
+    markTurned: (name, how) => `Symbol “${name}” ${how}`,
+    turnedWay: ({ turn, flipped }) => [flipped && 'mirrored', turn && 'rotated'].filter(Boolean).join(' and '),
+    turnedTo,
+    markBy: (mark, text) => `${mark} (${text})`,
     figureMoved: (percent) => (percent === null ? 'Drawing moved' : `Drawing moved, ${percent > 100 ? 'enlarged' : 'reduced'} to ${percent}%`),
     pageAdded: 'Page added',
     pageRemoved: 'Page removed',
@@ -450,6 +465,8 @@ export const en: Messages = {
     markAdded: 'Symbol added',
     markRemoved: 'Symbol deleted',
     markMoved: (mark) => `Symbol “${mark}” moved`,
+    markTurned: (mark) => `Symbol “${mark}” turned`,
+    flipped: 'Mirrored left to right',
     andInside: (text) => `${text} (lines inside it changed too)`,
     shapeMoved: 'Shape moved',
     leaderMoved: (note) => `Leader of note “${note}” changed`,
@@ -577,6 +594,8 @@ export const en: Messages = {
     printed: ['Old printed page', 'New printed page'],
     place: 'Location',
     strokes,
+    mark: (name) => `Symbol “${name}”`,
+    markTurned: turnedTo,
     figure: (lines, texts) => `drawing (${strokes(lines)}${texts > 0 ? `, ${texts} ${texts === 1 ? 'text' : 'texts'}` : ''})`,
     figureScaled: (percent) => `size of the drawing ${percent}%`,
     page: 'Page',
