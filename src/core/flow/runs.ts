@@ -1,4 +1,4 @@
-import type { RawText } from '../engine';
+import type { PageText } from '../engine';
 import type { Rect } from '../geometry';
 import { CIRCLED, normalizeString } from '../normalize';
 
@@ -29,7 +29,7 @@ export interface FlowRun {
 
 export type { PageSpan as Span } from '../report';
 
-export function flowRuns(texts: readonly RawText[], page: number): FlowRun[] {
+export function flowRuns(texts: readonly PageText[], page: number): FlowRun[] {
   const runs: FlowRun[] = [];
   for (const raw of texts) {
     if (raw.str === '') continue;
@@ -56,7 +56,7 @@ const FULL_WIDTH = /[\u2100-\u218f\u2460-\u24ff\u3200-\u33ff\uff01-\uff60\uffe0-
 const HALF_WIDTH = /[\uff61-\uff9f]/u;
 
 /** See `FlowRun.edges`; undefined where what is written cannot be followed in what it reads. */
-function edgesOf({ str, edges: known }: RawText, text: string): number[] | undefined {
+function edgesOf({ str, edges: known }: PageText, text: string): number[] | undefined {
   const written = str.trim();
   const before = str.length - str.trimStart().length;
   const edges: number[] = [];

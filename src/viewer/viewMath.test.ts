@@ -9,20 +9,25 @@ import {
   documentWheel,
   fitTransform,
   fitWidthTransform,
+  inSight,
   focusCenter,
   interpolateView,
   lineCenter,
   MAX_SCALE,
   MIN_SCALE,
   panBy,
+  pinchBetween,
+  placeAt,
   regionOnPage,
   registeredRegionOnPage,
   scrollEnds,
   scrollWithin,
   toPagePoint,
   viewFromCenter,
+  viewOfPlace,
   wheelDelta,
   wheelFactor,
+  withinPage,
   zoomAt,
   type PageEnds,
   type ViewTransform,
@@ -109,6 +114,23 @@ describe('panBy / clampPan', () => {
   it('leaves a view alone when the page is well inside', () => {
     const v = fitTransform(A3, pane);
     expect(clampPan(v, A3, pane, 64)).toEqual(v);
+  });
+});
+
+describe('pinchBetween: two fingers', () => {
+  it('drawn apart make it larger about the point between them', () => {
+    const { dx, dy, at, factor } = pinchBetween([{ x: 100, y: 100 }, { x: 200, y: 100 }], [{ x: 50, y: 100 }, { x: 250, y: 100 }]);
+    expect({ dx, dy, at, factor }).toEqual({ dx: 0, dy: 0, at: { x: 150, y: 100 }, factor: 2 });
+  });
+
+  it('moved alike only move it', () => {
+    const { dx, dy, factor } = pinchBetween([{ x: 0, y: 0 }, { x: 30, y: 40 }], [{ x: 10, y: 5 }, { x: 40, y: 45 }]);
+    expect([dx, dy]).toEqual([10, 5]);
+    expect(factor).toBeCloseTo(1);
+  });
+
+  it('in one place do nothing', () => {
+    expect(pinchBetween([{ x: 5, y: 5 }, { x: 5, y: 5 }], [{ x: 5, y: 5 }, { x: 9, y: 5 }]).factor).toBe(1);
   });
 });
 
@@ -403,6 +425,65 @@ describe('arriving at another page of a document', () => {
     const view = arriveAt(small, A4, half, 'end');
     expect(toScreen(view, 0, 0).x).toBeCloseTo((500 - 297.5) / 2);
     expect(toScreen(view, 0, 0).y).toBeCloseTo((600 - 421) / 2);
+  });
+});
+
+describe('where a document is being read', () => {
+  const A4 = { x: 0, y: 0, width: 595, height: 842 };
+  const wide = { width: 1130, height: 600 };
+  const half = { width: 560, height: 600 };
+  const fitted = fitWidthTransform(A4, wide);
+
+  it('is the line at a height of the pane, and comes back as the same view', () => {
+    const view = { ...fitted, ty: -500 };
+    const place = placeAt(view, A4, wide, 300);
+    expect(place.zoom).toBeCloseTo(1);
+    expect(place.y).toBeCloseTo(800 / view.scale);
+    const back = viewOfPlace(place, A4, wide);
+    expect(back.scale).toBeCloseTo(view.scale);
+    expect(back.tx).toBeCloseTo(view.tx);
+    expect(back.ty).toBeCloseTo(view.ty);
+  });
+
+  it('keeps the line at its height, and the page as wide as the pane, in a pane of another width', () => {
+    const place = placeAt({ ...fitted, ty: -500 }, A4, wide, 300);
+    const view = viewOfPlace(place, A4, half);
+    expect(view.scale).toBeCloseTo(fitWidthTransform(A4, half).scale);
+    expect(toScreen(view, 0, place.y).y).toBeCloseTo(300);
+    expect(toScreen(view, A4.width / 2, 0).x).toBeCloseTo(half.width / 2);
+  });
+
+  it('enlarged, keeps to the part of the line that was in the middle', () => {
+    const view = zoomAt({ ...fitted, ty: -500 }, { x: 900, y: 200 }, 2);
+    const place = placeAt(view, A4, wide, 200);
+    expect(place.zoom).toBeCloseTo(2);
+    const other = viewOfPlace(place, A4, half);
+    expect(toPagePoint(other, { x: half.width / 2, y: 200 }).x).toBeCloseTo(toPagePoint(view, { x: wide.width / 2, y: 200 }).x);
+    expect(toPagePoint(other, { x: 0, y: 200 }).y).toBeCloseTo(place.y);
+  });
+
+  it('knows what of the page is in sight', () => {
+    expect(inSight(fitted, A4, wide)!.from).toBe(0);
+    expect(inSight(fitted, A4, wide)!.to).toBeCloseTo((600 - 8) / fitted.scale);
+    expect(inSight({ ...fitted, ty: 400 - A4.height * fitted.scale }, A4, wide)!.to).toBeCloseTo(842);
+    expect(inSight({ ...fitted, ty: 700 }, A4, wide)).toBeNull();
+  });
+
+  it('is moved back to the page only where there would be a gap', () => {
+    const middle = { ...fitted, ty: -500 };
+    expect(withinPage(middle, A4, wide)).toEqual(middle);
+    expect(withinPage({ ...fitted, ty: 200 }, A4, wide).ty).toBeCloseTo(8);
+    expect(withinPage({ ...fitted, ty: -5000 }, A4, wide).ty).toBeCloseTo(600 - 8 - A4.height * fitted.scale);
+    // A page that fits in the pane is in the middle of it.
+    const small = withinPage({ scale: 0.5, tx: 0, ty: 0 }, A4, wide);
+    expect([small.tx, small.ty]).toEqual([(1130 - 297.5) / 2, (600 - 421) / 2]);
+  });
+
+  it('is in the middle of a page of another size', () => {
+    const letter = { x: 0, y: 0, width: 612, height: 792 };
+    const view = viewOfPlace(placeAt({ ...fitted, ty: -500 }, A4, wide, 300), letter, wide);
+    expect(view.scale).toBeCloseTo(fitWidthTransform(letter, wide).scale);
+    expect(toScreen(view, letter.width / 2, 0).x).toBeCloseTo(wide.width / 2);
   });
 });
 

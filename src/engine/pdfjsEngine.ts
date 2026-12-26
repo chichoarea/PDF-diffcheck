@@ -14,6 +14,7 @@ import {
   PdfOpenError,
   type FileDates,
   type PageSize,
+  type PageText,
   type PdfDocument,
   type PdfEngine,
   type RasterRegion,
@@ -21,6 +22,7 @@ import {
 } from '../core/engine';
 import { workerUrl } from '../worker/spawn';
 import { datesOf } from './pdfjsDates';
+import { toRawText } from './pdfjsText';
 
 // pdf.js keeps only thin proxies on the main thread: parsing runs in
 // pdf.worker, rasterising in pdf.renderer (pdf.js ≥ 6 "worker rendering").
@@ -68,6 +70,18 @@ class PdfjsDocument implements PdfDocument<HTMLCanvasElement> {
       },
     );
     return { done, cancel: () => task.cancel() };
+  }
+
+  async texts(pageIndex: number): Promise<PageText[]> {
+    const page = this.#proxies[pageIndex];
+    if (!page) throw new RangeError(`No page ${pageIndex}`);
+    const { items, styles } = await page.getTextContent({ disableNormalization: true });
+    const { transform } = page.getViewport({ scale: 1 });
+    return items.flatMap((item) => {
+      if (!('str' in item) || item.str === '') return [];
+      const { str, bbox, angle, size } = toRawText(item, styles[item.fontName], transform);
+      return [{ str, bbox, angle, size }];
+    });
   }
 
   release(pageIndex: number): void {

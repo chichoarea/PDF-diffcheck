@@ -261,9 +261,13 @@ export function referenceBox(item: ChangeItem, page: PageReport): Rect | null {
   const there = item.newBox ? placeOn(item, page, 'new') : page.new === null ? null : standsAt(item, 'new');
   if (there) return there;
   if (!item.oldBox) return null;
-  if (page.new === null) return item.oldBox;
-  const by = layerAt(page, 'old', item.oldBox);
-  return by === page.registration ? applyToRect(page.transform, item.oldBox) : registerRect(by, item.oldBox);
+  return page.new === null ? item.oldBox : oldOnNew(page, item.oldBox);
+}
+
+/** Where a place of the old page is on the new one, by the figure it is in. */
+export function oldOnNew(page: Parameters<typeof layerAt>[0] & Pick<PageReport, 'transform'>, box: Rect): Rect {
+  const by = layerAt(page, 'old', box);
+  return by === page.registration ? applyToRect(page.transform, box) : registerRect(by, box);
 }
 
 /** The marker at `point` (page coordinates); the smallest one if several. */
@@ -287,21 +291,21 @@ export function mergeOverlapping(boxes: readonly Rect[]): Rect[] {
   for (;;) {
     const out: Rect[] = [];
     let merged = false;
+    // From left to right: only those not yet passed can overlap the next one.
+    let open: Rect[] = [];
+    current.sort((a, b) => a.x - b.x);
     for (const box of current) {
-      const hit = out.findIndex((o) => overlaps(o, box));
-      if (hit < 0) {
+      open = open.filter((o) => o.x + o.width > box.x);
+      const hit = open.find((o) => overlaps(o, box));
+      if (!hit) {
         out.push(box);
+        open.push(box);
         continue;
       }
-      const o = out[hit]!;
-      const x = Math.min(o.x, box.x);
-      const y = Math.min(o.y, box.y);
-      out[hit] = {
-        x,
-        y,
-        width: Math.max(o.x + o.width, box.x + box.width) - x,
-        height: Math.max(o.y + o.height, box.y + box.height) - y,
-      };
+      const y = Math.min(hit.y, box.y);
+      hit.width = Math.max(hit.x + hit.width, box.x + box.width) - hit.x;
+      hit.height = Math.max(hit.y + hit.height, box.y + box.height) - y;
+      hit.y = y;
       merged = true;
     }
     if (!merged) return out;

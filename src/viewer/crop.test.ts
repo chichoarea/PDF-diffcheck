@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChangeItem, PageReport } from '../core/report';
-import { cropRegions, flowCropRegions } from './crop';
+import { cropRegions, flowCropRegions, lookAt, regionSeen } from './crop';
 
 const page = (over: Partial<PageReport> = {}): PageReport => ({
   index: 0,
@@ -324,5 +324,40 @@ describe('in a figure that was compared by itself', () => {
     expect(middle(shown.old!)[0]).toBeCloseTo(110);
     expect(middle(shown.old!)[1]).toBeCloseTo(305);
     expect(shown.old!.scale / shown.new!.scale).toBeCloseTo(1.5);
+  });
+});
+
+describe('a crop zoomed and moved', () => {
+  const first = { pageIndex: 2, scale: 2, x: 100, y: 200 };
+  const sheet = { width: 1000, height: 800 };
+  const as = { scale: 1, tx: 0, ty: 0 };
+  /** The page point at a place in the frame. */
+  const under = (region: { scale: number; x: number; y: number }, at: { x: number; y: number }) => [region.x + at.x / region.scale, region.y + at.y / region.scale];
+
+  it('is what it came up with until then', () => {
+    expect(regionSeen(first, as)).toEqual(first);
+  });
+  it('is larger about the place pointed at', () => {
+    const at = { x: 60, y: 40 };
+    const seen = regionSeen(first, lookAt(as, { at, factor: 1.5 }, first, sheet, PANE));
+    expect(seen.scale).toBe(3);
+    expect(under(seen, at)).toEqual(under(first, at));
+  });
+  it('goes with the hand', () => {
+    const seen = regionSeen(first, lookAt(as, { dx: 40, dy: -10 }, first, sheet, PANE));
+    expect(seen).toEqual({ pageIndex: 2, scale: 2, x: 80, y: 205 });
+  });
+  it('gets no smaller than all of the sheet, nor larger than is of use, and stays put there', () => {
+    const at = { x: 60, y: 40 };
+    const small = lookAt(as, { at, factor: 0.001 }, first, sheet, PANE);
+    expect(small.scale * first.scale * sheet.height).toBeCloseTo(PANE.height);
+    const large = lookAt(as, { at, factor: 1000 }, first, sheet, PANE);
+    expect(large.scale * first.scale).toBe(32);
+    expect(lookAt(large, { at, factor: 2 }, first, sheet, PANE)).toEqual(large);
+  });
+  it('does not lose the sheet', () => {
+    const seen = regionSeen(first, lookAt(as, { dx: 1e6, dy: 1e6 }, first, sheet, PANE));
+    expect(seen.x * seen.scale).toBeGreaterThan(-PANE.width);
+    expect(seen.y * seen.scale).toBeGreaterThan(-PANE.height);
   });
 });

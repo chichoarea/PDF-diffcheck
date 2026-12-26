@@ -1,5 +1,5 @@
 import { isRepeated, reviewOrder } from '../core/order';
-import type { ChangeItem, ReviewStatus } from '../core/report';
+import type { ChangeItem, PageSpan, ReviewStatus } from '../core/report';
 
 export { isRepeated };
 
@@ -28,39 +28,69 @@ export function stepItem(
   return listed[Math.min(listed.length - 1, Math.max(0, at + delta))]!;
 }
 
+/** What is on screen, for the keys to go on from: which items of the list come before it. */
+export interface OnScreen {
+  isBefore: (item: ChangeItem) => boolean;
+  /** Nothing has been passed yet: on from here is from the top of the list. */
+  atTop: boolean;
+}
+
 /**
- * The item to go to from the page on screen, with nothing selected there: as
- * if the selection stood at the top of that page. Forward, the first item
- * listed on it or after it; back, the last one before it. The changes on
- * several pages are listed before the first page; on the first page nothing
- * has been passed yet, so forward starts at the top of the list, with them.
+ * A page, page by page. The changes on several pages are listed before the
+ * first one; on the first page nothing has been passed yet, so forward starts
+ * at the top of the list, with them.
  */
-export function stepFromPage(listed: readonly ChangeItem[], page: number, delta: 1 | -1): ChangeItem | null {
-  if (delta > 0) {
-    if (page === 0) return listed[0] ?? null;
-    return listed.find((item) => !isRepeated(item) && item.page >= page) ?? null;
-  }
-  return listed.findLast((item) => isRepeated(item) || item.page < page) ?? null;
+export const onPage = (page: number): OnScreen => ({
+  isBefore: (item) => isRepeated(item) || item.page < page,
+  atTop: page === 0,
+});
+
+/**
+ * Flowing text: a page of the new file from the height `y` on, which is
+ * where the part in sight begins. The headers and footers are of the whole
+ * file, and are listed before it. `placeOf`: where an item is in the new file.
+ */
+export function onPlace(
+  listed: readonly ChangeItem[],
+  at: { page: number; y: number },
+  placeOf: (item: ChangeItem) => PageSpan | null,
+): OnScreen {
+  const ofFile = (item: ChangeItem) => item.target === 'header' || item.target === 'footer';
+  const isBefore = (item: ChangeItem) => {
+    if (ofFile(item)) return true;
+    const place = placeOf(item);
+    const page = place?.page ?? item.page;
+    return page < at.page || (page === at.page && place !== null && place.box.y + place.box.height < at.y);
+  };
+  return { isBefore, atTop: at.page === 0 && listed.every((item) => ofFile(item) || !isBefore(item)) };
+}
+
+/**
+ * The item to go to from what is on screen, with nothing selected there: as
+ * if the selection stood right before it. Forward, the first item listed in
+ * it or after it; back, the last one before it.
+ */
+export function stepFrom(listed: readonly ChangeItem[], at: OnScreen, delta: 1 | -1): ChangeItem | null {
+  if (delta < 0) return listed.findLast(at.isBefore) ?? null;
+  return (at.atTop ? listed[0] : listed.find((item) => !at.isBefore(item))) ?? null;
 }
 
 /**
  * The first item after the current one that has not been reviewed, going
  * round to the top; null when there is no other. With nothing selected (or
- * the selection no longer listed), from the top; or, given the page on
- * screen, as if the selection stood at the top of that page (see
- * stepFromPage).
+ * the selection no longer listed), from the top; or, given what is on screen,
+ * as if the selection stood right before that (see stepFrom).
  */
 export function nextUnreviewed(
   listed: readonly ChangeItem[],
   currentId: string | null,
-  page?: number,
+  on?: OnScreen,
   /** Items passed over, reviewed or not: those marked just now, or about to be. */
   except?: ReadonlySet<string>,
 ): ChangeItem | null {
   let at = currentId === null ? -1 : listed.findIndex((item) => item.id === currentId);
-  // On the first page, from the top of the list (see stepFromPage).
-  if (at < 0 && page !== undefined && page > 0) {
-    const first = listed.findIndex((item) => !isRepeated(item) && item.page >= page);
+  if (at < 0 && on && !on.atTop) {
+    const first = listed.findIndex((item) => !on.isBefore(item));
     at = (first < 0 ? listed.length : first) - 1;
   }
   for (let n = 1; n <= listed.length; n++) {

@@ -152,11 +152,22 @@ export const ja = {
     /** Why 重ね cannot be picked for flowing text. */
     noOverlay: '「文書」で比べるときは使えません',
     /** What the colours of 重ね mean; shown when the pointer rests on it. */
-    overlayHint: '旧版だけにあるものは赤、新版だけにあるものは青、どちらにもあるものは灰色',
+    overlayHint: {
+      usual: '旧版だけにあるものは赤、新版だけにあるものは緑、どちらにもあるものは灰色',
+      support: '旧版だけにあるものは赤、新版だけにあるものは青、どちらにもあるものは灰色',
+    },
     /** …and in the corner of the page while 重ね is on, beside a square of each colour. */
     legend: { oldOnly: '旧だけ', newOnly: '新だけ', both: '両方' },
     /** 単体: beside 新 in the corner of the page, how to see the old one. */
     holdSpace: 'Space長押しで旧',
+    /** Space was pressed where it does nothing: where it does, and the button to go there. */
+    spaceOnlySingle: 'Space長押しで旧を見られるのは「単体」のときです',
+    /** 単体 was left for 並列, to show words found in the old file. */
+    turnedForOld: '旧の中の文字を見せるため「並列」にしました',
+    toSingle: '単体にする',
+    /** 並列 of a document: the switch for scrolling both files in step, and what it does. */
+    together: '一緒にスクロール',
+    togetherHint: '一方をスクロールすると、もう一方も同じ文章のところへ動きます。外すと、別々にスクロールできます',
     /** Back to all of the page, after zooming in or going to an item. */
     fit: 'ページ全体',
     fitHint: 'ページ全体を表示します（ページをダブルクリックしても同じ）',
@@ -192,6 +203,9 @@ export const ja = {
     /** The button for the items where a number changed, and what it does. */
     numbers: '数字',
     numbersHint: '数字が変わった項目だけを表示（番号の繰り上げ・繰り下げは除く）',
+    /** The box to tick beside the kinds, for the colours of eyes weak in red and green (see PaletteSwitch), and what it does. */
+    support: '色覚サポート',
+    supportHint: '赤と緑が見分けにくい方向けの配色に切り替えます。追加は青、検索した文字は枠付きになります。この設定はページのアドレスに残ります',
     /** Page by page: the choice of what changed. `label` is for a screen reader; `any` is the choice of all. */
     targets: {
       label: '対象で絞り込む',
@@ -227,6 +241,8 @@ export const ja = {
       open > 0 ? `${count} 件を表示（未確認 ${open}）` : `${count} 件を表示（すべて確認済み）`,
     noMatch: '該当する項目はありません',
     /** The words searched for are in no item: what the search looks in, which is not the whole file. */
+    /** Under that: looks for the same words on the pages (see find). */
+    findOnPages: 'ページの中を探す',
     noTextMatch: (query: string) => `変更された文字とメモに「${query}」は含まれていません（変わっていない文字は探していません）`,
     clearFilter: '絞り込みを解除',
     /** The words searched for find items, which the rest of the filter hides: "nothing found" would be wrong. */
@@ -531,6 +547,10 @@ export const ja = {
     dismissed: '誤検出',
   } satisfies Record<ReviewStatus, string>,
   detail: {
+    /** Over the two pictures of the item under the page: what can be done with them. */
+    lookCloser: 'ホイールで拡大・縮小、ドラッグで移動、ダブルクリックで元に戻ります',
+    /** Button over them once they were zoomed or dragged. */
+    lookReset: '元の表示に戻す',
     /** In the bar while nothing is selected. */
     empty: '一覧の項目か、ページ上の印を選ぶと、ここで確認できます',
     note: 'メモ',
@@ -860,10 +880,27 @@ export const ja = {
     notRecord: (name: string) => `${name} は、この道具が出力した確認の記録（JSON）ではありません`,
     several: '確認の記録（JSON）は1つだけ選んでください',
   },
+  /** ⌘F, Ctrl+F: words looked for on the pages of both files, changed or not. */
+  find: {
+    placeholder: 'ページの中の文字を探す',
+    sides: 'どちらのファイルか',
+    previous: '前へ',
+    next: '次へ',
+    close: '閉じる',
+    none: '新旧どちらにもありません',
+    /** Pages that have no text to look in; none in at most one of the files. */
+    textless: (old: number, now: number) =>
+      `スキャンなど、文字データのないページの中は探せません（${[old > 0 && `旧に ${old}ページ`, now > 0 && `新に ${now}ページ`].filter(Boolean).join('、')}）`,
+  },
   newComparison: {
     button: '新しい比較',
     /** Asked first when there are marks not saved in a record (JSON). */
     discards: '確認の記録（JSON）に保存していない確認状態やメモなどは失われます。新しい比較を始めますか？',
+    /** PDFs were dropped on the result page: asked before it is left for them; what is lost then, and the two answers. */
+    withDropped: (count: number): string => (count === 1 ? 'このPDFで新しい比較を始めますか？今の結果は閉じます。もう1つは次の画面で選べます' : 'この2つのPDFで新しい比較を始めますか？今の結果は閉じます'),
+    lost: '確認の記録（JSON）に保存していない確認状態やメモなどは失われます。',
+    start: '始める',
+    stay: '今の結果に戻る',
   },
   csv: {
     header: ['番号', '旧ページ', '新ページ', '種別', '旧', '新', '状態', 'メモ'] satisfies CsvLabels['header'],

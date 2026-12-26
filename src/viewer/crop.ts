@@ -1,9 +1,10 @@
 import type { RenderRegion } from '../core/engine';
-import { center, unionRect, type Rect, type Size } from '../core/geometry';
+import { center, unionRect, type Point, type Rect, type Size } from '../core/geometry';
 import { layerAt } from '../core/apart';
 import { meanScale, registerRect, unregisterRect } from '../core/registration';
 import { changesInMoved, type ChangeItem, type PageReport, type PageSpan } from '../core/report';
 import { placeOn, standsAt } from './markers';
+import { clampPan, panBy, zoomAt, type ViewTransform } from './viewMath';
 
 // Where the detail bar looks: a crop of the old page and one of the new page
 // around the selected item. Pure; drawing them is the Crop component's part.
@@ -107,6 +108,34 @@ function startOf([start, length]: readonly [number, number], [from, reach]: read
 const TEXT_MIN_SCALE = 1;
 const TEXT_MAX_SCALE = 2;
 const TEXT_CONTEXT = 16;
+
+/** What a crop shows once the picture it came up with, `first`, was zoomed and moved in its frame. */
+export const regionSeen = (first: RenderRegion, { scale, tx, ty }: ViewTransform): RenderRegion => ({
+  pageIndex: first.pageIndex,
+  scale: first.scale * scale,
+  x: first.x - tx / (first.scale * scale),
+  y: first.y - ty / (first.scale * scale),
+});
+
+// From all of a large sheet to a hair line; no larger than that is of any use.
+const LOOK_MAX_SCALE = 32;
+
+/** What the reader does to a crop: larger or smaller by a factor about a point of it, or moved. */
+export type Look = { at: Point; factor: number } | { dx: number; dy: number };
+
+/**
+ * A crop, seen in the way of `view` so far, zoomed or moved: smaller until all
+ * of the sheet is in the frame (or as it came up, where that is smaller), and
+ * moved as long as some of the sheet is in it.
+ */
+export function lookAt(view: ViewTransform, look: Look, first: RenderRegion, sheet: Size, pane: Size): ViewTransform {
+  const extent = { x: -first.x * first.scale, y: -first.y * first.scale, width: sheet.width * first.scale, height: sheet.height * first.scale };
+  if (!('at' in look)) return clampPan(panBy(view, look.dx, look.dy), extent, pane);
+  const least = Math.min(1, pane.width / extent.width, pane.height / extent.height);
+  const most = Math.max(1, LOOK_MAX_SCALE / first.scale);
+  const scale = Math.min(Math.max(view.scale * look.factor, least), most);
+  return clampPan(zoomAt(view, look.at, scale / view.scale), extent, pane);
+}
 
 /** An item's lines on one page of a file; of text that moved and changed, what changed first in it. */
 interface OnPage {

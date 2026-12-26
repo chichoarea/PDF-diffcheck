@@ -56,6 +56,8 @@ export interface PdfDocument<TSurface> {
   /** When the file says it was made and last changed: two dropped together are put in order by them. */
   readonly dates: FileDates;
   render(surface: TSurface, region: RasterRegion): RenderJob;
+  /** The text of a page, in the order the file has it: to find words in (see find.ts). */
+  texts(pageIndex: number): Promise<PageText[]>;
   /** Frees what the engine cached for a page that is no longer on screen. */
   release(pageIndex: number): void;
   close(): Promise<void>;
@@ -113,6 +115,9 @@ export interface RawText extends PaintContext {
   /** It is a text by itself, and no run of a longer one: nothing beside it goes on with it. */
   whole?: true;
 }
+
+/** What a run of text says and where it is, and nothing of how it was painted. */
+export type PageText = Pick<RawText, 'str' | 'bbox' | 'angle' | 'size' | 'edges'>;
 
 /**
  * A piece of a path in page coordinates: 4 numbers are a straight line

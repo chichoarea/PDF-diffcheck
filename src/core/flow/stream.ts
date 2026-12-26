@@ -269,7 +269,7 @@ export function buildStream(
 }
 
 /** The last run that starts at or before an offset of the text. */
-function runAt(stream: Stream, offset: number): number {
+export function runAt(stream: Stream, offset: number): number {
   let low = 0;
   let high = stream.starts.length - 1;
   while (low < high) {

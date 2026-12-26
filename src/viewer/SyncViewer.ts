@@ -1,6 +1,7 @@
 import type { Rect, Similarity } from '../core/geometry';
 import { applyToRect } from '../core/geometry';
-import { MarkerLayer } from './MarkerLayer';
+import { listenGestures, pointIn } from './gestures';
+import { MarkerLayer, type Found } from './MarkerLayer';
 import { pickMarker, type Marker } from './markers';
 import { PageSurface, type Greying } from './PageSurface';
 import type { Source } from './source';
@@ -13,16 +14,21 @@ import {
   fitTransform,
   fitWidthTransform,
   focusCenter,
+  inSight,
   lineCenter,
   interpolateView,
   panBy,
+  placeAt,
   scrollEnds,
   scrollWithin,
   toPagePoint,
   viewFromCenter,
+  viewOfPlace,
   wheelDelta,
   wheelFactor,
+  withinPage,
   zoomAt,
+  type PagePlace,
   type Size,
   type ViewCenter,
   type ViewTransform,
@@ -58,10 +64,16 @@ interface Pane {
 
 // How long the view must stay still before the sharp re-render starts.
 const SETTLE_MS = 140;
-// A press that moves less than this is a click on a marker, not a drag.
-const CLICK_SLOP_PX = 4;
 const PICK_SLOP_PX = 5;
 const FOCUS_MS = 240;
+const NONE_FOUND: Found = { places: [], at: -1 };
+/** Further than this at once, the eye loses its place. */
+const SEEN_PX = 60;
+/** PageDown in a document: this much of the pane, so that the last lines read are the first ones after it. */
+const SCREEN = 0.875;
+
+/** The system is set to show nothing moving that need not. */
+const stillness = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 
@@ -80,6 +92,10 @@ export class SyncViewer {
   readonly #onTurn: ((step: 1 | -1) => void) | null;
   readonly #greying: ((picture: ImageBitmap) => Promise<ImageBitmap | null>) | null;
   readonly #onColour: (has: boolean) => void;
+  readonly #onMove: () => void;
+  #movedBy = 0;
+  /** Where the view is gliding to. */
+  #gliding: { to: ViewCenter } | null = null;
   #coloured = false;
   readonly #resizeObserver: ResizeObserver;
   readonly #abort = new AbortController();
@@ -97,6 +113,8 @@ export class SyncViewer {
   #pending: {
     center: ViewCenter | null;
     focus: Rect | null;
+    /** A document: the place on the page to go to. */
+    place: { at: PagePlace; within: boolean } | null;
     at: 'start' | 'end';
     /** A document's view before: its zoom carries over to the next page. */
     keep: ViewTransform | null;
@@ -109,6 +127,9 @@ export class SyncViewer {
    *
    * `grey`: the pages are shown without their colours, unless `setColoured`
    * says otherwise. `onColour` says whether what is shown has any.
+   *
+   * `onMove`: the reader moved what is shown, by hand or by key; not called
+   * for what the page itself asks for (`show`, `focus`, `goTo`).
    */
   constructor(
     panes: HTMLElement[],
@@ -119,6 +140,7 @@ export class SyncViewer {
       onTurn?: (step: 1 | -1) => void;
       grey?: (picture: ImageBitmap) => Promise<ImageBitmap | null>;
       onColour?: (has: boolean) => void;
+      onMove?: () => void;
     },
   ) {
     this.#panes = panes.map((el) => ({ el, layers: [], active: 0 }));
@@ -127,18 +149,24 @@ export class SyncViewer {
     this.#onTurn = options.onTurn ?? null;
     this.#greying = options.grey ?? null;
     this.#onColour = options.onColour ?? (() => {});
+    this.#onMove = options.onMove ?? (() => {});
     for (const pane of this.#panes) this.#listen(pane);
 
     const first = panes[0]!;
+    // Known at once, not with the observer's first call: what is shown now has its place now.
+    this.#paneSize = { width: first.clientWidth, height: first.clientHeight };
     this.#resizeObserver = new ResizeObserver(() => {
       const size = { width: first.clientWidth, height: first.clientHeight };
       if (size.width === this.#paneSize.width && size.height === this.#paneSize.height) return;
-      const firstLayout = this.#paneSize.width === 0;
+      const before = this.#paneSize;
       this.#paneSize = size;
       if (size.width === 0) return;
-      if (firstLayout) this.#showAll();
+      if (before.width === 0) this.#showAll();
       else if (this.#fitted) this.fit();
-      else this.#setView(this.#view);
+      // A document stays as wide as it was to the pane, with the same line at the top.
+      else if (this.#fitTo === 'width' && size.width !== before.width) {
+        this.#setView(viewOfPlace(placeAt(this.#view, this.#extent(), before, 0), this.#extent(), size));
+      } else this.#setView(this.#view);
     });
     this.#resizeObserver.observe(first);
   }
@@ -151,6 +179,7 @@ export class SyncViewer {
    */
   show(contents: PaneContent[], center: ViewCenter | null = null, at: 'start' | 'end' = 'start'): void {
     this.#stopAnimation();
+    this.#movedBy = 0;
     const keep = this.#fitTo === 'width' && !this.#fitted && this.#paneSize.width > 0 ? this.#view : null;
     const greying = this.#greyingOf(contents);
     this.#panes.forEach((pane, i) => {
@@ -165,7 +194,7 @@ export class SyncViewer {
       }));
       for (const { surface } of pane.layers) surface.setColoured(this.#coloured);
     });
-    this.#pending = { center, focus: null, at, keep };
+    this.#pending = { center, focus: null, place: null, at, keep };
     if (this.#paneSize.width > 0) this.#showAll();
   }
 
@@ -205,6 +234,13 @@ export class SyncViewer {
     });
   }
 
+  /** The words looked for, in the same shape as the contents. */
+  setFound(found: (Found | null)[][]): void {
+    this.#panes.forEach((pane, i) => {
+      pane.layers.forEach((layer, j) => layer.marks.setFound(found[i]?.[j] ?? NONE_FOUND));
+    });
+  }
+
   /** The item selected, and those picked to be marked in one go: they stand out alike. */
   setSelected(id: string | null, picked: ReadonlySet<string>): void {
     this.#selected = id;
@@ -232,10 +268,53 @@ export class SyncViewer {
     }
   }
 
-  fit(): void {
+  /** `at`: the height in the pane that was pressed to ask for it; a document stays at the line there. */
+  fit(at?: number): void {
     this.#stopAnimation();
+    if (at !== undefined && this.#fitTo === 'width' && this.#paneSize.width > 0) {
+      const extent = this.#extent();
+      const place = { ...placeAt(this.#view, extent, this.#paneSize, at), across: 0.5, zoom: 1 };
+      this.#fitted = false;
+      this.#setView(withinPage(viewOfPlace(place, extent, this.#paneSize), extent, this.#paneSize));
+      return;
+    }
     this.#fitted = true;
     this.#apply(this.#fitView());
+  }
+
+  /** Fitted again, by key: a document at the line in the middle of the pane. */
+  refit(): void {
+    this.fit(this.#paneSize.height / 2);
+    this.#onMove();
+  }
+
+  /** Larger or smaller about the middle of the pane, by key. */
+  zoomBy(factor: number): void {
+    if (this.#paneSize.width === 0) return;
+    this.#stopAnimation();
+    this.#move(zoomAt(this.#view, { x: this.#paneSize.width / 2, y: this.#paneSize.height / 2 }, factor));
+  }
+
+  /** A document: a screen on or back, as PageDown and PageUp do; from the end of the page, to the one after it. */
+  scrollScreen(step: 1 | -1): void {
+    if (this.#paneSize.width === 0) return;
+    this.#stopAnimation();
+    const extent = this.#extent();
+    const ends = scrollEnds(this.#view, extent, this.#paneSize);
+    if (step > 0 ? ends.end : ends.start) this.#onTurn?.(step);
+    else this.#move(scrollWithin(this.#view, extent, this.#paneSize, { x: 0, y: step * SCREEN * this.#paneSize.height }));
+  }
+
+  /** A document: to the top or the bottom of the page, as large as it is. */
+  scrollTo(at: 'start' | 'end'): void {
+    if (this.#paneSize.width === 0) return;
+    this.#stopAnimation();
+    this.#move(arriveAt(this.#view, this.#extent(), this.#paneSize, at));
+  }
+
+  /** The pointer is over it. */
+  get hovered(): boolean {
+    return this.#panes.some(({ el }) => el.matches(':hover'));
   }
 
   #fitView(): ViewTransform {
@@ -259,19 +338,87 @@ export class SyncViewer {
         ? lineCenter(target, this.#extent(), this.#paneSize, Math.max(fitScale, this.#view.scale))
         : focusCenter(target, this.#paneSize, fitScale);
     this.#fitted = false;
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (!animate || reduced) {
+    if (!animate || stillness()) {
       this.#setView(viewFromCenter(to, this.#paneSize));
       return;
     }
+    this.#glide(to);
+  }
+
+  #glide(to: ViewCenter): void {
     const from = centerOf(this.#view, this.#paneSize);
     const start = performance.now();
+    const goal = { to };
+    this.#gliding = goal;
     const step = (now: number) => {
       const t = Math.min(1, (now - start) / FOCUS_MS);
-      this.#setView(viewFromCenter(interpolateView(from, to, ease(t)), this.#paneSize));
+      this.#setView(viewFromCenter(interpolateView(from, goal.to, ease(t)), this.#paneSize));
       this.#animation = t < 1 ? requestAnimationFrame(step) : 0;
+      if (t === 1) this.#gliding = null;
     };
     this.#animation = requestAnimationFrame(step);
+  }
+
+  /** A document: what of the page is on screen, and the line in the middle of it; null while there is nothing to see. */
+  get reading(): { from: number; to: number; scale: number; place: PagePlace } | null {
+    if (this.#paneSize.width === 0) return null;
+    const extent = this.#extent();
+    const seen = inSight(this.#view, extent, this.#paneSize);
+    if (!seen) return null;
+    const { scale, ty } = this.#view;
+    const middle = (extent.y + (seen.from + seen.to) / 2) * scale + ty;
+    return { ...seen, scale, place: placeAt(this.#view, extent, this.#paneSize, middle) };
+  }
+
+  /** A document: whether the page still stands where `goTo` put it. */
+  isAt(place: PagePlace): boolean {
+    if (this.#paneSize.width === 0) return false;
+    const { scale, tx, ty } = clampPan(viewOfPlace(place, this.#extent(), this.#paneSize), this.#extent(), this.#paneSize);
+    const view = this.#view;
+    return Math.abs(tx - view.tx) < 1 && Math.abs(ty - view.ty) < 1 && Math.abs(scale / view.scale - 1) < 0.001;
+  }
+
+  /** A document: the page put where `place` says, at once; `within`: but with no gap above or below it. */
+  goTo(place: PagePlace, within = false): void {
+    if (this.#paneSize.width === 0) {
+      if (this.#pending) this.#pending.place = { at: place, within };
+      return;
+    }
+    this.#stopAnimation();
+    this.#fitted = false;
+    const view = viewOfPlace(place, this.#extent(), this.#paneSize);
+    this.#setView(within ? withinPage(view, this.#extent(), this.#paneSize) : view);
+  }
+
+  /**
+   * A document that goes along with another one: put where `place` says. The
+   * other was moved by `by` pixels down the pane; where this one has further
+   * to go, past text only it has or to another column, it is seen to go there.
+   * It never goes the other way than the one the reader goes, for as little as
+   * part of a screen: it waits there until the other has come up to it.
+   */
+  follow(place: PagePlace, by: number): void {
+    if (this.#paneSize.width > 0) {
+      const to = clampPan(viewOfPlace(place, this.#extent(), this.#paneSize), this.#extent(), this.#paneSize);
+      const same = Math.abs(to.scale / this.#view.scale - 1) < 0.001;
+      const way = to.ty - this.#view.ty;
+      if (same && way * by < 0 && Math.abs(way) < this.#paneSize.height / 2) return;
+      const far = Math.abs(way - by) > SEEN_PX;
+      if (same && (far || this.#gliding) && !stillness()) {
+        const center = centerOf(to, this.#paneSize);
+        this.#fitted = false;
+        // On its way already: to the new place from there, not from the start again.
+        if (this.#gliding) this.#gliding.to = center;
+        else this.#glide(center);
+        return;
+      }
+    }
+    this.goTo(place);
+  }
+
+  /** How far down the pane the reader last moved what is shown; none since a page was put up. */
+  get movedBy(): number {
+    return this.#movedBy;
   }
 
   /** The current view, to hand to the next `show`; null while it is the fit. */
@@ -329,6 +476,7 @@ export class SyncViewer {
       this.fit();
     }
     if (pending?.focus) this.focus(pending.focus, false);
+    if (pending?.place) this.goTo(pending.place.at, pending.place.within);
   }
 
   /** Everything on screen, in the shared frame: what "fit" has to show. */
@@ -390,14 +538,22 @@ export class SyncViewer {
     if (action === 'next' || action === 'previous') this.#onTurn!(action === 'next' ? 1 : -1);
     if (action !== 'scroll') return;
     const view = scrollWithin(this.#view, extent, this.#paneSize, delta);
-    if (view === this.#view) return;
+    if (view !== this.#view) this.#move(view);
+  }
+
+  /** The reader moves what is shown. */
+  #move(view: ViewTransform): void {
+    const before = this.#view.ty;
     this.#fitted = false;
     this.#setView(view);
+    this.#movedBy = this.#view.ty - before;
+    this.#onMove();
   }
 
   #stopAnimation(): void {
     if (this.#animation) cancelAnimationFrame(this.#animation);
     this.#animation = 0;
+    this.#gliding = null;
   }
 
   #pick(pane: Pane, at: { x: number; y: number }, event: PointerEvent): void {
@@ -415,13 +571,6 @@ export class SyncViewer {
   #listen(pane: Pane): void {
     const { el } = pane;
     const signal = this.#abort.signal;
-    // Panes are the same size, so a point in one pane is the same page
-    // position in the others: pane-local coordinates are all we need.
-    const local = (event: MouseEvent) => {
-      const rect = el.getBoundingClientRect();
-      return { x: event.clientX - rect.left, y: event.clientY - rect.top };
-    };
-
     el.addEventListener(
       'wheel',
       (event) => {
@@ -431,61 +580,31 @@ export class SyncViewer {
           this.#scroll(event);
           return;
         }
-        this.#fitted = false;
-        this.#setView(zoomAt(this.#view, local(event), wheelFactor(event)));
+        // Panes are the same size, so a point in one pane is the same page
+        // position in the others: pane-local coordinates are all we need.
+        this.#move(zoomAt(this.#view, pointIn(el, event), wheelFactor(event)));
       },
       { passive: false, signal },
     );
 
-    let drag: { pointerId: number; x: number; y: number; travelled: number } | null = null;
-    el.addEventListener(
-      'pointerdown',
-      (event) => {
-        if (event.button !== 0) return;
-        this.#stopAnimation();
-        drag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, travelled: 0 };
-        el.setPointerCapture(event.pointerId);
+    listenGestures(
+      el,
+      {
+        onStart: () => this.#stopAnimation(),
+        onPan: (dx, dy) => this.#move(panBy(this.#view, dx, dy)),
+        onZoom: (factor, at) => this.#move(zoomAt(this.#view, at, factor)),
+        onClick: (at, event) => this.#pick(pane, at, event),
       },
-      { signal },
-    );
-    el.addEventListener(
-      'pointermove',
-      (event) => {
-        if (!drag || event.pointerId !== drag.pointerId) return;
-        const dx = event.clientX - drag.x;
-        const dy = event.clientY - drag.y;
-        if (dx === 0 && dy === 0) return;
-        drag.x = event.clientX;
-        drag.y = event.clientY;
-        drag.travelled += Math.abs(dx) + Math.abs(dy);
-        if (drag.travelled < CLICK_SLOP_PX) return;
-        el.dataset.dragging = 'true';
-        this.#fitted = false;
-        this.#setView(panBy(this.#view, dx, dy));
-      },
-      { signal },
-    );
-    el.addEventListener(
-      'pointerup',
-      (event) => {
-        if (!drag || event.pointerId !== drag.pointerId) return;
-        const click = drag.travelled < CLICK_SLOP_PX;
-        drag = null;
-        delete el.dataset.dragging;
-        if (click) this.#pick(pane, local(event), event);
-      },
-      { signal },
-    );
-    el.addEventListener(
-      'pointercancel',
-      (event) => {
-        if (!drag || event.pointerId !== drag.pointerId) return;
-        drag = null;
-        delete el.dataset.dragging;
-      },
-      { signal },
+      signal,
     );
 
-    el.addEventListener('dblclick', () => this.fit(), { signal });
+    el.addEventListener(
+      'dblclick',
+      (event) => {
+        this.fit(pointIn(el, event).y);
+        this.#onMove();
+      },
+      { signal },
+    );
   }
 }

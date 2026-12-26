@@ -440,6 +440,17 @@ export interface FlowParams {
      */
     minSame: number;
   };
+  places: PlacesParams;
+}
+
+/** Which part of a page is which part of a page of the other file (see flow/places.ts). */
+export interface PlacesParams {
+  /**
+   * Lines that both files have one after the other are one stretch as long as
+   * none is further than this from its place in it (points): less than half a
+   * line, so that turning from one file to the other a line stays where it is.
+   */
+  slack: number;
 }
 
 /**
@@ -906,6 +917,9 @@ export const DEFAULT_PARAMS: PipelineParams = {
       maxLength: 400,
       minKept: 0.33,
       minSame: 0.5,
+    },
+    places: {
+      slack: 4,
     },
   },
   tables: {

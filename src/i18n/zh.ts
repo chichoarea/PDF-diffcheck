@@ -98,9 +98,17 @@ export const zh: Messages = {
     side: '并排',
     overlay: '叠加',
     noOverlay: '按「文档」比较时不可用',
-    overlayHint: '只在旧版里的是红色，只在新版里的是蓝色，两边都有的是灰色',
+    overlayHint: {
+      usual: '只在旧版里的是红色，只在新版里的是绿色，两边都有的是灰色',
+      support: '只在旧版里的是红色，只在新版里的是蓝色，两边都有的是灰色',
+    },
     legend: { oldOnly: '仅旧版', newOnly: '仅新版', both: '两版都有' },
     holdSpace: '按住空格看旧版',
+    spaceOnlySingle: '按住空格看旧版，只在“单页”下有效',
+    turnedForOld: '要看旧版里的字，已切到“并排”',
+    toSingle: '切到单页',
+    together: '一起滚动',
+    togetherHint: '滚动一边，另一边也跟到同一段文字。取消勾选后，两边分开滚动',
     fit: '整页',
     fitHint: '显示整页（双击页面也一样）',
     inColour: '显示原色',
@@ -121,6 +129,9 @@ export const zh: Messages = {
     /** The button for the items where a number changed, and what it does. */
     numbers: '数字',
     numbersHint: '只显示数字有变化的项（不含编号顺延）',
+    /** The box to tick beside the kinds, for the colours of eyes weak in red and green (see PaletteSwitch), and what it does. */
+    support: '色弱模式',
+    supportHint: '换成红绿色弱也容易分辨的配色：新增为蓝色，查找到的字加框。这个选择会留在网址里',
     targets: {
       label: '按对象筛选',
       any: '全部对象',
@@ -145,6 +156,7 @@ export const zh: Messages = {
     withCount: (name, count) => `${name}（${count}）`,
     shown: (count, open) => (open > 0 ? `显示 ${count} 项（未确认 ${open}）` : `显示 ${count} 项（全部已确认）`),
     noMatch: '没有符合的项',
+    findOnPages: '在页面上找',
     noTextMatch: (query) => `改动的文字和备注里都没有“${query}”（没有改动的文字不在搜索范围内）`,
     clearFilter: '取消筛选',
     hiddenByFilters: (query, count) => `「${query}」找到 ${count} 项，被其他筛选条件挡住了`,
@@ -320,6 +332,8 @@ export const zh: Messages = {
     dismissed: '误报',
   },
   detail: {
+    lookCloser: '滚轮缩放，拖动平移，双击复原',
+    lookReset: '复原',
     empty: '点清单里的一项或页面上的标记，就能在这里确认',
     note: '备注',
     noteRejected: '备注（要做什么）',
@@ -549,9 +563,23 @@ export const zh: Messages = {
     notRecord: (name) => `${name} 不是本工具导出的确认记录（JSON）`,
     several: '请只选一个确认记录（JSON）',
   },
+  find: {
+    placeholder: '查找页面上的文字',
+    sides: '在哪个文件里',
+    previous: '上一处',
+    next: '下一处',
+    close: '关闭',
+    none: '新旧两版里都没有',
+    textless: (old, now) =>
+      `扫描图等没有文字数据的页找不了（${[old > 0 && `旧版有 ${old} 页`, now > 0 && `新版有 ${now} 页`].filter(Boolean).join('，')}）`,
+  },
   newComparison: {
     button: '比较其他文件',
     discards: '没有存进确认记录（JSON）的确认状态、备注等会丢失。要比较其他文件吗？',
+    withDropped: (count) => (count === 1 ? '用这个 PDF 开始新的比较吗？当前结果会关闭，另一个 PDF 在下一页选' : '用这两个 PDF 开始新的比较吗？当前结果会关闭'),
+    lost: '没有存进确认记录（JSON）的确认状态、备注等会丢失。',
+    start: '开始比较',
+    stay: '留在当前结果',
   },
   csv: {
     header: ['编号', '旧版页码', '新版页码', '类型', '旧版内容', '新版内容', '状态', '备注'],

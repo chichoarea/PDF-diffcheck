@@ -1,15 +1,19 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import type { PdfDocument } from '../core/engine';
 import { IDENTITY, type Rect, type Similarity } from '../core/geometry';
+import { oldOnNew } from '../viewer/markers';
+import type { Palette } from '../core/overlay';
 import { DEFAULT_PARAMS } from '../core/params';
 import type { PlacedApart } from '../core/apart';
 import type { Registration } from '../core/registration';
-import type { Marker } from '../viewer/markers';
+import type { Marker, Side } from '../viewer/markers';
 import { PictureWorker } from '../viewer/PictureWorker';
 import { overlaySource, pageSource } from '../viewer/source';
+import type { Found } from '../viewer/MarkerLayer';
 import { SyncViewer, type LayerMarks, type PaneContent } from '../viewer/SyncViewer';
 import type { ViewCenter } from '../viewer/viewMath';
 import { ColourSwitch } from './ColourSwitch';
+import { usePalette } from './palette';
 import { useMessages } from './useMessages';
 
 type Doc = PdfDocument<HTMLCanvasElement>;
@@ -42,7 +46,14 @@ export interface FocusRequest {
   animate: boolean;
 }
 
+/** What the keys do to what is shown. */
+export interface DrawingHandle {
+  /** Larger or smaller by a factor; null: all of the page again. */
+  zoom: (factor: number | null) => void;
+}
+
 interface Props {
+  ref: Ref<DrawingHandle>;
   mode: ViewMode;
   older: Doc;
   newer: Doc;
@@ -60,6 +71,9 @@ interface Props {
   /** 単体, 並列: the pages in their own colours, where they have any (see ColourSwitch). */
   coloured: boolean;
   onColoured: (coloured: boolean) => void;
+  /** The words looked for on the two pages, and the file they are looked for in now (see useFind). */
+  found: Record<Side, Found | null>;
+  foundIn: Side;
   /** What the sheet shown is called on its own paper in each file (see sheetText); '' where it does not say. */
   sheets: { old: string; new: string };
   /** A marker pressed, with the click that did. */
@@ -72,6 +86,7 @@ function contentsFor(
   newer: Doc,
   page: PagePair,
   pictures: PictureWorker,
+  palette: Palette,
 ): PaneContent[] {
   const oldRef = page.old !== null ? { doc: older, pageIndex: page.old } : null;
   const newRef = page.new !== null ? { doc: newer, pageIndex: page.new } : null;
@@ -81,7 +96,7 @@ function contentsFor(
   if (mode === 'side') return [[oldLayer], [newLayer]];
   // 重ね: both pages composed into one picture, in the new page's frame.
   if (mode === 'overlay' && both) {
-    return [[{ source: overlaySource(oldRef, page.registration, newRef, pictures, page.apart), frame: IDENTITY }]];
+    return [[{ source: overlaySource(oldRef, page.registration, newRef, pictures, page.apart, palette), frame: IDENTITY }]];
   }
   // 単体: the new page, with the old one underneath for the Space key. A
   // page only one file has is shown as it is, in every mode.
@@ -104,13 +119,27 @@ function marksFor(mode: ViewMode, page: PagePair, marks: PageMarks | null, colou
   return [[page.new !== null ? newSide : oldSide]];
 }
 
+function foundFor(mode: ViewMode, page: PagePair, found: Record<Side, Found | null>, side: Side): (Found | null)[][] {
+  if (mode === 'side') return [[found.old], [found.new]];
+  if (page.old === null || page.new === null) return [[page.new !== null ? found.new : found.old]];
+  if (mode === 'single') return [[found.new, found.old]];
+  // 重ね: of one of the files, or each word would be marked twice.
+  if (side === 'new' || !found.old) return [[found[side]]];
+  const { places, at } = found.old;
+  return [[{ places: places.map((boxes) => boxes.map((box) => oldOnNew(page, box))), at }]];
+}
+
 /** The centre of the screen: the drawing, with its change markers. */
 export function Drawing(props: Props) {
-  const { mode, older, newer, page, marks, selectedId, picked, focus, fit, showOld, sheets, onColoured } = props;
+  const { mode, older, newer, page, marks, selectedId, picked, focus, fit, showOld, sheets, onColoured, found, foundIn } = props;
   const t = useMessages();
+  const { palette } = usePalette();
   const hostRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<SyncViewer | null>(null);
   const picturesRef = useRef<PictureWorker | null>(null);
+  useImperativeHandle(props.ref, () => ({
+    zoom: (factor) => (factor === null ? viewerRef.current?.fit() : viewerRef.current?.zoomBy(factor)),
+  }), []);
   /** What is on screen has colours. */
   const [hasColour, setHasColour] = useState(false);
   const coloured = props.coloured && hasColour;
@@ -143,6 +172,8 @@ export function Drawing(props: Props) {
   const { scale, dx, dy } = page.transform;
   const r = page.registration;
   const pageKey = [mode, older, newer, page.index, page.old, page.new, scale, dx, dy, r.scaleX, r.scaleY, r.dx, r.dy, page.apart];
+  // Its colours are in the picture itself; those of the marks are in the style sheet.
+  const pictured = mode === 'overlay' ? palette : null;
 
   useEffect(() => {
     const viewer = viewerRef.current!;
@@ -152,13 +183,17 @@ export function Drawing(props: Props) {
     const samePage =
       last !== null && last.older === older && last.newer === newer && last.index === page.index;
     const center = samePage ? (last.viewer === viewer ? viewer.center : carried.current) : null;
-    viewer.show(contentsFor(mode, older, newer, page, picturesRef.current!), center);
+    viewer.show(contentsFor(mode, older, newer, page, picturesRef.current!, palette), center);
     shown.current = { viewer, older, newer, index: page.index };
-  }, pageKey);
+  }, [...pageKey, pictured]);
 
   useEffect(() => {
     viewerRef.current!.setMarks(marksFor(mode, page, marks, coloured));
-  }, [...pageKey, marks, coloured]);
+  }, [...pageKey, pictured, marks, coloured]);
+
+  useEffect(() => {
+    viewerRef.current!.setFound(foundFor(mode, page, found, foundIn));
+  }, [...pageKey, pictured, found, foundIn]);
 
   useEffect(() => {
     viewerRef.current!.setColoured(coloured);

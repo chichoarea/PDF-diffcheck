@@ -18,12 +18,20 @@ interface Label {
   texts: { el: HTMLDivElement; width: number }[];
 }
 
-export const pad = (r: Rect): Rect => ({
-  x: r.x - PAD,
-  y: r.y - PAD,
-  width: r.width + 2 * PAD,
-  height: r.height + 2 * PAD,
+export const pad = (r: Rect, by = PAD): Rect => ({
+  x: r.x - by,
+  y: r.y - by,
+  width: r.width + 2 * by,
+  height: r.height + 2 * by,
 });
+
+/** Words found on a page: the boxes of each, and which of them was gone to; -1 for none. */
+export interface Found {
+  places: readonly (readonly Rect[])[];
+  at: number;
+}
+
+const NOTHING: Found = { places: [], at: -1 };
 
 function svg<K extends keyof SVGElementTagNameMap>(
   tag: K,
@@ -50,6 +58,9 @@ export function caretPath(at: Rect): string {
   );
 }
 
+/** A box as part of a path. */
+const outline = ({ x, y, width, height }: Rect) => `M${x} ${y}h${width}v${height}h${-width}Z`;
+
 // Distance between the lines of the hatch, in screen pixels.
 const HATCH_STEP = 7;
 let hatchCount = 0;
@@ -73,6 +84,9 @@ export class MarkerLayer {
   /** The diagonal hatch that fills 未説明 regions. */
   readonly #hatch: SVGPatternElement;
   readonly #labels: HTMLDivElement;
+  /** The words looked for, over the marks. */
+  readonly #found: SVGGElement;
+  #foundAt: Found = NOTHING;
   #page: Size | null = null;
   #markers: readonly Marker[] = [];
   #dim = false;
@@ -104,7 +118,8 @@ export class MarkerLayer {
     );
     const defs = svg('defs', {});
     defs.append(this.#hatch);
-    this.#svg.append(defs, this.#group);
+    this.#found = svg('g', {});
+    this.#svg.append(defs, this.#group, this.#found);
     this.#veil = svg('svg', { class: 'markers' });
     this.#veilGroup = svg('g', {});
     this.#veil.append(this.#veilGroup);
@@ -129,10 +144,27 @@ export class MarkerLayer {
     this.#rebuild();
   }
 
+  /** The words looked for (see find.ts), and the one gone to. */
+  setFound(found: Found): void {
+    const { places, at } = this.#foundAt;
+    const same = found.places === places || (found.places.length === 0 && places.length === 0);
+    this.#foundAt = found;
+    if (same && found.at === at) return;
+    // One shape for all of them: a figure looked for is on a dense drawing
+    // ten thousand times.
+    const shape = (name: string, of: readonly (readonly Rect[])[]) =>
+      of.length > 0 ? [svg('path', { class: name, d: of.flat().map((box) => outline(pad(box, 1))).join('') })] : [];
+    this.#found.replaceChildren(
+      ...shape('found', found.places.filter((_, n) => n !== found.at)),
+      ...shape('found is-current', found.places.slice(found.at, found.at < 0 ? 0 : found.at + 1)),
+    );
+    if (!same) this.#drawVeil();
+  }
+
   setView(view: ViewTransform, pane: Size): void {
     this.#view = view;
     this.#pane = pane;
-    for (const group of [this.#group, this.#veilGroup]) {
+    for (const group of [this.#group, this.#veilGroup, this.#found]) {
       group.setAttribute('transform', `matrix(${view.scale} 0 0 ${view.scale} ${view.tx} ${view.ty})`);
     }
     // The hatch keeps its spacing on screen, whatever the zoom.
@@ -175,7 +207,23 @@ export class MarkerLayer {
     this.#labels.remove();
   }
 
+  #drawVeil(): void {
+    this.#veilGroup.replaceChildren();
+    const page = this.#page;
+    if (!page || !this.#dim) return;
+    // One path: the page, with a hole at every marker (even-odd), so the
+    // changes keep the drawing's full contrast. None where something is
+    // only missing: what is there did not change, and on a grey area the
+    // hole looked like a mark of its own.
+    const there = this.#markers.filter((marker) => !marker.absent);
+    const words = this.#foundAt.places.flat().map((box) => pad(box, 1));
+    const holes = mergeOverlapping([...there.map((m) => pad(m.box)), ...words]);
+    const d = `M0 0H${page.width}V${page.height}H0Z${holes.map(outline).join('')}`;
+    this.#veilGroup.append(svg('path', { class: 'veil', d, 'fill-rule': 'evenodd' }));
+  }
+
   #rebuild(): void {
+    this.#drawVeil();
     this.#shapes = new Map();
     this.#labelsOf = [];
     // Coloured first, and drawn over that what is a line of its own.
@@ -183,20 +231,6 @@ export class MarkerLayer {
     const lines: SVGElement[] = [];
     const labels: HTMLDivElement[] = [];
     const page = this.#page;
-
-    this.#veilGroup.replaceChildren();
-    if (page && this.#dim) {
-      // One path: the page, with a hole at every marker (even-odd), so the
-      // changes keep the drawing's full contrast. None where something is
-      // only missing: what is there did not change, and on a grey area the
-      // hole looked like a mark of its own.
-      let d = `M0 0H${page.width}V${page.height}H0Z`;
-      const there = this.#markers.filter((marker) => !marker.absent);
-      for (const hole of mergeOverlapping(there.map((m) => pad(m.box)))) {
-        d += `M${hole.x} ${hole.y}h${hole.width}v${hole.height}h${-hole.width}Z`;
-      }
-      this.#veilGroup.append(svg('path', { class: 'veil', d, 'fill-rule': 'evenodd' }));
-    }
 
     if (page) {
       for (const marker of largestFirst(this.#markers)) {

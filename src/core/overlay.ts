@@ -2,19 +2,28 @@ import pixelmatch from 'pixelmatch';
 import type { PixelParams } from './params';
 
 // The 重ね (overlay) picture: both versions of a page on one sheet. What only
-// the old version has is red, what only the new one has is blue, what they
+// the old version has is red, what only the new one has is green, what they
 // share is gray. Which pixels count as different is pixelmatch's judgement,
 // with the same parameters the pixel residual uses.
 
 type Rgb = [number, number, number];
 
-export const OVERLAY_COLORS: { oldOnly: Rgb; newOnly: Rgb; edge: Rgb } = {
-  /** Same hues as the "removed" and "added" markers. */
-  oldOnly: [209, 54, 43],
-  newOnly: [26, 99, 209],
-  /** Differences that are only anti-aliasing: neither red nor blue. */
-  edge: [170, 170, 170],
+/**
+ * The colours there are to choose from: the usual ones, green for what was
+ * added; and those for eyes that are weak in red and green, to which that
+ * green is the red of what was removed: blue instead.
+ */
+export type Palette = 'usual' | 'support';
+export const PALETTES: readonly Palette[] = ['usual', 'support'];
+
+/** Same as the "removed" and "added" markers (--removed and --added in app.css). */
+export const OVERLAY_COLORS: Record<Palette, { oldOnly: Rgb; newOnly: Rgb }> = {
+  usual: { oldOnly: [209, 54, 43], newOnly: [18, 130, 76] },
+  support: { oldOnly: [209, 54, 43], newOnly: [26, 99, 209] },
 };
+
+/** Differences that are only anti-aliasing: of neither version. */
+const EDGE: Rgb = [170, 170, 170];
 
 // How dark shared ink is drawn: black lines come out mid-gray.
 const COMMON_INK = 0.5;
@@ -37,6 +46,7 @@ export function composeOverlay(
   width: number,
   height: number,
   params: PixelParams,
+  palette: Palette,
 ): Overlay {
   const pixels = new Uint8ClampedArray(width * height * 4);
   // pixelmatch paints a difference in `diffColorAlt` where the second image
@@ -46,9 +56,9 @@ export function composeOverlay(
     threshold: params.threshold,
     includeAA: params.includeAA,
     alpha: COMMON_INK,
-    diffColor: OVERLAY_COLORS.oldOnly,
-    diffColorAlt: OVERLAY_COLORS.newOnly,
-    aaColor: OVERLAY_COLORS.edge,
+    diffColor: OVERLAY_COLORS[palette].oldOnly,
+    diffColorAlt: OVERLAY_COLORS[palette].newOnly,
+    aaColor: EDGE,
     checkerboard: false,
   });
   return { pixels, differing };
@@ -69,7 +79,7 @@ const NEW_MARK: Rgb = [0, 0, 255];
 /**
  * The pixels that differ within `within`, as two see-through pictures to
  * lay over the two crops of an item: on the old one, in red, the ink only
- * the old version has; on the new one, in blue, the ink only the new one
+ * the old version has; on the new one, in green, the ink only the new one
  * has. The colours and the judgement of 重ね, so that one reads like the
  * other.
  */
@@ -79,6 +89,7 @@ export function differenceMasks(
   width: number,
   height: number,
   params: PixelParams,
+  palette: Palette,
   within: PixelBox,
 ): { old: Uint8ClampedArray<ArrayBuffer>; new: Uint8ClampedArray<ArrayBuffer> } {
   const ignore = new Uint8Array(width * height).fill(1);
@@ -95,11 +106,12 @@ export function differenceMasks(
     checkerboard: false,
     ignoreMask: ignore,
   });
+  const { oldOnly, newOnly } = OVERLAY_COLORS[palette];
   const old = new Uint8ClampedArray(width * height * 4);
   const now = new Uint8ClampedArray(width * height * 4);
   for (let at = 0; at < marks.length; at += 4) {
     if (marks[at + 3] === 0) continue;
-    const [target, colour] = marks[at] === OLD_MARK[0] ? [old, OVERLAY_COLORS.oldOnly] : [now, OVERLAY_COLORS.newOnly];
+    const [target, colour] = marks[at] === OLD_MARK[0] ? [old, oldOnly] : [now, newOnly];
     target.set([...colour, 255], at);
   }
   return { old, new: now };

@@ -3,6 +3,7 @@ import type { Rect } from '../core/geometry';
 import { unionRect } from '../core/geometry';
 import type { PlacedApart } from '../core/apart';
 import { registerRect, type Registration } from '../core/registration';
+import type { Palette } from '../core/overlay';
 import type { PictureWorker } from './PictureWorker';
 import { registeredRegionOnPage, type RenderWindow } from './viewMath';
 
@@ -49,6 +50,7 @@ function free(canvas: HTMLCanvasElement): void {
  *   lines up all over, not just in the middle.
  * @param apart the figures that were compared by themselves: each is drawn as
  *   that was, or all of it would be coloured and what changed in it not seen.
+ * @param palette the colours for what only one of the two has.
  */
 export function overlaySource(
   older: PageRef,
@@ -56,6 +58,7 @@ export function overlaySource(
   newer: PageRef,
   pictures: PictureWorker,
   apart: readonly PlacedApart[] = [],
+  palette: Palette,
 ): Source {
   const oldPage = pageSource(older);
   const newPage = pageSource(newer);
@@ -127,7 +130,7 @@ export function overlaySource(
           newBitmap.close();
           return false;
         }
-        const picture = await pictures.compose(oldBitmap, newBitmap);
+        const picture = await pictures.compose(oldBitmap, newBitmap, palette);
         if (cancelled) {
           picture.close();
           return false;
